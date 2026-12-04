@@ -18,7 +18,9 @@
 #          sealed-secrets controller to be running on the cluster pointed
 #          at by your current kubectl context (i.e. Flux's infrastructure
 #          Kustomization must be Ready). Prompts for secret values,
-#          generates a TLS cert (or uses BYO), runs kubeseal against the
+#          takes the ingress TLS cert from the dc-controlplane layer's
+#          ingress_tls_cert/ingress_tls_key outputs when present (else
+#          generates one or asks for BYO files), runs kubeseal against the
 #          live controller, drops platform-overlay/sealed-*.yaml, and
 #          uncomments their references in kustomization.yaml. Run AFTER
 #          init + TF apply 06-flux-bootstrap + Flux's infrastructure
@@ -705,17 +707,32 @@ cmd_seal() {
 
   # Runner PAT prompt removed — dc-runner retired (no arc/base in flux/platform).
 
+  # Ingress TLS: a BYO cert kept in the dc-controlplane layer (e.g. delivered
+  # from a secrets store) is used as-is, so a re-seal needs no files on the
+  # operator's machine. Both outputs must be set; otherwise ask as before.
   echo
-  echo "  ℹ  Ingress TLS cert (covers both $dcapi_hostname and $cloudui_hostname)"
-  echo "     [s]elf-signed: wizard generates a 1-year cert now. Browsers will warn"
-  echo "       — fine for internal envs. The cert is stored only as a sealed-secret."
-  echo "     [b]yo: provide paths to existing fullchain.pem + privkey.pem (e.g. from"
-  echo "       Let's Encrypt or a corporate CA). The cert must list both hostnames"
-  echo "       as SANs (subject alt names)."
-  ask  tls_source "  source: [s]elf-signed (generated now) | [b]yo (path to existing PEM files)" "s"
-  if [[ "$tls_source" == "b" ]]; then
-    ask_file tls_crt_path "  Path to TLS cert PEM (full chain)"
-    ask_file tls_key_path "  Path to TLS key PEM"
+  tls_crt_pem_tf="$(tf_get dc-controlplane ingress_tls_cert)"
+  tls_key_pem_tf="$(tf_get dc-controlplane ingress_tls_key)"
+  if [[ -n "$tls_crt_pem_tf" && -n "$tls_key_pem_tf" ]]; then
+    tls_source="tf"
+    echo "  ✓ Ingress TLS cert/key  ← from TF (dc-controlplane.ingress_tls_cert/_key) [sensitive, not displayed]"
+  else
+    if [[ -n "$tls_crt_pem_tf" || -n "$tls_key_pem_tf" ]]; then
+      echo "  !  dc-controlplane has only one of ingress_tls_cert / ingress_tls_key — ignoring it"
+    fi
+    echo "  ℹ  Ingress TLS cert (covers both $dcapi_hostname and $cloudui_hostname)"
+    echo "     [s]elf-signed: wizard generates a 1-year cert now. Browsers will warn"
+    echo "       — fine for internal envs. The cert is stored only as a sealed-secret."
+    echo "     [b]yo: provide paths to existing fullchain.pem + privkey.pem (e.g. from"
+    echo "       Let's Encrypt or a corporate CA). The cert must list both hostnames"
+    echo "       as SANs (subject alt names)."
+    echo "     To skip this prompt, expose the pair as the dc-controlplane layer's"
+    echo "       ingress_tls_cert / ingress_tls_key outputs."
+    ask  tls_source "  source: [s]elf-signed (generated now) | [b]yo (path to existing PEM files)" "s"
+    if [[ "$tls_source" == "b" ]]; then
+      ask_file tls_crt_path "  Path to TLS cert PEM (full chain)"
+      ask_file tls_key_path "  Path to TLS key PEM"
+    fi
   fi
 
   if $force; then
@@ -812,7 +829,10 @@ cmd_seal() {
   # GitHub runner PAT seal removed — dc-runner retired (no arc/base in flux/platform).
 
   # dc-api-tls
-  if [[ "$tls_source" == "b" ]]; then
+  if [[ "$tls_source" == "tf" ]]; then
+    tls_crt_pem="$tls_crt_pem_tf"
+    tls_key_pem="$tls_key_pem_tf"
+  elif [[ "$tls_source" == "b" ]]; then
     tls_crt_pem="$(cat "$tls_crt_path")"
     tls_key_pem="$(cat "$tls_key_path")"
   else
