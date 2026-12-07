@@ -174,7 +174,7 @@ prereq_check() {
   done
 
   if [[ "$subcommand" == "seal" ]]; then
-    for cmd in kubectl kubeseal openssl; do
+    for cmd in kubectl kubeseal openssl jq; do
       if command -v "$cmd" >/dev/null 2>&1; then
         echo "  ✓ $cmd"
       else
@@ -311,6 +311,26 @@ tf_get() {
 }
 
 # auto_or_ask: use terraform output if present, else prompt.
+# All root outputs of a layer as one JSON document (empty if unavailable).
+# Read several related outputs from this single snapshot rather than with one
+# tf_get each, so they cannot come from different states.
+tf_get_json() {
+  local layer="$1"
+  local dir
+  dir="$(resolve_layer_dir "$layer")"
+  [[ -z "$dir" ]] && return
+  (cd "$dir" && terraform output -json 2>/dev/null) || true
+}
+
+# True when $1 (certificate PEM) and $2 (private key PEM) parse and the key
+# belongs to the certificate.
+tls_pair_matches() {
+  local cert_pub key_pub
+  cert_pub="$(printf '%s' "$1" | openssl x509 -noout -pubkey 2>/dev/null)" || return 1
+  key_pub="$(printf '%s' "$2" | openssl pkey -pubout 2>/dev/null)" || return 1
+  [[ -n "$cert_pub" && "$cert_pub" == "$key_pub" ]]
+}
+
 auto_or_ask() {
   local var="$1" prompt="$2" layer="$3" out_name="$4" default="${5:-}" pattern="${6:-}"
   local tf_val
@@ -711,8 +731,10 @@ cmd_seal() {
   # from a secrets store) is used as-is, so a re-seal needs no files on the
   # operator's machine. Both outputs must be set; otherwise ask as before.
   echo
-  tls_crt_pem_tf="$(tf_get dc-controlplane ingress_tls_cert)"
-  tls_key_pem_tf="$(tf_get dc-controlplane ingress_tls_key)"
+  tls_outputs_json="$(tf_get_json dc-controlplane)"
+  [[ -n "$tls_outputs_json" ]] || tls_outputs_json='{}'
+  tls_crt_pem_tf="$(jq -r '.ingress_tls_cert.value // empty' <<<"$tls_outputs_json" 2>/dev/null || true)"
+  tls_key_pem_tf="$(jq -r '.ingress_tls_key.value // empty' <<<"$tls_outputs_json" 2>/dev/null || true)"
   if [[ -n "$tls_crt_pem_tf" && -n "$tls_key_pem_tf" ]]; then
     tls_source="tf"
     echo "  ✓ Ingress TLS cert/key  ← from TF (dc-controlplane.ingress_tls_cert/_key) [sensitive, not displayed]"
@@ -847,6 +869,12 @@ cmd_seal() {
       2>/dev/null
     tls_crt_pem="$(cat "$tls_workdir/tls.crt")"
     tls_key_pem="$(cat "$tls_workdir/tls.key")"
+  fi
+
+  if ! tls_pair_matches "$tls_crt_pem" "$tls_key_pem"; then
+    echo "  ✗ the ingress TLS certificate and key are not valid PEM or do not match" >&2
+    echo "    (source: $tls_source). Nothing was sealed or pushed." >&2
+    exit 1
   fi
 
   tls_crt_f="$(mktemp)"; printf '%s' "$tls_crt_pem" > "$tls_crt_f"
