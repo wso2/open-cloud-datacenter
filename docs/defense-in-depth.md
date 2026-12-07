@@ -410,7 +410,11 @@ those leaves something behind (for example NAT objects after a failed VNet
 NAT cleanup, which the VNet delete only logs), the tenant or project delete
 does not find or remove it. Namespace deletion is guarded: dc-api deletes
 only a namespace labelled with the exact tenant or project UUID, and leaves
-a project namespace alone while it still holds VMs or volumes.
+it alone while it still holds VMs, or for a project also volumes, that are
+not already being deleted. Namespace names can collide (tenant `a-b`
+project `c` and tenant `a` project `b-c` both map to `dc-a-b-c`), so
+creates that would share a namespace are refused, and the tenant id
+`tenant` is reserved.
 
 **What is pending** is a cascade: one call that deletes everything inside a
 tenant. The rest of this section is its design.

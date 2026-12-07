@@ -2475,12 +2475,13 @@ func (c *Client) DeleteProjectNamespace(
 		return false, c.localOnlyErr("DeleteProjectNamespace")
 	}
 	return c.deleteManagedNamespace(ctx, common.NamespaceForProject(tenantID, projectID),
-		"dc-api.wso2.com/project-uuid", projectUUID.String(), true)
+		"dc-api.wso2.com/project-uuid", projectUUID.String(), true, true)
 }
 
 // DeleteTenantNamespace satisfies providers.TenantNamespaceProvisioner. A
-// tenant namespace holds only operator-managed backends (e.g. the key vault
-// backend's volumes), which its operator removes, so no workload check.
+// tenant namespace holds operator-managed backends (e.g. the key vault
+// backend's volumes), which their operator removes, so volumes don't block.
+// VMs do: a VM there means a project's namespace name collided with it.
 func (c *Client) DeleteTenantNamespace(
 	ctx context.Context,
 	tenantID string,
@@ -2490,7 +2491,7 @@ func (c *Client) DeleteTenantNamespace(
 		return false, c.localOnlyErr("DeleteTenantNamespace")
 	}
 	return c.deleteManagedNamespace(ctx, common.NamespaceForTenant(tenantID),
-		"dc-api.wso2.com/tenant-uuid", tenantUUID.String(), false)
+		"dc-api.wso2.com/tenant-uuid", tenantUUID.String(), true, false)
 }
 
 var (
@@ -2500,12 +2501,13 @@ var (
 
 // deleteManagedNamespace deletes ns only when dc-api manages it and its
 // uuidLabel equals wantUUID: a missing or different owner label means the
-// name is shared with another tenant or project, so it is left alone. With
-// checkWorkloads it also refuses while VMs or volumes remain. It returns true
+// name is shared with another tenant or project, so it is left alone. It also
+// refuses while VMs (guardVMs) or volumes (guardVolumes) that are not already
+// being deleted remain. It returns true
 // once the namespace is gone and false while it is still terminating. The
 // delete is preconditioned on the UID it checked, so a namespace re-created in
 // between is never touched.
-func (c *Client) deleteManagedNamespace(ctx context.Context, ns, uuidLabel, wantUUID string, checkWorkloads bool) (bool, error) {
+func (c *Client) deleteManagedNamespace(ctx context.Context, ns, uuidLabel, wantUUID string, guardVMs, guardVolumes bool) (bool, error) {
 	obj, err := c.dynamic.Resource(namespacesGVR).Get(ctx, ns, metav1.GetOptions{})
 	if k8serrors.IsNotFound(err) {
 		return true, nil
@@ -2523,18 +2525,19 @@ func (c *Client) deleteManagedNamespace(ctx context.Context, ns, uuidLabel, want
 	if obj.GetDeletionTimestamp() != nil {
 		return false, nil // already terminating
 	}
-	if checkWorkloads {
-		vms, err := c.countLive(ctx, namespaceVMGVR, ns)
-		if err != nil {
+	var vms, pvcs int
+	if guardVMs {
+		if vms, err = c.countLive(ctx, namespaceVMGVR, ns); err != nil {
 			return false, fmt.Errorf("delete namespace %s: list VMs: %w", ns, err)
 		}
-		pvcs, err := c.countLive(ctx, namespacePVCGVR, ns)
-		if err != nil {
+	}
+	if guardVolumes {
+		if pvcs, err = c.countLive(ctx, namespacePVCGVR, ns); err != nil {
 			return false, fmt.Errorf("delete namespace %s: list volumes: %w", ns, err)
 		}
-		if vms > 0 || pvcs > 0 {
-			return false, fmt.Errorf("delete namespace %s: it still holds %d VMs and %d volumes that dc-api has no record of, leaving it", ns, vms, pvcs)
-		}
+	}
+	if vms > 0 || pvcs > 0 {
+		return false, fmt.Errorf("delete namespace %s: it still holds %d VMs and %d volumes that dc-api has no record of, leaving it", ns, vms, pvcs)
 	}
 	uid := obj.GetUID()
 	err = c.dynamic.Resource(namespacesGVR).Delete(ctx, ns, metav1.DeleteOptions{

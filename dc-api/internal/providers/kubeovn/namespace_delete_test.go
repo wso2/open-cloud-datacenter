@@ -199,6 +199,21 @@ func TestDeleteTenantNamespace(t *testing.T) {
 		}
 	})
 
+	t.Run("own namespace holding a VM is left alone", func(t *testing.T) {
+		// A VM here means a project's namespace name collided with it.
+		c, dyn := newNamespaceClient(namespaceObj("dc-tenant-acme", map[string]string{
+			"dc-api/managed":              "true",
+			"dc-api.wso2.com/tenant-uuid": tenantUUID.String(),
+		}), namespacedObj("kubevirt.io/v1", "VirtualMachine", "dc-tenant-acme", "a-project-vm"))
+		_, err := c.DeleteTenantNamespace(context.Background(), "acme", tenantUUID)
+		if err == nil || !strings.Contains(err.Error(), "1 VMs") {
+			t.Fatalf("got err=%v, want a workloads error", err)
+		}
+		if n := deleteActions(dyn); n != 0 {
+			t.Errorf("issued %d deletes, want 0", n)
+		}
+	})
+
 	t.Run("a project namespace with the same name is left alone", func(t *testing.T) {
 		// Project "acme" of tenant "tenant" maps to dc-tenant-acme too.
 		c, dyn := newNamespaceClient(namespaceObj("dc-tenant-acme", map[string]string{

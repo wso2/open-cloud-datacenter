@@ -76,7 +76,15 @@ var ErrNamespaceTaken = errors.New("the name collides with an existing project o
 // dc-tenant-acme, and tenant "a-b" project "c" and tenant "a" project "b-c"
 // both map to dc-a-b-c. Sharing a namespace would let one delete remove the
 // other's workloads. The SQL mirrors common.NamespaceForProject/ForTenant.
+//
+// It first takes a transaction-scoped advisory lock keyed on ns, so two
+// creates that map to the same namespace (in different tenants, which hold
+// different tenant locks) run one after the other and the second sees the
+// first's row. Callers must insert in the same transaction.
 func namespaceTaken(ctx context.Context, q pgx.Tx, ns, selfTenant, selfProject string) (bool, error) {
+	if _, err := q.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, ns); err != nil {
+		return false, fmt.Errorf("db lock namespace %s: %w", ns, err)
+	}
 	var taken bool
 	err := q.QueryRow(ctx, `
 		SELECT EXISTS (

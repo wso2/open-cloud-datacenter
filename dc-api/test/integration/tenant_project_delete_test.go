@@ -328,3 +328,92 @@ func TestProjectCreate_TenantDeletingRefusedInDB(t *testing.T) {
 		models.ProjectQuota{MaxVNets: 1, MaxClusters: 1, MaxVolumes: 1, MaxPublicIPs: 1})
 	require.ErrorIs(t, err, db.ErrTenantDeleting)
 }
+
+// TestProjectCreate_ConcurrentCollision: two colliding creates in different
+// tenants, racing, must not both succeed. Without the namespace-name lock both
+// could pass the collision check before either commits.
+func TestProjectCreate_ConcurrentCollision(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tenantA, ownerA := deleteTestTenant(t, "race")
+	tenantB := tenantA + "-b"
+	mustGrantOwner(t, tenantB, tenantB)
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = env.DB.Pool().Exec(ctx, `DELETE FROM projects WHERE tenant_id = $1`, tenantB)
+		_, _ = env.DB.Pool().Exec(ctx, `DELETE FROM role_assignments WHERE scope_id = $1`, tenantB)
+		_, _ = env.DB.Pool().Exec(ctx, `DELETE FROM tenants WHERE id = $1`, tenantB)
+	})
+	tokenB, err := env.JWT.MintToken(tenantB, tenantB+"-email")
+	require.NoError(t, err)
+	ownerB := NewAPIClientForTenant(env.BaseURL, tokenB, tenantB)
+
+	statuses := make(chan int, 2)
+	create := func(c *APIClient, id string) {
+		_, _, status, err := c.CreateProject(ctx, CreateProjectRequest{ID: id, Name: id, CPUCores: 2, MemoryGB: 4, StorageGB: 50})
+		if err != nil {
+			status = -1
+		}
+		statuses <- status
+	}
+	go create(ownerA, "b-c") // dc-<A>-b-c
+	go create(ownerB, "c")   // dc-<A>-b-c
+	got := []int{<-statuses, <-statuses}
+	require.ElementsMatch(t, []int{http.StatusCreated, http.StatusConflict}, got,
+		"exactly one of two colliding creates may succeed")
+}
+
+// TestProjectDelete_TriggerWaitsForDelete: an insert that starts while the
+// delete transaction holds the project row waits for it, then fails once the
+// project is DELETING.
+func TestProjectDelete_TriggerWaitsForDelete(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tenantID, owner := deleteTestTenant(t, "del-lock")
+	projectUUID := createDeleteTestProject(t, owner)
+	tenantUUID, err := env.DB.GetTenantUUIDBySlug(ctx, tenantID)
+	require.NoError(t, err)
+
+	// What MarkProjectDeleting does: lock the row, then flip the status.
+	tx, err := env.DB.Pool().Begin(ctx)
+	require.NoError(t, err)
+	defer tx.Rollback(ctx) //nolint:errcheck
+	_, err = tx.Exec(ctx, `SELECT 1 FROM projects WHERE project_uuid = $1 FOR UPDATE`, projectUUID)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `UPDATE projects SET status = 'DELETING' WHERE project_uuid = $1`, projectUUID)
+	require.NoError(t, err)
+
+	insertErr := make(chan error, 1)
+	go func() {
+		_, err := env.DB.Pool().Exec(ctx,
+			`INSERT INTO vnets (id, tenant_id, tenant_uuid, project_id, project_uuid, name, region, address_space, status, provider_type)
+			 VALUES ($1, $2, $3, 'p1', $4, 'racing-vnet', 'lk', ARRAY['10.93.0.0/16'], 'ACTIVE', 'kubeovn')`,
+			uuid.New(), tenantID, tenantUUID, projectUUID)
+		insertErr <- err
+	}()
+
+	select {
+	case err := <-insertErr:
+		t.Fatalf("insert finished (err=%v) while the delete still held the project row; it must wait", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	require.NoError(t, tx.Commit(ctx))
+	select {
+	case err := <-insertErr:
+		require.Error(t, err, "the waiting insert must fail once the project is DELETING")
+		require.Contains(t, err.Error(), "being deleted")
+	case <-time.After(10 * time.Second):
+		t.Fatal("insert still blocked 10s after the delete committed")
+	}
+}
+
+// TestTenantCreate_ReservedID: "tenant" can't be registered, since its
+// projects would share namespace names with other tenants.
+func TestTenantCreate_ReservedID(t *testing.T) {
+	t.Parallel()
+	admin := deleteTestAdmin(t, "tenant")
+	body, status, err := admin.do(context.Background(), http.MethodPost, "/v1/admin/tenants", map[string]string{"id": "tenant"})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusBadRequest, status, "reserved id: %s", body)
+	require.Contains(t, string(body), "reserved")
+}
