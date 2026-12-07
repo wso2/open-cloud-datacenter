@@ -416,6 +416,8 @@ project `c` and tenant `a` project `b-c` both map to `dc-a-b-c`), so
 creates that would share a namespace are refused, and the tenant id
 `tenant` is reserved. A delete leaves the namespace in place when another
 tenant or project still maps to it (a collision from before those checks).
+A namespace labelled for another owner is never modified by create; delete
+removes it only when that owner no longer exists in the database.
 
 **What is pending** is a cascade: one call that deletes everything inside a
 tenant. The rest of this section is its design.

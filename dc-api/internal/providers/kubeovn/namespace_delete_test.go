@@ -2,6 +2,7 @@ package kubeovn
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -13,6 +14,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
+
+	"github.com/wso2/dc-api/internal/providers/common"
 )
 
 func namespaceObj(name string, labels map[string]string) *unstructured.Unstructured {
@@ -237,37 +240,34 @@ func TestDeleteNamespaceRemoteZone(t *testing.T) {
 	}
 }
 
-func TestEnsureProjectNamespaceAdoptsEmptyStray(t *testing.T) {
-	newUUID := uuid.New()
-	stray := namespaceObj("dc-acme-web", map[string]string{
+// TestEnsureProjectNamespaceLeavesOtherOwners: a stale task for a deleted
+// project (old UUID) must not modify a replacement project's namespace, even an
+// empty one: no relabel and no ResourceQuota change.
+func TestEnsureProjectNamespaceLeavesOtherOwners(t *testing.T) {
+	staleUUID, replacementUUID := uuid.New(), uuid.New()
+	c, dyn := newNamespaceClient(namespaceObj("dc-acme-web", map[string]string{
 		"dc-api/managed":               "true",
-		"dc-api.wso2.com/project-uuid": uuid.NewString(), // a deleted project's
-	})
-
-	t.Run("empty stray is relabelled for the new project", func(t *testing.T) {
-		c, dyn := newNamespaceClient(stray.DeepCopy())
-		if err := c.EnsureProjectNamespace(context.Background(), "acme", "web", newUUID, 4, 8, 100, 10); err != nil {
-			t.Fatalf("ensure: %v", err)
+		"dc-api.wso2.com/project-uuid": replacementUUID.String(),
+	}))
+	err := c.EnsureProjectNamespace(context.Background(), "acme", "web", staleUUID, 4, 8, 100, 10)
+	var owned *common.NamespaceOwnerError
+	if !errors.As(err, &owned) || owned.Owner != replacementUUID.String() {
+		t.Fatalf("got err=%v, want a NamespaceOwnerError naming the replacement", err)
+	}
+	got, _ := dyn.Resource(namespacesGVR).Get(context.Background(), "dc-acme-web", metav1.GetOptions{})
+	if l := got.GetLabels()["dc-api.wso2.com/project-uuid"]; l != replacementUUID.String() {
+		t.Errorf("owner label changed to %q", l)
+	}
+	for _, a := range dyn.Actions() {
+		if a.GetResource() == resourceQuotaGVR && a.GetVerb() != "get" && a.GetVerb() != "list" {
+			t.Errorf("stale task touched the ResourceQuota: %s", a.GetVerb())
 		}
-		got, err := dyn.Resource(namespacesGVR).Get(context.Background(), "dc-acme-web", metav1.GetOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if l := got.GetLabels()["dc-api.wso2.com/project-uuid"]; l != newUUID.String() {
-			t.Errorf("project-uuid label = %q, want %s", l, newUUID)
-		}
-	})
-
-	t.Run("stray holding a VM is refused and left as is", func(t *testing.T) {
-		c, dyn := newNamespaceClient(stray.DeepCopy(),
-			namespacedObj("kubevirt.io/v1", "VirtualMachine", "dc-acme-web", "old-vm"))
-		err := c.EnsureProjectNamespace(context.Background(), "acme", "web", newUUID, 4, 8, 100, 10)
-		if err == nil || !strings.Contains(err.Error(), "belongs to another project") {
-			t.Fatalf("got err=%v, want a refusal", err)
-		}
-		got, _ := dyn.Resource(namespacesGVR).Get(context.Background(), "dc-acme-web", metav1.GetOptions{})
-		if l := got.GetLabels()["dc-api.wso2.com/project-uuid"]; l == newUUID.String() {
-			t.Error("namespace was relabelled although it holds a VM")
-		}
-	})
+	}
+	// And the stale task's follow-up delete leaves it alone too.
+	if _, err := c.DeleteProjectNamespace(context.Background(), "acme", "web", staleUUID); !errors.As(err, &owned) {
+		t.Fatalf("delete with the stale UUID: got %v, want a NamespaceOwnerError", err)
+	}
+	if n := deleteActions(dyn); n != 0 {
+		t.Errorf("issued %d deletes, want 0", n)
+	}
 }

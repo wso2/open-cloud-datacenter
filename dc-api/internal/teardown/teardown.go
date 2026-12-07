@@ -14,6 +14,7 @@ package teardown
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -32,6 +33,8 @@ type Repo interface {
 	ListDeletingProjects(ctx context.Context) ([]models.Project, error)
 	ListDeletingTenants(ctx context.Context) ([]models.Tenant, error)
 	NamespaceShared(ctx context.Context, ns, selfTenant, selfProject string) (bool, error)
+	ProjectUUIDExists(ctx context.Context, u uuid.UUID) (bool, error)
+	TenantUUIDExists(ctx context.Context, u uuid.UUID) (bool, error)
 }
 
 const (
@@ -89,7 +92,10 @@ func (s *Service) FinishProject(ctx context.Context, p models.Project) (bool, er
 			s.log.Warn().Str("namespace", ns).Str("tenant", p.TenantID).Str("project", p.ID).
 				Msg("namespace is shared with another tenant or project; leaving it")
 		} else {
-			gone, err := s.projectNS.DeleteProjectNamespace(ctx, p.TenantID, p.ID, p.ProjectUUID)
+			gone, err := s.deleteNamespace(ctx, p.ProjectUUID, s.repo.ProjectUUIDExists,
+				func(owner uuid.UUID) (bool, error) {
+					return s.projectNS.DeleteProjectNamespace(ctx, p.TenantID, p.ID, owner)
+				})
 			if err != nil || !gone {
 				return false, err
 			}
@@ -99,6 +105,36 @@ func (s *Service) FinishProject(ctx context.Context, p models.Project) (bool, er
 		return false, err
 	}
 	return true, nil
+}
+
+// deleteNamespace deletes a namespace as owner want. If the namespace is
+// labelled for a different owner that no longer exists in the database, it is
+// a stray left by an earlier tenant or project with the same name (e.g. one
+// deleted while its namespace was still being created): it is deleted as that
+// owner, still subject to the provider's VM and volume guard. A namespace
+// labelled for a live owner, or with no owner label, is left alone.
+func (s *Service) deleteNamespace(ctx context.Context, want uuid.UUID,
+	exists func(context.Context, uuid.UUID) (bool, error),
+	del func(owner uuid.UUID) (bool, error)) (bool, error) {
+	gone, err := del(want)
+	var owned *common.NamespaceOwnerError
+	if err == nil || !errors.As(err, &owned) || owned.Owner == "" {
+		return gone, err
+	}
+	other, perr := uuid.Parse(owned.Owner)
+	if perr != nil {
+		return false, err
+	}
+	live, lerr := exists(ctx, other)
+	if lerr != nil {
+		return false, lerr
+	}
+	if live {
+		return false, err
+	}
+	s.log.Warn().Str("namespace", owned.Namespace).Str("previous_owner", owned.Owner).
+		Msg("removing a namespace left by an earlier owner that no longer exists")
+	return del(other)
 }
 
 // FinishTenant is FinishProject for a DELETING tenant.
@@ -115,7 +151,10 @@ func (s *Service) FinishTenant(ctx context.Context, t models.Tenant) (bool, erro
 			s.log.Warn().Str("namespace", ns).Str("tenant", t.ID).
 				Msg("namespace is shared with a project; leaving it")
 		} else {
-			gone, err := s.tenantNS.DeleteTenantNamespace(ctx, t.ID, t.TenantUUID)
+			gone, err := s.deleteNamespace(ctx, t.TenantUUID, s.repo.TenantUUIDExists,
+				func(owner uuid.UUID) (bool, error) {
+					return s.tenantNS.DeleteTenantNamespace(ctx, t.ID, owner)
+				})
 			if err != nil || !gone {
 				return false, err
 			}

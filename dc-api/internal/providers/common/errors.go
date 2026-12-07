@@ -30,3 +30,18 @@ func (e *NotFoundError) Error() string {
 
 // NotFound marks this error as a structural not-found for errors.As probing.
 func (e *NotFoundError) NotFound() bool { return true }
+
+// NamespaceOwnerError means a namespace is labelled for a different tenant or
+// project UUID (Owner; empty when the label is missing) than the caller's, so
+// the call left it untouched.
+type NamespaceOwnerError struct {
+	Namespace string
+	Owner     string
+}
+
+func (e *NamespaceOwnerError) Error() string {
+	if e.Owner == "" {
+		return fmt.Sprintf("namespace %s has no owner label, leaving it", e.Namespace)
+	}
+	return fmt.Sprintf("namespace %s belongs to %s, leaving it", e.Namespace, e.Owner)
+}
