@@ -24,8 +24,10 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
+	"sort"
 	"strings"
 	"time"
 
@@ -313,15 +315,34 @@ func (c *Client) EnsureVpcNAT(
 	return assignedIP, nil
 }
 
+// How long DeleteVpcNAT waits for each NAT object to go, and how often it
+// checks. Vars so tests can shorten them.
+var (
+	natDeleteStepTimeout = 60 * time.Second
+	natDeletePoll        = 2 * time.Second
+)
+
+// errVPCRecreated stops an orphan sweep whose VPC came back mid-sweep.
+var errVPCRecreated = errors.New("the VPC exists again")
+
 // DeleteVpcNAT removes all per-VPC NAT resources in reverse order and strips
 // the 0.0.0.0/0 default route from the VPC's staticRoutes.
 //
-// Idempotent — NotFound errors on any resource are silently ignored.
+// Each object is gone before the next is deleted. Kube-OVN's admission webhook
+// refuses to delete an EIP while a SNAT rule uses it, and a gateway while an
+// EIP uses it, and both rules and EIPs leave through a finalizer. Deleting
+// them back to back leaked the gateway and its external address.
+//
+// Idempotent: objects that are already gone are skipped. Returns an error if
+// an object is still there after natDeleteStepTimeout; the caller must not
+// treat the NAT as removed.
 func (c *Client) DeleteVpcNAT(ctx context.Context, vpcName string) error {
-	gwName := natGWName(vpcName)
-	eipName := natEIPName(vpcName)
-	snatName := natSnatName(vpcName)
+	return c.deleteVpcNAT(ctx, vpcName, nil)
+}
 
+// deleteVpcNAT is DeleteVpcNAT with a check that runs before each object is
+// deleted; a non-nil result stops the delete.
+func (c *Client) deleteVpcNAT(ctx context.Context, vpcName string, beforeEach func(context.Context) error) error {
 	// ── 1. Remove VPC default route FIRST (gotcha 3) ─────────────────────────
 	// Remove before deleting the gateway so the controller doesn't enter a
 	// confused state where the route target disappears before the route does.
@@ -329,23 +350,142 @@ func (c *Client) DeleteVpcNAT(ctx context.Context, vpcName string) error {
 		log.Warn().Err(err).Str("vpc", vpcName).Msg("kubeovn: failed to remove VPC default route during NAT delete; continuing")
 	}
 
-	// ── 2. Delete IptablesSnatRule ────────────────────────────────────────────
-	if err := c.dynamic.Resource(iptablesSnatRuleGVR).Delete(ctx, snatName, metav1.DeleteOptions{}); err != nil && !k8serrors.IsNotFound(err) {
-		return fmt.Errorf("delete vpc nat: delete IptablesSnatRule %q: %w", snatName, err)
+	// ── 2-4. SNAT rule, then EIP, then gateway ───────────────────────────────
+	steps := []struct {
+		gvr  schema.GroupVersionResource
+		kind string
+		name string
+	}{
+		{iptablesSnatRuleGVR, "IptablesSnatRule", natSnatName(vpcName)},
+		{iptablesEIPGVR, "IptablesEIP", natEIPName(vpcName)},
+		{vpcNatGatewayGVR, "VpcNatGateway", natGWName(vpcName)},
 	}
-
-	// ── 3. Delete IptablesEIP ─────────────────────────────────────────────────
-	if err := c.dynamic.Resource(iptablesEIPGVR).Delete(ctx, eipName, metav1.DeleteOptions{}); err != nil && !k8serrors.IsNotFound(err) {
-		return fmt.Errorf("delete vpc nat: delete IptablesEIP %q: %w", eipName, err)
-	}
-
-	// ── 4. Delete VpcNatGateway ───────────────────────────────────────────────
-	if err := c.dynamic.Resource(vpcNatGatewayGVR).Delete(ctx, gwName, metav1.DeleteOptions{}); err != nil && !k8serrors.IsNotFound(err) {
-		return fmt.Errorf("delete vpc nat: delete VpcNatGateway %q: %w", gwName, err)
+	for _, st := range steps {
+		if beforeEach != nil {
+			if err := beforeEach(ctx); err != nil {
+				return fmt.Errorf("delete vpc nat: %w", err)
+			}
+		}
+		if err := c.deleteAndWaitGone(ctx, st.gvr, st.name); err != nil {
+			return fmt.Errorf("delete vpc nat: %s %q: %w", st.kind, st.name, err)
+		}
 	}
 
 	log.Info().Str("vpc", vpcName).Msg("kubeovn: VPC NAT resources deleted")
 	return nil
+}
+
+// deleteAndWaitGone deletes a cluster-scoped object and returns once it no
+// longer exists. A refused delete is retried until the deadline, since
+// Kube-OVN's webhook can still see an object that was removed a moment ago.
+func (c *Client) deleteAndWaitGone(ctx context.Context, gvr schema.GroupVersionResource, name string) error {
+	ri := c.dynamic.Resource(gvr)
+	deadline := time.Now().Add(natDeleteStepTimeout)
+	var lastErr error
+	for {
+		obj, err := ri.Get(ctx, name, metav1.GetOptions{})
+		switch {
+		case k8serrors.IsNotFound(err):
+			return nil
+		case err != nil:
+			lastErr = err
+		case obj.GetDeletionTimestamp() == nil:
+			if err := ri.Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !k8serrors.IsNotFound(err) {
+				lastErr = err
+			}
+		}
+		if time.Now().After(deadline) {
+			if lastErr != nil {
+				return fmt.Errorf("still present after %s: %w", natDeleteStepTimeout, lastErr)
+			}
+			return fmt.Errorf("still present after %s", natDeleteStepTimeout)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(natDeletePoll):
+		}
+	}
+}
+
+// SweepOrphanedVpcNAT removes the NAT objects dc-api created for VPCs that no
+// longer exist, and returns the names of those VPCs. Only objects labelled
+// dc-api/managed with a dc-api/vpc-name are considered, so NAT objects made by
+// anyone else are never touched.
+//
+// A NAT chain is created after its VPC and deleted before it, so one whose VPC
+// is gone is left over from a failed or interrupted delete. The VPC is checked
+// again before each object is deleted, in case a VNet of the same name is
+// being created.
+func (c *Client) SweepOrphanedVpcNAT(ctx context.Context) ([]string, error) {
+	vpcs := map[string]struct{}{}
+	for _, gvr := range []schema.GroupVersionResource{vpcNatGatewayGVR, iptablesEIPGVR, iptablesSnatRuleGVR} {
+		list, err := c.dynamic.Resource(gvr).List(ctx, metav1.ListOptions{
+			LabelSelector: "dc-api/managed=true,dc-api/vpc-name",
+		})
+		if err != nil {
+			return nil, fmt.Errorf("sweep vpc nat: list %s: %w", gvr.Resource, err)
+		}
+		for _, it := range list.Items {
+			if v := it.GetLabels()["dc-api/vpc-name"]; v != "" {
+				vpcs[v] = struct{}{}
+			}
+		}
+	}
+	names := make([]string, 0, len(vpcs))
+	for v := range vpcs {
+		names = append(names, v)
+	}
+	sort.Strings(names)
+
+	var swept []string
+	var errs []error
+	for _, vpc := range names {
+		vpcGone := func(ctx context.Context) error {
+			_, err := c.dynamic.Resource(vpcGVR).Get(ctx, vpc, metav1.GetOptions{})
+			switch {
+			case k8serrors.IsNotFound(err):
+				return nil
+			case err != nil:
+				return fmt.Errorf("get vpc %q: %w", vpc, err)
+			default:
+				return errVPCRecreated
+			}
+		}
+		if err := vpcGone(ctx); err != nil {
+			if !errors.Is(err, errVPCRecreated) {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		if err := c.deleteVpcNAT(ctx, vpc, vpcGone); err != nil {
+			if !errors.Is(err, errVPCRecreated) {
+				errs = append(errs, fmt.Errorf("vpc %q: %w", vpc, err))
+			}
+			continue
+		}
+		swept = append(swept, vpc)
+	}
+	return swept, errors.Join(errs...)
+}
+
+// RunNATSweep runs SweepOrphanedVpcNAT now and then every interval until ctx
+// ends.
+func (c *Client) RunNATSweep(ctx context.Context, interval time.Duration) {
+	for {
+		swept, err := c.SweepOrphanedVpcNAT(ctx)
+		if len(swept) > 0 {
+			log.Info().Strs("vpcs", swept).Msg("kubeovn: removed NAT objects left by deleted VPCs")
+		}
+		if err != nil && ctx.Err() == nil {
+			log.Warn().Err(err).Msg("kubeovn: NAT sweep incomplete; will retry")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(interval):
+		}
+	}
 }
 
 // WaitVpcNATPodsGone polls kube-system until all StatefulSet pods for the VPC's

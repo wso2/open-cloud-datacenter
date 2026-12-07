@@ -446,7 +446,8 @@ func (h *VNetHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.tasks.Go(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		// DeleteVpcNAT alone may wait up to 3 min for the NAT objects to go.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 
 		if vnet.BackendUID == "" {
@@ -459,9 +460,13 @@ func (h *VNetHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		// dependent objects, leaving orphaned NAT resources or controller confusion.
 		// No external-IP release needed — KubeOVN owns the IP and frees it when
 		// IptablesEIP is deleted. Local-zone only (NAT plumbing has no agent path).
+		// If the NAT can't be removed, stop: the user can retry the delete.
 		if h.nat != nil && localZone {
 			if natErr := h.nat.DeleteVpcNAT(ctx, vnet.BackendUID); natErr != nil {
-				h.log.Warn().Err(natErr).Str("vpc", vnet.BackendUID).Msg("kubeovn DeleteVpcNAT failed; proceeding with VPC delete anyway")
+				h.log.Error().Err(natErr).Str("vpc", vnet.BackendUID).Msg("kubeovn DeleteVpcNAT failed")
+				_ = h.repo.UpdateVNetStatus(ctx, id, models.StatusFailed,
+					"deletion failed: removing the NAT gateway: "+natErr.Error(), "")
+				return
 			}
 		}
 

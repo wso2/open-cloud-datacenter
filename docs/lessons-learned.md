@@ -144,6 +144,23 @@ The pattern generalizes: **any per-VPC pod with a NIC into a tenant subnet must 
 cleaned up before that subnet can be deleted.** When adding new such pods, mirror
 this teardown behavior or you'll re-introduce the race.
 
+## NAT objects must be deleted one at a time
+
+**Caught 2026-12-07 on a live VNet delete.** Kube-OVN's admission webhook
+refuses to delete an `IptablesEIP` while its `IptablesSnatRule` exists, and a
+`VpcNatGateway` while its EIP exists. Rules and EIPs leave through a
+finalizer, so they still exist for a while after an accepted delete. Deleting
+the three back to back failed on the EIP, the failure was logged and ignored,
+and the gateway stayed, holding an address from the external pool.
+
+**The fix:** `DeleteVpcNAT` deletes each object and waits until it is gone
+before the next, and the subnet and VNet deletes fail instead of carrying on
+when it can't. `RunNATSweep` removes dc-api-labelled NAT objects whose VPC no
+longer exists, for leaks from older versions or interrupted deletes.
+
+Rule: when Kube-OVN objects reference each other, delete in dependency order
+and confirm each is gone; an accepted delete is not a finished one.
+
 ## Project namespace must be created via the provisioner, not just the DB row
 
 **Caught 2026-05-21 during M2.5 stage-6 integration runs.**

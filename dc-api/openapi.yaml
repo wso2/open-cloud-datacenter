@@ -2972,6 +2972,9 @@ paths:
         Returns 409 if the VNet has non-FAILED subnets, route tables, or
         peerings — delete those first.
 
+        If the VNet's NAT gateway can't be removed, the VNet becomes FAILED
+        with the reason in `message` and is not deleted; retry the delete.
+
         **Required role**: `owner`.
       responses:
         "202":
@@ -3123,6 +3126,10 @@ paths:
         release the logical switch while LSPs are pinned, so attempting the
         delete asynchronously would leave the subnet stuck in FAILED. Delete
         the attached resources first, then retry.
+
+        Deleting a VNet's last subnet also removes the VNet's NAT gateway. If
+        that fails, the subnet becomes FAILED with the reason in `message` and
+        is not deleted; retry the delete.
 
         **Required role**: `owner`.
       responses:
