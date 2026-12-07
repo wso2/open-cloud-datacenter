@@ -2356,8 +2356,19 @@ func (c *Client) EnsureProjectNamespace(
 		}
 	}
 
-	if _, err := c.dynamic.Resource(namespacesGVR).Create(ctx, nsObj, metav1.CreateOptions{}); err != nil && !k8serrors.IsAlreadyExists(err) {
-		return fmt.Errorf("ensure project namespace %s: create: %w", ns, err)
+	if _, err := c.dynamic.Resource(namespacesGVR).Create(ctx, nsObj, metav1.CreateOptions{}); err != nil {
+		if !k8serrors.IsAlreadyExists(err) {
+			return fmt.Errorf("ensure project namespace %s: create: %w", ns, err)
+		}
+		// Created by someone else since the Get above, possibly a replacement
+		// project with the same id: check it is ours before touching its quota.
+		cur, err := c.dynamic.Resource(namespacesGVR).Get(ctx, ns, metav1.GetOptions{})
+		if err != nil {
+			return fmt.Errorf("ensure project namespace %s: get after create: %w", ns, err)
+		}
+		if owner := cur.GetLabels()["dc-api.wso2.com/project-uuid"]; owner != projectUUID.String() {
+			return &common.NamespaceOwnerError{Namespace: ns, Owner: owner}
+		}
 	}
 
 applyQuota:

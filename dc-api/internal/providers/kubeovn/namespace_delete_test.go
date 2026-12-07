@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -269,5 +270,36 @@ func TestEnsureProjectNamespaceLeavesOtherOwners(t *testing.T) {
 	}
 	if n := deleteActions(dyn); n != 0 {
 		t.Errorf("issued %d deletes, want 0", n)
+	}
+}
+
+// TestEnsureProjectNamespaceCreateRace: the namespace doesn't exist at the
+// first lookup, then a replacement project creates it before our Create. The
+// stale call must see AlreadyExists, check the owner, and leave the
+// replacement's ResourceQuota alone.
+func TestEnsureProjectNamespaceCreateRace(t *testing.T) {
+	staleUUID, replacementUUID := uuid.New(), uuid.New()
+	c, dyn := newNamespaceClient(namespaceObj("dc-acme-web", map[string]string{
+		"dc-api/managed":               "true",
+		"dc-api.wso2.com/project-uuid": replacementUUID.String(),
+	}))
+	// The first namespace Get happens "before" the replacement's create.
+	first := true
+	dyn.PrependReactor("get", "namespaces", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if first {
+			first = false
+			return true, nil, k8serrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, "dc-acme-web")
+		}
+		return false, nil, nil
+	})
+	err := c.EnsureProjectNamespace(context.Background(), "acme", "web", staleUUID, 4, 8, 100, 10)
+	var owned *common.NamespaceOwnerError
+	if !errors.As(err, &owned) || owned.Owner != replacementUUID.String() {
+		t.Fatalf("got err=%v, want a NamespaceOwnerError naming the replacement", err)
+	}
+	for _, a := range dyn.Actions() {
+		if a.GetResource() == resourceQuotaGVR {
+			t.Errorf("stale call touched the ResourceQuota: %s", a.GetVerb())
+		}
 	}
 }
