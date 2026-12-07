@@ -757,6 +757,37 @@ cmd_seal() {
     fi
   fi
 
+  # Resolve the ingress TLS pair and check it before anything is written, so
+  # a bad pair leaves the overlay (and a --no-git checkout) untouched.
+  if [[ "$tls_source" == "tf" ]]; then
+    tls_crt_pem="$tls_crt_pem_tf"
+    tls_key_pem="$tls_key_pem_tf"
+  elif [[ "$tls_source" == "b" ]]; then
+    tls_crt_pem="$(cat "$tls_crt_path")"
+    tls_key_pem="$(cat "$tls_key_path")"
+  else
+    echo
+    echo "  generating self-signed cert (1yr) for $dcapi_hostname + $cloudui_hostname"
+    tls_workdir="$(mktemp -d)"
+    trap 'rm -rf "$tls_workdir"; cleanup_work_tree' EXIT
+    openssl req -x509 -nodes -newkey rsa:4096 \
+      -keyout "$tls_workdir/tls.key" -out "$tls_workdir/tls.crt" \
+      -days 365 \
+      -subj "/CN=$dcapi_hostname/O=Open Cloud Datacenter" \
+      -addext "subjectAltName=DNS:$dcapi_hostname,DNS:$cloudui_hostname" \
+      2>/dev/null
+    tls_crt_pem="$(cat "$tls_workdir/tls.crt")"
+    tls_key_pem="$(cat "$tls_workdir/tls.key")"
+    rm -rf "$tls_workdir"
+    trap cleanup_work_tree EXIT
+  fi
+
+  if ! tls_pair_matches "$tls_crt_pem" "$tls_key_pem"; then
+    echo "  ✗ the ingress TLS certificate and key are not valid PEM or do not match" >&2
+    echo "    (source: $tls_source). Nothing was written, sealed or pushed." >&2
+    exit 1
+  fi
+
   if $force; then
     echo
     echo "  ! --force given; overwriting any prior sealed-*.yaml"
@@ -850,33 +881,7 @@ cmd_seal() {
 
   # GitHub runner PAT seal removed — dc-runner retired (no arc/base in flux/platform).
 
-  # dc-api-tls
-  if [[ "$tls_source" == "tf" ]]; then
-    tls_crt_pem="$tls_crt_pem_tf"
-    tls_key_pem="$tls_key_pem_tf"
-  elif [[ "$tls_source" == "b" ]]; then
-    tls_crt_pem="$(cat "$tls_crt_path")"
-    tls_key_pem="$(cat "$tls_key_path")"
-  else
-    echo "  generating self-signed cert (1yr) for $dcapi_hostname + $cloudui_hostname"
-    tls_workdir="$(mktemp -d)"
-    trap 'rm -rf "$tls_workdir" "$cert_pem"; cleanup_work_tree' EXIT
-    openssl req -x509 -nodes -newkey rsa:4096 \
-      -keyout "$tls_workdir/tls.key" -out "$tls_workdir/tls.crt" \
-      -days 365 \
-      -subj "/CN=$dcapi_hostname/O=Open Cloud Datacenter" \
-      -addext "subjectAltName=DNS:$dcapi_hostname,DNS:$cloudui_hostname" \
-      2>/dev/null
-    tls_crt_pem="$(cat "$tls_workdir/tls.crt")"
-    tls_key_pem="$(cat "$tls_workdir/tls.key")"
-  fi
-
-  if ! tls_pair_matches "$tls_crt_pem" "$tls_key_pem"; then
-    echo "  ✗ the ingress TLS certificate and key are not valid PEM or do not match" >&2
-    echo "    (source: $tls_source). Nothing was sealed or pushed." >&2
-    exit 1
-  fi
-
+  # dc-api-tls (pair resolved and checked before sealing started)
   tls_crt_f="$(mktemp)"; printf '%s' "$tls_crt_pem" > "$tls_crt_f"
   tls_key_f="$(mktemp)"; printf '%s' "$tls_key_pem" > "$tls_key_f"
   kubectl create secret tls dc-api-tls \
