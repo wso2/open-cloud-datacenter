@@ -391,7 +391,20 @@ The win is that the next "register cs-team again" no longer hands
 ghost resources to the new tenant — it just looks empty, as it
 should.
 
-### 6b. Cascade-delete (pending)
+### 6b. Tenant and project delete; cascade-delete (pending)
+
+**What exists.** `DELETE /v1/admin/tenants/{id}` (platform admin) and
+`DELETE /v1/tenants/{tid}/projects/{pid}` refuse rather than cascade: a
+tenant with any project, or a project with any resource, gets `409` naming
+what is left. An empty one is marked `DELETING` (writes to it are refused
+with `409`) and `202` is returned. dc-api then deletes its Kubernetes
+namespace and, once that is gone, its service accounts, role assignments
+and row; audit events are kept. `internal/teardown` does this and resumes
+any delete a restart interrupted. Because everything inside must first be
+deleted through its own API, nothing is orphaned on the provider side.
+
+**What is pending** is a cascade: one call that deletes everything inside a
+tenant. The rest of this section is its design.
 
 The remaining gap: **resources outlive their tenant on harvester-dev.**
 The reconciler only processes `PENDING`/`DELETING` — it never

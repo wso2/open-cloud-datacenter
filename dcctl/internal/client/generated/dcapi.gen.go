@@ -390,6 +390,24 @@ func (e DatabaseNetworkVPCMode) Valid() bool {
 	}
 }
 
+// Defines values for LifecycleStatus.
+const (
+	LifecycleActive   LifecycleStatus = "ACTIVE"
+	LifecycleDeleting LifecycleStatus = "DELETING"
+)
+
+// Valid indicates whether the value is a known member of the LifecycleStatus enum.
+func (e LifecycleStatus) Valid() bool {
+	switch e {
+	case LifecycleActive:
+		return true
+	case LifecycleDeleting:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for NSGAttachmentTargetType.
 const (
 	NSGAttachmentTargetTypeNic    NSGAttachmentTargetType = "nic"
@@ -1868,6 +1886,11 @@ type KeyVaultSecretSummary struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// LifecycleStatus `DELETING` after a delete was accepted and until it finishes; the
+// tenant or project then disappears. While `DELETING`, requests that
+// would change it or anything in it are refused with `409`.
+type LifecycleStatus string
+
 // NSG defines model for NSG.
 type NSG struct {
 	// Attachments Current subnet attachments.
@@ -2171,6 +2194,11 @@ type Project struct {
 
 	// ProjectUuid Immutable project UUID — use for filtering and FK references
 	ProjectUuid openapi_types.UUID `json:"project_uuid"`
+
+	// Status `DELETING` after a delete was accepted and until it finishes; the
+	// tenant or project then disappears. While `DELETING`, requests that
+	// would change it or anything in it are refused with `409`.
+	Status LifecycleStatus `json:"status"`
 
 	// StorageGb Total storage quota (GiB) for this project
 	StorageGb int `json:"storage_gb"`
@@ -2486,6 +2514,11 @@ type Tenant struct {
 
 	// Name Human-readable display name. Defaults to `id` when not set explicitly.
 	Name string `json:"name"`
+
+	// Status `DELETING` after a delete was accepted and until it finishes; the
+	// tenant or project then disappears. While `DELETING`, requests that
+	// would change it or anything in it are refused with `409`.
+	Status *LifecycleStatus `json:"status,omitempty"`
 
 	// StorageGbCap Tenant capacity ceiling for storage (GB). Same model as `cpu_cores_cap`.
 	StorageGbCap *int `json:"storage_gb_cap,omitempty"`
@@ -3242,6 +3275,9 @@ type ClientInterface interface {
 
 	AdminCreateTenant(ctx context.Context, body AdminCreateTenantJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// AdminDeleteTenant request
+	AdminDeleteTenant(ctx context.Context, tenantId TenantID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// AdminUpdateTenantCapWithBody request with any body
 	AdminUpdateTenantCapWithBody(ctx context.Context, tenantId TenantID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -3741,6 +3777,18 @@ func (c *Client) AdminCreateTenantWithBody(ctx context.Context, contentType stri
 
 func (c *Client) AdminCreateTenant(ctx context.Context, body AdminCreateTenantJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAdminCreateTenantRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) AdminDeleteTenant(ctx context.Context, tenantId TenantID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAdminDeleteTenantRequest(c.Server, tenantId)
 	if err != nil {
 		return nil, err
 	}
@@ -5840,6 +5888,40 @@ func NewAdminCreateTenantRequestWithBody(server string, contentType string, body
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewAdminDeleteTenantRequest generates requests for AdminDeleteTenant
+func NewAdminDeleteTenantRequest(server string, tenantId TenantID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tenant_id", tenantId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/admin/tenants/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -12306,6 +12388,9 @@ type ClientWithResponsesInterface interface {
 
 	AdminCreateTenantWithResponse(ctx context.Context, body AdminCreateTenantJSONRequestBody, reqEditors ...RequestEditorFn) (*AdminCreateTenantResp, error)
 
+	// AdminDeleteTenantWithResponse request
+	AdminDeleteTenantWithResponse(ctx context.Context, tenantId TenantID, reqEditors ...RequestEditorFn) (*AdminDeleteTenantResp, error)
+
 	// AdminUpdateTenantCapWithBodyWithResponse request with any body
 	AdminUpdateTenantCapWithBodyWithResponse(ctx context.Context, tenantId TenantID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AdminUpdateTenantCapResp, error)
 
@@ -12889,6 +12974,41 @@ func (r AdminCreateTenantResp) ContentType() string {
 	return ""
 }
 
+type AdminDeleteTenantResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON400      *BadRequest
+	JSON401      *Unauthorized
+	JSON403      *Forbidden
+	JSON404      *NotFound
+	JSON409      *Conflict
+	JSON500      *InternalError
+}
+
+// Status returns HTTPResponse.Status
+func (r AdminDeleteTenantResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AdminDeleteTenantResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AdminDeleteTenantResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type AdminUpdateTenantCapResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -12897,6 +13017,7 @@ type AdminUpdateTenantCapResp struct {
 	JSON401      *Unauthorized
 	JSON403      *Forbidden
 	JSON404      *NotFound
+	JSON409      *Conflict
 	JSON500      *InternalError
 }
 
@@ -13361,6 +13482,7 @@ type CreateImageResp struct {
 	JSON202      *Image
 	JSON400      *BadRequest
 	JSON401      *Unauthorized
+	JSON409      *Conflict
 	JSON500      *InternalError
 }
 
@@ -13428,6 +13550,7 @@ type CheckPermissionsResp struct {
 	JSON400      *BadRequest
 	JSON401      *Unauthorized
 	JSON404      *NotFound
+	JSON409      *Conflict
 	JSON500      *InternalError
 }
 
@@ -13602,6 +13725,7 @@ type UpdateProjectQuotaResp struct {
 	JSON401      *Unauthorized
 	JSON403      *Forbidden
 	JSON404      *NotFound
+	JSON409      *Conflict
 	JSON500      *InternalError
 }
 
@@ -13835,6 +13959,7 @@ type CreateClusterResp struct {
 	JSON400      *BadRequest
 	JSON401      *Unauthorized
 	JSON403      *QuotaExceeded
+	JSON409      *Conflict
 	JSON500      *InternalError
 }
 
@@ -14137,6 +14262,7 @@ type CheckClusterPermissionsResp struct {
 	JSON400      *BadRequest
 	JSON401      *Unauthorized
 	JSON404      *NotFound
+	JSON409      *Conflict
 	JSON500      *InternalError
 }
 
@@ -14449,6 +14575,7 @@ type CheckDatabasePermissionsResp struct {
 	JSON400      *BadRequest
 	JSON401      *Unauthorized
 	JSON404      *NotFound
+	JSON409      *Conflict
 	JSON500      *InternalError
 }
 
@@ -14805,6 +14932,7 @@ type CheckKeyVaultPermissionsResp struct {
 	JSON400      *BadRequest
 	JSON401      *Unauthorized
 	JSON404      *NotFound
+	JSON409      *Conflict
 	JSON500      *InternalError
 }
 
@@ -15196,6 +15324,7 @@ type PutKeyVaultSecretResp struct {
 	JSON401      *Unauthorized
 	JSON403      *Forbidden
 	JSON404      *NotFound
+	JSON409      *Conflict
 	JSON500      *InternalError
 	JSON503      *ServiceUnavailable
 }
@@ -15268,6 +15397,7 @@ type CheckProjectPermissionsResp struct {
 	JSON400      *BadRequest
 	JSON401      *Unauthorized
 	JSON404      *NotFound
+	JSON409      *Conflict
 	JSON500      *InternalError
 }
 
@@ -15926,6 +16056,7 @@ type CheckVMPermissionsResp struct {
 	JSON400      *BadRequest
 	JSON401      *Unauthorized
 	JSON404      *NotFound
+	JSON409      *Conflict
 	JSON500      *InternalError
 }
 
@@ -16478,6 +16609,7 @@ type UpdateDNSRecordResp struct {
 	JSON401      *Unauthorized
 	JSON403      *Forbidden
 	JSON404      *NotFound
+	JSON409      *Conflict
 	JSON500      *InternalError
 }
 
@@ -16788,6 +16920,7 @@ type UpdateRouteTableRoutesResp struct {
 	JSON401      *Unauthorized
 	JSON403      *Forbidden
 	JSON404      *NotFound
+	JSON409      *Conflict
 	JSON500      *InternalError
 }
 
@@ -17208,6 +17341,15 @@ func (c *ClientWithResponses) AdminCreateTenantWithResponse(ctx context.Context,
 		return nil, err
 	}
 	return ParseAdminCreateTenantResp(rsp)
+}
+
+// AdminDeleteTenantWithResponse request returning *AdminDeleteTenantResp
+func (c *ClientWithResponses) AdminDeleteTenantWithResponse(ctx context.Context, tenantId TenantID, reqEditors ...RequestEditorFn) (*AdminDeleteTenantResp, error) {
+	rsp, err := c.AdminDeleteTenant(ctx, tenantId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAdminDeleteTenantResp(rsp)
 }
 
 // AdminUpdateTenantCapWithBodyWithResponse request with arbitrary body returning *AdminUpdateTenantCapResp
@@ -18820,6 +18962,67 @@ func ParseAdminCreateTenantResp(rsp *http.Response) (*AdminCreateTenantResp, err
 	return response, nil
 }
 
+// ParseAdminDeleteTenantResp parses an HTTP response from a AdminDeleteTenantWithResponse call
+func ParseAdminDeleteTenantResp(rsp *http.Response) (*AdminDeleteTenantResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AdminDeleteTenantResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseAdminUpdateTenantCapResp parses an HTTP response from a AdminUpdateTenantCapWithResponse call
 func ParseAdminUpdateTenantCapResp(rsp *http.Response) (*AdminUpdateTenantCapResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -18868,6 +19071,13 @@ func ParseAdminUpdateTenantCapResp(rsp *http.Response) (*AdminUpdateTenantCapRes
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest InternalError
@@ -19454,6 +19664,13 @@ func ParseCreateImageResp(rsp *http.Response) (*CreateImageResp, error) {
 		}
 		response.JSON401 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest InternalError
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -19554,6 +19771,13 @@ func ParseCheckPermissionsResp(rsp *http.Response) (*CheckPermissionsResp, error
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest InternalError
@@ -19852,6 +20076,13 @@ func ParseUpdateProjectQuotaResp(rsp *http.Response) (*UpdateProjectQuotaResp, e
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest InternalError
@@ -20195,6 +20426,13 @@ func ParseCreateClusterResp(rsp *http.Response) (*CreateClusterResp, error) {
 			return nil, err
 		}
 		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest InternalError
@@ -20653,6 +20891,13 @@ func ParseCheckClusterPermissionsResp(rsp *http.Response) (*CheckClusterPermissi
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest InternalError
@@ -21169,6 +21414,13 @@ func ParseCheckDatabasePermissionsResp(rsp *http.Response) (*CheckDatabasePermis
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest InternalError
@@ -21809,6 +22061,13 @@ func ParseCheckKeyVaultPermissionsResp(rsp *http.Response) (*CheckKeyVaultPermis
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest InternalError
@@ -22511,6 +22770,13 @@ func ParsePutKeyVaultSecretResp(rsp *http.Response) (*PutKeyVaultSecretResp, err
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest InternalError
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -22646,6 +22912,13 @@ func ParseCheckProjectPermissionsResp(rsp *http.Response) (*CheckProjectPermissi
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest InternalError
@@ -23733,6 +24006,13 @@ func ParseCheckVMPermissionsResp(rsp *http.Response) (*CheckVMPermissionsResp, e
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest InternalError
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -24641,6 +24921,13 @@ func ParseUpdateDNSRecordResp(rsp *http.Response) (*UpdateDNSRecordResp, error) 
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest InternalError
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -25154,6 +25441,13 @@ func ParseUpdateRouteTableRoutesResp(rsp *http.Response) (*UpdateRouteTableRoute
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest InternalError

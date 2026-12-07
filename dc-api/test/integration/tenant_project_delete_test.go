@@ -199,7 +199,7 @@ func TestTenantDelete(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusAccepted, status, "empty tenant: %s", body)
 
-	waitGone(t, admin, "/v1/tenants/"+tenantID)
+	waitGone(t, admin, "/v1/tenants/"+tenantID+"/cap-usage")
 	require.Zero(t, countRows(t, `SELECT count(*) FROM tenants WHERE id = $1`, tenantID))
 	require.Zero(t, countRows(t, `SELECT count(*) FROM role_assignments WHERE scope_uuid = $1`, tenantUUID),
 		"tenant role assignments must go with the tenant")
