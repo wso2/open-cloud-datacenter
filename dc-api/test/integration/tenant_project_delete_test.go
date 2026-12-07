@@ -392,10 +392,23 @@ func TestProjectDelete_TriggerWaitsForDelete(t *testing.T) {
 		insertErr <- err
 	}()
 
-	select {
-	case err := <-insertErr:
-		t.Fatalf("insert finished (err=%v) while the delete still held the project row; it must wait", err)
-	case <-time.After(500 * time.Millisecond):
+	// Prove the insert is actually waiting on the delete's lock before
+	// committing, rather than just not having started yet.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		select {
+		case err := <-insertErr:
+			t.Fatalf("insert finished (err=%v) while the delete still held the project row; it must wait", err)
+		default:
+		}
+		if countRows(t, `SELECT count(*) FROM pg_stat_activity
+			WHERE cardinality(pg_blocking_pids(pid)) > 0 AND query LIKE '%racing-vnet%'`) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the insert never showed up as blocked on the delete")
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	require.NoError(t, tx.Commit(ctx))
 	select {
@@ -416,4 +429,16 @@ func TestTenantCreate_ReservedID(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusBadRequest, status, "reserved id: %s", body)
 	require.Contains(t, string(body), "reserved")
+}
+
+// TestTenantCreate_DuplicateSaysAlreadyExists: the collision check must not
+// count a tenant as colliding with itself.
+func TestTenantCreate_DuplicateSaysAlreadyExists(t *testing.T) {
+	t.Parallel()
+	tenantID, _ := deleteTestTenant(t, "dup")
+	admin := deleteTestAdmin(t, tenantID)
+	body, status, err := admin.do(context.Background(), http.MethodPost, "/v1/admin/tenants", map[string]string{"id": tenantID})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusConflict, status, "duplicate tenant: %s", body)
+	require.Contains(t, string(body), "already exists")
 }

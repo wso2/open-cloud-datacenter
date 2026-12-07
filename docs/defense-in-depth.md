@@ -414,7 +414,8 @@ it alone while it still holds VMs, or for a project also volumes, that are
 not already being deleted. Namespace names can collide (tenant `a-b`
 project `c` and tenant `a` project `b-c` both map to `dc-a-b-c`), so
 creates that would share a namespace are refused, and the tenant id
-`tenant` is reserved.
+`tenant` is reserved. A delete leaves the namespace in place when another
+tenant or project still maps to it (a collision from before those checks).
 
 **What is pending** is a cascade: one call that deletes everything inside a
 tenant. The rest of this section is its design.

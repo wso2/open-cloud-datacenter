@@ -21,6 +21,7 @@ type fakeRepo struct {
 	finishedProjects []uuid.UUID
 	finishedTenants  []uuid.UUID
 	finishErr        error
+	sharedNamespace  bool
 }
 
 func (r *fakeRepo) FinishProjectDelete(_ context.Context, id uuid.UUID) error {
@@ -49,6 +50,10 @@ func (r *fakeRepo) ListDeletingProjects(context.Context) ([]models.Project, erro
 
 func (r *fakeRepo) ListDeletingTenants(context.Context) ([]models.Tenant, error) {
 	return r.tenants, nil
+}
+
+func (r *fakeRepo) NamespaceShared(context.Context, string, string, string) (bool, error) {
+	return r.sharedNamespace, nil
 }
 
 func (r *fakeRepo) finished() (projects, tenants int) {
@@ -189,5 +194,23 @@ func TestFollowTenantGivesUp(t *testing.T) {
 	s.FollowTenant("tester", tenant())
 	if _, n := repo.finished(); n != 0 {
 		t.Fatal("tenant finished although its namespace never went away")
+	}
+}
+
+func TestFinishLeavesSharedNamespace(t *testing.T) {
+	repo := &fakeRepo{sharedNamespace: true}
+	ns := &fakeNS{callsUntilGone: 1}
+	s := New(repo, ns, ns, zerolog.Nop())
+	if done, err := s.FinishProject(context.Background(), project()); err != nil || !done {
+		t.Fatalf("project: done=%v err=%v, want done", done, err)
+	}
+	if done, err := s.FinishTenant(context.Background(), tenant()); err != nil || !done {
+		t.Fatalf("tenant: done=%v err=%v, want done", done, err)
+	}
+	if ns.calls != 0 {
+		t.Errorf("namespace delete called %d times; a shared namespace must be left alone", ns.calls)
+	}
+	if p, tn := repo.finished(); p != 1 || tn != 1 {
+		t.Errorf("finished %d projects and %d tenants, want 1 and 1", p, tn)
 	}
 }

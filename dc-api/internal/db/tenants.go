@@ -91,7 +91,7 @@ func (r *Repository) CreateTenant(ctx context.Context, t models.Tenant) (*models
 
 	// Refuse a tenant whose namespace name a project already maps to. The
 	// check and the insert share namespaceTaken's lock (see there).
-	if taken, err := namespaceTaken(ctx, tx, common.NamespaceForTenant(t.ID), "", ""); err != nil {
+	if taken, err := namespaceTaken(ctx, tx, common.NamespaceForTenant(t.ID), t.ID, ""); err != nil {
 		return nil, err
 	} else if taken {
 		return nil, ErrNamespaceTaken
