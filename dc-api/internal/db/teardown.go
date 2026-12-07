@@ -5,10 +5,11 @@
 //  1. Mark*Deleting refuses a tenant or project that still holds anything
 //     (NotEmptyError lists what), and otherwise flips its status to DELETING.
 //     From then on the middleware refuses writes to it.
-//  2. Finish*Delete runs once its Kubernetes namespace is gone (see
-//     internal/teardown). It removes the rows that only make sense with the
-//     tenant or project (service accounts, role assignments, quotas) and then
-//     the row itself.
+//  2. WithDeleting* locks the row and runs one teardown step (deleting the
+//     Kubernetes namespace, see internal/teardown). Once the namespace is gone
+//     it removes, in the same transaction, the rows that only make sense with
+//     the tenant or project (service accounts, role assignments, quotas) and
+//     then the row itself.
 //
 // Audit events are never deleted.
 package db
@@ -152,36 +153,63 @@ func (r *Repository) MarkProjectDeleting(ctx context.Context, tenantID, projectI
 	return &p, nil
 }
 
-// FinishProjectDelete removes a DELETING project's service accounts, role
-// assignments and row (its project_quotas row cascades). Call it only after
-// the project's namespace is gone. A resource created in the project after it
-// was marked DELETING makes this fail on the foreign key; the project then
-// stays DELETING until that resource is deleted.
-func (r *Repository) FinishProjectDelete(ctx context.Context, projectUUID uuid.UUID) error {
+// WithDeletingProject coordinates one teardown step for a DELETING project.
+// It locks the project row (FOR UPDATE) and runs step while holding the lock;
+// step deletes the namespace and reports whether it is gone. Once it is, the
+// project's service accounts, role assignments and row (its project_quotas
+// row cascades) are removed in the same transaction.
+//
+// If the project is no longer DELETING, because another worker already
+// finished it, it returns done without running step: stale work stops before
+// touching Kubernetes. Holding the row lock also means no project with the
+// same id can be created until this step commits.
+//
+// A resource created in the project after it was marked DELETING (the insert
+// trigger makes this very unlikely) makes the row delete fail on the foreign
+// key; the project then stays DELETING until that resource is deleted.
+func (r *Repository) WithDeletingProject(ctx context.Context, projectUUID uuid.UUID, step func(context.Context) (bool, error)) (bool, error) {
+	return r.withDeleting(ctx, `SELECT true FROM projects WHERE project_uuid = $1 AND status = 'DELETING' FOR UPDATE`,
+		projectUUID, step, []finishStep{
+			{"service account role assignments", `
+				DELETE FROM role_assignments
+				WHERE  principal_type = 'service_account'
+				  AND  principal_id IN (SELECT id::text FROM service_accounts WHERE project_uuid = $1)`},
+			{"service accounts", `DELETE FROM service_accounts WHERE project_uuid = $1`},
+			{"role assignments", `DELETE FROM role_assignments WHERE scope_type = 'project' AND scope_uuid = $1`},
+			{"project", `DELETE FROM projects WHERE project_uuid = $1`},
+		})
+}
+
+type finishStep struct{ what, sql string }
+
+// withDeleting is the shared body of WithDeletingProject/WithDeletingTenant.
+func (r *Repository) withDeleting(ctx context.Context, lockQ string, id uuid.UUID,
+	step func(context.Context) (bool, error), finish []finishStep) (bool, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("db begin tx (finish project delete): %w", err)
+		return false, fmt.Errorf("db begin tx (teardown %s): %w", id, err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	steps := []struct{ what, sql string }{
-		{"service account role assignments", `
-			DELETE FROM role_assignments
-			WHERE  principal_type = 'service_account'
-			  AND  principal_id IN (SELECT id::text FROM service_accounts WHERE project_uuid = $1)`},
-		{"service accounts", `DELETE FROM service_accounts WHERE project_uuid = $1`},
-		{"role assignments", `DELETE FROM role_assignments WHERE scope_type = 'project' AND scope_uuid = $1`},
-		{"project", `DELETE FROM projects WHERE project_uuid = $1 AND status = 'DELETING'`},
+	var locked bool
+	if err := tx.QueryRow(ctx, lockQ, id).Scan(&locked); errors.Is(err, pgx.ErrNoRows) {
+		return true, nil // finished by another worker
+	} else if err != nil {
+		return false, fmt.Errorf("db lock %s for teardown: %w", id, err)
 	}
-	for _, s := range steps {
-		if _, err := tx.Exec(ctx, s.sql, projectUUID); err != nil {
-			return fmt.Errorf("db delete project %s %s: %w", projectUUID, s.what, err)
+	gone, err := step(ctx)
+	if err != nil || !gone {
+		return false, err
+	}
+	for _, f := range finish {
+		if _, err := tx.Exec(ctx, f.sql, id); err != nil {
+			return false, fmt.Errorf("db delete %s %s: %w", id, f.what, err)
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("db commit tx (finish project delete): %w", err)
+		return false, fmt.Errorf("db commit tx (teardown %s): %w", id, err)
 	}
-	return nil
+	return true, nil
 }
 
 // ListDeletingProjects returns every project in DELETING, oldest first.
@@ -273,35 +301,22 @@ func tenantProjects(ctx context.Context, tx pgx.Tx, tenantUUID uuid.UUID) ([]Rem
 	return out, rows.Err()
 }
 
-// FinishTenantDelete removes a DELETING tenant's service accounts, role
-// assignments, legacy quota row and the tenant row. Call it only after the
-// tenant's namespace is gone.
-func (r *Repository) FinishTenantDelete(ctx context.Context, tenantUUID uuid.UUID) error {
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("db begin tx (finish tenant delete): %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	steps := []struct{ what, sql string }{
-		{"service account role assignments", `
-			DELETE FROM role_assignments
-			WHERE  principal_type = 'service_account'
-			  AND  principal_id IN (SELECT id::text FROM service_accounts WHERE tenant_uuid = $1)`},
-		{"service accounts", `DELETE FROM service_accounts WHERE tenant_uuid = $1`},
-		{"role assignments", `DELETE FROM role_assignments WHERE scope_type = 'tenant' AND scope_uuid = $1`},
-		{"quota", `DELETE FROM quotas WHERE tenant_uuid = $1`},
-		{"tenant", `DELETE FROM tenants WHERE tenant_uuid = $1 AND status = 'DELETING'`},
-	}
-	for _, s := range steps {
-		if _, err := tx.Exec(ctx, s.sql, tenantUUID); err != nil {
-			return fmt.Errorf("db delete tenant %s %s: %w", tenantUUID, s.what, err)
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("db commit tx (finish tenant delete): %w", err)
-	}
-	return nil
+// WithDeletingTenant is WithDeletingProject for a tenant. Once step reports
+// the namespace gone, it removes the tenant's service accounts, role
+// assignments, legacy quota row and the tenant row. While the lock is held no
+// tenant with the same id can be registered.
+func (r *Repository) WithDeletingTenant(ctx context.Context, tenantUUID uuid.UUID, step func(context.Context) (bool, error)) (bool, error) {
+	return r.withDeleting(ctx, `SELECT true FROM tenants WHERE tenant_uuid = $1 AND status = 'DELETING' FOR UPDATE`,
+		tenantUUID, step, []finishStep{
+			{"service account role assignments", `
+				DELETE FROM role_assignments
+				WHERE  principal_type = 'service_account'
+				  AND  principal_id IN (SELECT id::text FROM service_accounts WHERE tenant_uuid = $1)`},
+			{"service accounts", `DELETE FROM service_accounts WHERE tenant_uuid = $1`},
+			{"role assignments", `DELETE FROM role_assignments WHERE scope_type = 'tenant' AND scope_uuid = $1`},
+			{"quota", `DELETE FROM quotas WHERE tenant_uuid = $1`},
+			{"tenant", `DELETE FROM tenants WHERE tenant_uuid = $1`},
+		})
 }
 
 // ListDeletingTenants returns every tenant in DELETING.

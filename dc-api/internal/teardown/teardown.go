@@ -3,7 +3,7 @@
 // A delete request only marks the tenant or project DELETING (see
 // db.MarkProjectDeleting / db.MarkTenantDeleting) and returns 202. This
 // package does the rest: it deletes the Kubernetes namespace, waits for it to
-// be gone, then removes the database rows (db.Finish*Delete).
+// be gone, then removes the database rows (db.WithDeleting*).
 //
 // Two callers drive it. The handler follows its own delete for a few minutes
 // (Follow*), so a typical delete completes promptly. Run is a background loop
@@ -28,8 +28,8 @@ import (
 
 // Repo is the subset of db.Repository teardown needs.
 type Repo interface {
-	FinishProjectDelete(ctx context.Context, projectUUID uuid.UUID) error
-	FinishTenantDelete(ctx context.Context, tenantUUID uuid.UUID) error
+	WithDeletingProject(ctx context.Context, projectUUID uuid.UUID, step func(context.Context) (bool, error)) (bool, error)
+	WithDeletingTenant(ctx context.Context, tenantUUID uuid.UUID, step func(context.Context) (bool, error)) (bool, error)
 	ListDeletingProjects(ctx context.Context) ([]models.Project, error)
 	ListDeletingTenants(ctx context.Context) ([]models.Tenant, error)
 	NamespaceShared(ctx context.Context, ns, selfTenant, selfProject string) (bool, error)
@@ -75,12 +75,18 @@ func (s *Service) WithInterval(d time.Duration) *Service {
 	return s
 }
 
-// FinishProject deletes a DELETING project's namespace and, once it is gone,
-// the project's rows. It reports whether the project is fully deleted.
+// FinishProject runs one teardown step for a DELETING project: it deletes the
+// project's namespace and, once it is gone, the project's rows. The step runs
+// under the project's row lock (Repo.WithDeletingProject), so a second worker
+// for the same project waits, and then stops without touching Kubernetes once
+// the first has finished. It reports whether the project is fully deleted.
 func (s *Service) FinishProject(ctx context.Context, p models.Project) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, stepTimeout)
 	defer cancel()
-	if s.projectNS != nil {
+	return s.repo.WithDeletingProject(ctx, p.ProjectUUID, func(ctx context.Context) (bool, error) {
+		if s.projectNS == nil {
+			return true, nil
+		}
 		ns := common.NamespaceForProject(p.TenantID, p.ID)
 		shared, err := s.repo.NamespaceShared(ctx, ns, p.TenantID, p.ID)
 		if err != nil {
@@ -91,20 +97,13 @@ func (s *Service) FinishProject(ctx context.Context, p models.Project) (bool, er
 			// namespace still belongs to another tenant or project.
 			s.log.Warn().Str("namespace", ns).Str("tenant", p.TenantID).Str("project", p.ID).
 				Msg("namespace is shared with another tenant or project; leaving it")
-		} else {
-			gone, err := s.deleteNamespace(ctx, p.ProjectUUID, s.repo.ProjectUUIDExists,
-				func(owner uuid.UUID) (bool, error) {
-					return s.projectNS.DeleteProjectNamespace(ctx, p.TenantID, p.ID, owner)
-				})
-			if err != nil || !gone {
-				return false, err
-			}
+			return true, nil
 		}
-	}
-	if err := s.repo.FinishProjectDelete(ctx, p.ProjectUUID); err != nil {
-		return false, err
-	}
-	return true, nil
+		return s.deleteNamespace(ctx, p.ProjectUUID, s.repo.ProjectUUIDExists,
+			func(owner uuid.UUID) (bool, error) {
+				return s.projectNS.DeleteProjectNamespace(ctx, p.TenantID, p.ID, owner)
+			})
+	})
 }
 
 // deleteNamespace deletes a namespace as owner want. If the namespace is
@@ -141,7 +140,10 @@ func (s *Service) deleteNamespace(ctx context.Context, want uuid.UUID,
 func (s *Service) FinishTenant(ctx context.Context, t models.Tenant) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, stepTimeout)
 	defer cancel()
-	if s.tenantNS != nil {
+	return s.repo.WithDeletingTenant(ctx, t.TenantUUID, func(ctx context.Context) (bool, error) {
+		if s.tenantNS == nil {
+			return true, nil
+		}
 		ns := common.NamespaceForTenant(t.ID)
 		shared, err := s.repo.NamespaceShared(ctx, ns, t.ID, "")
 		if err != nil {
@@ -150,20 +152,13 @@ func (s *Service) FinishTenant(ctx context.Context, t models.Tenant) (bool, erro
 		if shared {
 			s.log.Warn().Str("namespace", ns).Str("tenant", t.ID).
 				Msg("namespace is shared with a project; leaving it")
-		} else {
-			gone, err := s.deleteNamespace(ctx, t.TenantUUID, s.repo.TenantUUIDExists,
-				func(owner uuid.UUID) (bool, error) {
-					return s.tenantNS.DeleteTenantNamespace(ctx, t.ID, owner)
-				})
-			if err != nil || !gone {
-				return false, err
-			}
+			return true, nil
 		}
-	}
-	if err := s.repo.FinishTenantDelete(ctx, t.TenantUUID); err != nil {
-		return false, err
-	}
-	return true, nil
+		return s.deleteNamespace(ctx, t.TenantUUID, s.repo.TenantUUIDExists,
+			func(owner uuid.UUID) (bool, error) {
+				return s.tenantNS.DeleteTenantNamespace(ctx, t.ID, owner)
+			})
+	})
 }
 
 // FollowProject finishes p in the foreground of a background task: it retries

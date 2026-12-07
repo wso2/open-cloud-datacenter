@@ -24,26 +24,41 @@ type fakeRepo struct {
 	finishErr        error
 	sharedNamespace  bool
 	liveUUIDs        map[uuid.UUID]bool
+	done             map[uuid.UUID]bool // finished deletes, as the row would be gone
 }
 
-func (r *fakeRepo) FinishProjectDelete(_ context.Context, id uuid.UUID) error {
+// withDeleting mimics db.withDeleting: a finished delete stops at once,
+// otherwise step runs and, once the namespace is gone, the rows are removed.
+func (r *fakeRepo) withDeleting(u uuid.UUID, step func(context.Context) (bool, error), finished *[]uuid.UUID) (bool, error) {
+	r.mu.Lock()
+	if r.done[u] {
+		r.mu.Unlock()
+		return true, nil
+	}
+	r.mu.Unlock()
+	gone, err := step(context.Background())
+	if err != nil || !gone {
+		return false, err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.finishErr != nil {
-		return r.finishErr
+		return false, r.finishErr
 	}
-	r.finishedProjects = append(r.finishedProjects, id)
-	return nil
+	*finished = append(*finished, u)
+	if r.done == nil {
+		r.done = map[uuid.UUID]bool{}
+	}
+	r.done[u] = true
+	return true, nil
 }
 
-func (r *fakeRepo) FinishTenantDelete(_ context.Context, id uuid.UUID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.finishErr != nil {
-		return r.finishErr
-	}
-	r.finishedTenants = append(r.finishedTenants, id)
-	return nil
+func (r *fakeRepo) WithDeletingProject(_ context.Context, u uuid.UUID, step func(context.Context) (bool, error)) (bool, error) {
+	return r.withDeleting(u, step, &r.finishedProjects)
+}
+
+func (r *fakeRepo) WithDeletingTenant(_ context.Context, u uuid.UUID, step func(context.Context) (bool, error)) (bool, error) {
+	return r.withDeleting(u, step, &r.finishedTenants)
 }
 
 func (r *fakeRepo) ListDeletingProjects(context.Context) ([]models.Project, error) {
@@ -259,5 +274,24 @@ func TestFinishLeavesLiveOwnersNamespace(t *testing.T) {
 	}
 	if n, _ := repo.finished(); n != 0 {
 		t.Error("project rows removed although its namespace couldn't be")
+	}
+}
+
+func TestStaleWorkerStopsWithoutTouchingNamespace(t *testing.T) {
+	repo := &fakeRepo{}
+	ns := &fakeNS{callsUntilGone: 1}
+	s := New(repo, ns, ns, zerolog.Nop())
+	p := project()
+	if done, err := s.FinishProject(context.Background(), p); err != nil || !done {
+		t.Fatalf("first worker: done=%v err=%v", done, err)
+	}
+	calls := ns.calls
+	// A second worker still holding p (e.g. the loop after the follow-up
+	// task finished it) must stop before any namespace call.
+	if done, err := s.FinishProject(context.Background(), p); err != nil || !done {
+		t.Fatalf("second worker: done=%v err=%v, want done", done, err)
+	}
+	if ns.calls != calls {
+		t.Errorf("second worker called the namespace delete %d more times; want 0", ns.calls-calls)
 	}
 }
