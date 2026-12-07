@@ -38,6 +38,7 @@ func newAdminTenantCmd() *cobra.Command {
 	cmd.AddCommand(
 		newAdminTenantCreateCmd(),
 		newAdminTenantCapCmd(),
+		newAdminTenantDeleteCmd(),
 	)
 	return cmd
 }

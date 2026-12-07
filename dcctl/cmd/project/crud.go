@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/wso2/dcctl/internal/client"
@@ -346,19 +347,23 @@ func runProjectGet(ctx context.Context, tenantID, projectID string, outputJSON b
 // ── project delete ────────────────────────────────────────────────────────────
 
 func newProjectDeleteCmd() *cobra.Command {
-	var skipConfirm bool
+	var skipConfirm, noWait bool
 
 	cmd := &cobra.Command{
 		Use:   "delete <project-id>",
 		Short: "Delete a project",
-		Long: `Delete a project. The project must be empty (no VMs, clusters, VNets, or other
-resources). Delete all resources within the project before deleting the project.
+		Long: `Delete a project. The project must be empty: if anything is left (VMs, clusters,
+VNets, key vaults, databases, ...), the delete is refused and the error lists it.
+Delete those first.
+
+The project's service accounts and role assignments are deleted with it. By default
+dcctl waits until the project is gone; --no-wait returns once the delete is accepted.
 
 This action cannot be undone.
 
 Examples:
   dcctl project delete old-project
-  dcctl project delete old-project --yes`,
+  dcctl project delete old-project --yes --no-wait`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -367,14 +372,15 @@ Examples:
 			if err != nil {
 				return err
 			}
-			return runProjectDelete(cmd.Context(), tenantID, args[0], skipConfirm)
+			return runProjectDelete(cmd.Context(), tenantID, args[0], skipConfirm, noWait)
 		},
 	}
 	cmd.Flags().BoolVarP(&skipConfirm, "yes", "y", false, "Skip confirmation prompt")
+	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Return once the delete is accepted instead of waiting until the project is gone")
 	return cmd
 }
 
-func runProjectDelete(ctx context.Context, tenantID, projectID string, skipConfirm bool) error {
+func runProjectDelete(ctx context.Context, tenantID, projectID string, skipConfirm, noWait bool) error {
 	if !confirmDelete(fmt.Sprintf("Delete project %s in tenant %s? This cannot be undone. [y/N] ", projectID, tenantID), skipConfirm) {
 		fmt.Println("Cancelled.")
 		return nil
@@ -393,9 +399,36 @@ func runProjectDelete(ctx context.Context, tenantID, projectID string, skipConfi
 	if resp.StatusCode() >= http.StatusMultipleChoices {
 		return apiErrorf(resp.StatusCode(), resp.Body)
 	}
-	fmt.Printf("Project %s deleted from tenant %s.\n", projectID, tenantID)
-	return nil
+	if noWait {
+		fmt.Printf("Deleting project %s in tenant %s. Check with: dcctl project get %s\n", projectID, tenantID, projectID)
+		return nil
+	}
+
+	fmt.Printf("Deleting project %s", projectID)
+	deadline := time.Now().Add(projectDeleteTimeout)
+	for time.Now().Before(deadline) {
+		time.Sleep(projectDeletePoll)
+		fmt.Print(".")
+		get, err := apiClient.Typed.GetProjectWithResponse(ctx, tenantID, projectID)
+		if err != nil {
+			continue
+		}
+		if get.StatusCode() == http.StatusNotFound {
+			fmt.Println(" done!")
+			fmt.Printf("Project %s deleted from tenant %s.\n", projectID, tenantID)
+			return nil
+		}
+	}
+	fmt.Println()
+	return fmt.Errorf("project %s is still being deleted after %s; check with: dcctl project get %s",
+		projectID, projectDeleteTimeout, projectID)
 }
+
+// How often and how long `project delete` polls; vars so tests can shorten them.
+var (
+	projectDeletePoll    = 2 * time.Second
+	projectDeleteTimeout = 5 * time.Minute
+)
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -416,6 +449,9 @@ func printProject(p *dcapi.Project) {
 	row(14, "Created", p.CreatedAt.Format("2006-01-02T15:04:05Z07:00"))
 	row(14, "Updated", p.UpdatedAt.Format("2006-01-02T15:04:05Z07:00"))
 	row(14, "Created by", p.CreatedBy)
+	if p.Status == dcapi.LifecycleDeleting {
+		row(14, "Status", "DELETING")
+	}
 }
 
 func row(labelWidth int, label, value string) {

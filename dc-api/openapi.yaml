@@ -2820,9 +2820,9 @@ paths:
         Otherwise the tenant becomes `DELETING` and `202` is returned. dc-api
         then removes its tenant-level service accounts and role assignments
         and the tenant itself; audit history is kept. Poll
-        `GET /v1/tenants/{tenant_id}` until it returns `404`. While `DELETING`,
-        requests that would change the tenant are refused with `409`.
-        Repeating the delete returns `202` again.
+        `GET /v1/tenants/{tenant_id}/cap-usage` until it returns `404`.
+        While `DELETING`, requests that would change the tenant are refused
+        with `409`. Repeating the delete returns `202` again.
 
         **Required auth**: platform admin.
       responses:
@@ -6207,6 +6207,9 @@ components:
     LifecycleStatus:
       type: string
       enum: [ACTIVE, DELETING]
+      # Explicit Go constant names keep oapi-codegen from renaming other
+      # enums' constants that share these values (e.g. ResourceStatus).
+      x-enum-varnames: [LifecycleActive, LifecycleDeleting]
       description: |
         `DELETING` after a delete was accepted and until it finishes; the
         tenant or project then disappears. While `DELETING`, requests that
