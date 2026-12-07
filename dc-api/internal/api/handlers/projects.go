@@ -245,11 +245,10 @@ func (h *ProjectHandler) Create(w http.ResponseWriter, r *http.Request) {
 }
 
 // ensureNamespace creates or updates p's namespace and ResourceQuota in the
-// background. A delete can be accepted before or while this runs, and the
-// project's id can even be reused by a new project, so it checks the project
-// by UUID before and after the Kubernetes call. It skips a project that is
-// gone, and removes a namespace it may have created for one that went away
-// meanwhile: teardown may already have seen "no namespace" and finished.
+// background, holding a share lock on the ACTIVE project row while it does
+// (db.WithActiveProject). A delete takes that row FOR UPDATE, so it waits for
+// this to finish, and this does nothing once a delete has been accepted. A
+// task can therefore never act for a deleted or replaced project.
 func (h *ProjectHandler) ensureNamespace(p models.Project, maxVolumes int, timeout time.Duration, failMsg string) {
 	if h.nsProvisioner == nil {
 		return
@@ -258,30 +257,16 @@ func (h *ProjectHandler) ensureNamespace(p models.Project, maxVolumes int, timeo
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		log := h.log.With().Str("tenant", p.TenantID).Str("project", p.ID).Logger()
-		if h.projectGone(ctx, p) {
-			return
-		}
-		if err := h.nsProvisioner.EnsureProjectNamespace(ctx, p.TenantID, p.ID, p.ProjectUUID, p.CPUCores, p.MemoryGB, p.StorageGB, maxVolumes); err != nil {
+		ran, err := h.repo.WithActiveProject(ctx, p.ProjectUUID, func(ctx context.Context) error {
+			return h.nsProvisioner.EnsureProjectNamespace(ctx, p.TenantID, p.ID, p.ProjectUUID, p.CPUCores, p.MemoryGB, p.StorageGB, maxVolumes)
+		})
+		switch {
+		case err != nil:
 			log.Warn().Err(err).Msg(failMsg)
-		}
-		if h.projectGone(ctx, p) {
-			if _, err := h.nsProvisioner.DeleteProjectNamespace(ctx, p.TenantID, p.ID, p.ProjectUUID); err != nil {
-				log.Warn().Err(err).Msg("project deleted while its namespace was being provisioned; removing the namespace failed")
-			}
+		case !ran:
+			log.Info().Msg("project no longer active; namespace provisioning skipped")
 		}
 	})
-}
-
-// projectGone reports whether project p (by UUID) no longer exists or is
-// being deleted. A lookup error counts as not gone: removing a live project's
-// namespace would be worse than leaving a stray one, which the namespace
-// delete's owner check then leaves alone.
-func (h *ProjectHandler) projectGone(ctx context.Context, p models.Project) bool {
-	cur, err := h.repo.GetProject(ctx, p.TenantID, p.ID)
-	if err != nil {
-		return false
-	}
-	return cur == nil || cur.ProjectUUID != p.ProjectUUID || cur.Status != models.LifecycleActive
 }
 
 // List handles GET /v1/tenants/{tenant_id}/projects.

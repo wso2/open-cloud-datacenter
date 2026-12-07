@@ -442,3 +442,57 @@ func TestTenantCreate_DuplicateSaysAlreadyExists(t *testing.T) {
 	require.Equal(t, http.StatusConflict, status, "duplicate tenant: %s", body)
 	require.Contains(t, string(body), "already exists")
 }
+
+// TestProjectDelete_WaitsForProvisioning: background namespace provisioning
+// holds a share lock on the ACTIVE project row. A delete must wait for it, and
+// provisioning that starts after the delete must not run, so no provisioning
+// step ever acts for a deleted or replaced project.
+func TestProjectDelete_WaitsForProvisioning(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tenantID, owner := deleteTestTenant(t, "del-prov")
+	projectUUID := createDeleteTestProject(t, owner)
+
+	inFn, release := make(chan struct{}), make(chan struct{})
+	provisioned := make(chan error, 1)
+	go func() {
+		_, err := env.DB.WithActiveProject(ctx, projectUUID, func(context.Context) error {
+			close(inFn)
+			<-release
+			return nil
+		})
+		provisioned <- err
+	}()
+	<-inFn
+
+	marked := make(chan error, 1)
+	go func() {
+		_, err := env.DB.MarkProjectDeleting(ctx, tenantID, "p1")
+		marked <- err
+	}()
+	// Prove the delete is blocked on the provisioning lock.
+	deadline := time.Now().Add(10 * time.Second)
+	for countRows(t, `SELECT count(*) FROM pg_stat_activity
+		WHERE cardinality(pg_blocking_pids(pid)) > 0 AND query LIKE '%FROM projects WHERE tenant_id = $1 AND id = $2 FOR UPDATE%'`) == 0 {
+		select {
+		case err := <-marked:
+			t.Fatalf("delete finished (err=%v) while provisioning held the project", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the delete never showed up as blocked on provisioning")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	close(release)
+	require.NoError(t, <-provisioned)
+	require.NoError(t, <-marked, "the delete proceeds once provisioning is done")
+
+	ran, err := env.DB.WithActiveProject(ctx, projectUUID, func(context.Context) error {
+		t.Error("provisioning ran for a project that is being deleted")
+		return nil
+	})
+	require.NoError(t, err)
+	require.False(t, ran)
+}
