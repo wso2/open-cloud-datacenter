@@ -39,6 +39,7 @@ import (
 	"github.com/wso2/dc-api/internal/providers/kvi"
 	"github.com/wso2/dc-api/internal/providers/rancher"
 	"github.com/wso2/dc-api/internal/reconciler"
+	"github.com/wso2/dc-api/internal/teardown"
 )
 
 // provisionDrainTimeout bounds the post-Shutdown wait for the handlers'
@@ -469,6 +470,13 @@ func main() {
 	// instead of killing a provision mid-flight on a rolling deploy.
 	tasks := &async.Group{}
 
+	// ── Tenant and project teardown ─────────────────────────────────────────
+	// A delete request marks the tenant or project DELETING; this service
+	// removes its namespace and then its rows. The loop resumes deletes left
+	// unfinished by a restart or a slow namespace.
+	td := teardown.New(repo, nsProvisioner, tenantNSProvisioner, log.Logger)
+	go td.Run(ctx)
+
 	// ── Router ────────────────────────────────────────────────────────────────
 	// All wiring happens in NewRouter. main.go does not know about individual routes.
 	router := api.NewRouter(api.RouterDeps{
@@ -488,6 +496,7 @@ func main() {
 		DNSSearchDomain:     cfg.VPCDNSSearchDomain,
 		NSProvisioner:       nsProvisioner,
 		TenantNSProvisioner: tenantNSProvisioner,
+		Teardown:            td,
 		KVIProvisioner:      kviProvisioner,
 		DatabaseProvisioner: dbaasProvisioner,
 		DBaaSOSImage:        cfg.DBaaSOSImage,

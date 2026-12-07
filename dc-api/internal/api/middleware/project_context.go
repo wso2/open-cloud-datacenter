@@ -76,7 +76,7 @@ func (p *ProjectContext) Validate(next http.Handler) http.Handler {
 		}
 
 		// Resolve slug → project_uuid. Missing row = 404 for everyone.
-		projectUUID, err := p.repo.GetProjectUUIDByTenantAndSlug(r.Context(), tenantID, urlProject)
+		projectUUID, status, err := p.repo.GetProjectStateByTenantAndSlug(r.Context(), tenantID, urlProject)
 		if err != nil {
 			log.Error().Err(err).Str("tenant", tenantID).Str("project", urlProject).
 				Msg("project_context: project uuid lookup failed")
@@ -88,8 +88,14 @@ func (p *ProjectContext) Validate(next http.Handler) http.Handler {
 			return
 		}
 
-		// Helper to inject both keys and dispatch.
+		// Helper to inject both keys and dispatch. Runs only once access is
+		// granted, so the DELETING refusal never reveals a project to a caller
+		// who would get 404.
 		dispatch := func(ctx context.Context) {
+			if status == models.LifecycleDeleting && writesTo(r.Method) {
+				respond.Error(w, http.StatusConflict, "project is being deleted")
+				return
+			}
 			ctx = context.WithValue(ctx, ContextKeyProjectID, urlProject)
 			ctx = context.WithValue(ctx, ContextKeyProjectUUID, projectUUID)
 			next.ServeHTTP(w, r.WithContext(ctx))

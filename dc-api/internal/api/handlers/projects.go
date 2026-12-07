@@ -36,6 +36,7 @@ import (
 	"github.com/wso2/dc-api/internal/models"
 	"github.com/wso2/dc-api/internal/providers"
 	"github.com/wso2/dc-api/internal/rbac"
+	"github.com/wso2/dc-api/internal/teardown"
 )
 
 // ProjectHandler handles all /v1/tenants/{tenant_id}/projects endpoints.
@@ -45,14 +46,16 @@ type ProjectHandler struct {
 	// tasks tracks the async namespace-provisioning goroutines so shutdown can
 	// drain them (bounded). May be nil (tests) — async.Group is nil-receiver-safe.
 	tasks *async.Group
+	// teardown finishes a delete after Delete marks the project DELETING.
+	teardown *teardown.Service
 	log       zerolog.Logger
 }
 
 // NewProjectHandler creates a ProjectHandler with injected dependencies.
 // nsProvisioner may be nil — when nil, K8s namespace creation is skipped
 // (acceptable in tests or when running without a Kubernetes backend).
-func NewProjectHandler(repo *db.Repository, nsProvisioner providers.ProjectNamespaceProvisioner, tasks *async.Group, log zerolog.Logger) *ProjectHandler {
-	return &ProjectHandler{repo: repo, nsProvisioner: nsProvisioner, tasks: tasks, log: log}
+func NewProjectHandler(repo *db.Repository, nsProvisioner providers.ProjectNamespaceProvisioner, tasks *async.Group, td *teardown.Service, log zerolog.Logger) *ProjectHandler {
+	return &ProjectHandler{repo: repo, nsProvisioner: nsProvisioner, tasks: tasks, teardown: td, log: log}
 }
 
 // ── DTOs ──────────────────────────────────────────────────────────────────────
@@ -136,6 +139,7 @@ type projectResponse struct {
 	CreatedAt   string `json:"created_at"`
 	UpdatedAt   string `json:"updated_at"`
 	CreatedBy   string `json:"created_by"`
+	Status      string `json:"status"`
 }
 
 func projectToResponse(p *models.Project, q *models.ProjectQuota) projectResponse {
@@ -151,6 +155,7 @@ func projectToResponse(p *models.Project, q *models.ProjectQuota) projectRespons
 		CreatedAt:   p.CreatedAt.Format(time.RFC3339),
 		UpdatedAt:   p.UpdatedAt.Format(time.RFC3339),
 		CreatedBy:   p.CreatedBy,
+		Status:      p.Status,
 	}
 	if q != nil {
 		resp.MaxVNets = q.MaxVNets
@@ -362,16 +367,25 @@ func (h *ProjectHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 	projectID := chi.URLParam(r, "project_id")
 
-	if err := h.repo.DeleteProject(r.Context(), tenantID, projectID); err != nil {
-		if err == db.ErrProjectNotEmpty {
-			writeError(w, http.StatusConflict, "project has active resources; delete them first")
-			return
-		}
+	// Refuse a non-empty project; otherwise mark it DELETING. The namespace
+	// and remaining rows are removed in the background (internal/teardown).
+	p, err := h.repo.MarkProjectDeleting(r.Context(), tenantID, projectID)
+	var notEmpty *db.NotEmptyError
+	switch {
+	case errors.As(err, &notEmpty):
+		writeError(w, http.StatusConflict, notEmpty.Error())
+		return
+	case errors.Is(err, db.ErrProjectNotFound):
+		writeError(w, http.StatusNotFound, "project not found")
+		return
+	case err != nil:
 		h.log.Error().Err(err).Str("tenant", tenantID).Str("project", projectID).Msg("delete project")
 		writeError(w, http.StatusInternalServerError, "failed to delete project")
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	_, actor, _ := middleware.PrincipalFromContext(r.Context())
+	h.tasks.Go(func() { h.teardown.FollowProject(actor, *p) })
+	w.WriteHeader(http.StatusAccepted)
 }
 
 // GetTenantCapUsage handles GET /v1/tenants/{tenant_id}/cap-usage.

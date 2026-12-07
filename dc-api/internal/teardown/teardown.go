@@ -1,0 +1,182 @@
+// Package teardown finishes tenant and project deletes.
+//
+// A delete request only marks the tenant or project DELETING (see
+// db.MarkProjectDeleting / db.MarkTenantDeleting) and returns 202. This
+// package does the rest: it deletes the Kubernetes namespace, waits for it to
+// be gone, then removes the database rows (db.Finish*Delete).
+//
+// Two callers drive it. The handler follows its own delete for a few minutes
+// (Follow*), so a typical delete completes promptly. Run is a background loop
+// that resumes every tenant and project left DELETING, which covers a dc-api
+// restart mid-delete and a namespace that takes longer to terminate. Both
+// paths are idempotent, so running them together is safe.
+package teardown
+
+import (
+	"context"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/rs/zerolog"
+
+	"github.com/wso2/dc-api/internal/audit"
+	"github.com/wso2/dc-api/internal/models"
+	"github.com/wso2/dc-api/internal/providers"
+)
+
+// Repo is the subset of db.Repository teardown needs.
+type Repo interface {
+	FinishProjectDelete(ctx context.Context, projectUUID uuid.UUID) error
+	FinishTenantDelete(ctx context.Context, tenantUUID uuid.UUID) error
+	ListDeletingProjects(ctx context.Context) ([]models.Project, error)
+	ListDeletingTenants(ctx context.Context) ([]models.Tenant, error)
+}
+
+const (
+	defaultInterval = 60 * time.Second
+	followFor       = 3 * time.Minute
+	followEvery     = 5 * time.Second
+	stepTimeout     = 30 * time.Second
+)
+
+// Service finishes tenant and project deletes.
+type Service struct {
+	repo        Repo
+	projectNS   providers.ProjectNamespaceProvisioner // nil: no namespaces to remove
+	tenantNS    providers.TenantNamespaceProvisioner  // nil: no namespaces to remove
+	interval    time.Duration
+	followFor   time.Duration
+	followEvery time.Duration
+	log         zerolog.Logger
+}
+
+// New returns a Service. Either provisioner may be nil when dc-api runs
+// without Kubernetes; the delete then only removes database rows.
+func New(repo Repo, projectNS providers.ProjectNamespaceProvisioner, tenantNS providers.TenantNamespaceProvisioner, log zerolog.Logger) *Service {
+	return &Service{
+		repo:        repo,
+		projectNS:   projectNS,
+		tenantNS:    tenantNS,
+		interval:    defaultInterval,
+		followFor:   followFor,
+		followEvery: followEvery,
+		log:         log.With().Str("component", "teardown").Logger(),
+	}
+}
+
+// WithInterval overrides Run's polling interval (tests).
+func (s *Service) WithInterval(d time.Duration) *Service {
+	s.interval = d
+	return s
+}
+
+// FinishProject deletes a DELETING project's namespace and, once it is gone,
+// the project's rows. It reports whether the project is fully deleted.
+func (s *Service) FinishProject(ctx context.Context, p models.Project) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, stepTimeout)
+	defer cancel()
+	if s.projectNS != nil {
+		gone, err := s.projectNS.DeleteProjectNamespace(ctx, p.TenantID, p.ID, p.ProjectUUID)
+		if err != nil || !gone {
+			return false, err
+		}
+	}
+	if err := s.repo.FinishProjectDelete(ctx, p.ProjectUUID); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// FinishTenant is FinishProject for a DELETING tenant.
+func (s *Service) FinishTenant(ctx context.Context, t models.Tenant) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, stepTimeout)
+	defer cancel()
+	if s.tenantNS != nil {
+		gone, err := s.tenantNS.DeleteTenantNamespace(ctx, t.ID, t.TenantUUID)
+		if err != nil || !gone {
+			return false, err
+		}
+	}
+	if err := s.repo.FinishTenantDelete(ctx, t.TenantUUID); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// FollowProject finishes p in the foreground of a background task: it retries
+// for a few minutes and leaves anything slower to Run. actor is recorded on
+// the audit trail. Call it from a tracked goroutine.
+func (s *Service) FollowProject(actor string, p models.Project) {
+	s.follow(actor, s.log.With().Str("tenant", p.TenantID).Str("project", p.ID).Logger(),
+		func(ctx context.Context) (bool, error) { return s.FinishProject(ctx, p) })
+}
+
+// FollowTenant is FollowProject for a tenant.
+func (s *Service) FollowTenant(actor string, t models.Tenant) {
+	s.follow(actor, s.log.With().Str("tenant", t.ID).Logger(),
+		func(ctx context.Context) (bool, error) { return s.FinishTenant(ctx, t) })
+}
+
+func (s *Service) follow(actor string, log zerolog.Logger, step func(context.Context) (bool, error)) {
+	ctx, cancel := context.WithTimeout(audit.WithActor(context.Background(), actor), s.followFor)
+	defer cancel()
+	for {
+		done, err := step(ctx)
+		if done {
+			log.Info().Msg("delete finished")
+			return
+		}
+		if err != nil {
+			log.Warn().Err(err).Msg("delete step failed; retrying")
+		}
+		select {
+		case <-ctx.Done():
+			log.Info().Msg("delete still in progress; the teardown loop will finish it")
+			return
+		case <-time.After(s.followEvery):
+		}
+	}
+}
+
+// Run resumes every DELETING project and tenant now and then on each tick,
+// until ctx is cancelled.
+func (s *Service) Run(ctx context.Context) {
+	ctx = audit.WithActor(ctx, "teardown")
+	s.log.Info().Dur("interval", s.interval).Msg("teardown loop started")
+	ticker := time.NewTicker(s.interval)
+	defer ticker.Stop()
+	for {
+		s.ResumeAll(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// ResumeAll makes one pass over every DELETING project and tenant.
+func (s *Service) ResumeAll(ctx context.Context) {
+	projects, err := s.repo.ListDeletingProjects(ctx)
+	if err != nil {
+		s.log.Error().Err(err).Msg("list deleting projects")
+	}
+	for _, p := range projects {
+		if done, err := s.FinishProject(ctx, p); err != nil {
+			s.log.Warn().Err(err).Str("tenant", p.TenantID).Str("project", p.ID).Msg("project delete step failed")
+		} else if done {
+			s.log.Info().Str("tenant", p.TenantID).Str("project", p.ID).Msg("project delete finished")
+		}
+	}
+	tenants, err := s.repo.ListDeletingTenants(ctx)
+	if err != nil {
+		s.log.Error().Err(err).Msg("list deleting tenants")
+	}
+	for _, t := range tenants {
+		if done, err := s.FinishTenant(ctx, t); err != nil {
+			s.log.Warn().Err(err).Str("tenant", t.ID).Msg("tenant delete step failed")
+		} else if done {
+			s.log.Info().Str("tenant", t.ID).Msg("tenant delete finished")
+		}
+	}
+}

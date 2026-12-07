@@ -25,7 +25,7 @@ import (
 	"github.com/wso2/dc-api/internal/models"
 )
 
-const tenantCols = `id, tenant_uuid, name, asgardeo_group, description, cpu_cores_cap, memory_gb_cap, storage_gb_cap, created_at, created_by`
+const tenantCols = `id, tenant_uuid, name, asgardeo_group, description, cpu_cores_cap, memory_gb_cap, storage_gb_cap, created_at, created_by, status`
 
 // scanTenant reads one tenant row (in tenantCols order) into a models.Tenant.
 // Centralises the nullable AsgardeoGroup/Description handling so the
@@ -35,7 +35,7 @@ func scanTenant(row pgx.Row, t *models.Tenant) error {
 	if err := row.Scan(
 		&t.ID, &t.TenantUUID, &t.Name, &asgGroup, &descr,
 		&t.CPUCoresCap, &t.MemoryGBCap, &t.StorageGBCap,
-		&t.CreatedAt, &t.CreatedBy,
+		&t.CreatedAt, &t.CreatedBy, &t.Status,
 	); err != nil {
 		return err
 	}

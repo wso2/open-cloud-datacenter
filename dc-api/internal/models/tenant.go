@@ -39,6 +39,9 @@ type Tenant struct {
 	StorageGBCap  int       `json:"storage_gb_cap"`
 	CreatedAt     time.Time `json:"created_at"`
 	CreatedBy     string    `json:"created_by"`
+	// Status is LifecycleActive, or LifecycleDeleting while a delete is in
+	// progress (see internal/teardown).
+	Status string `json:"status"`
 }
 
 // TenantCapUsage is the per-tenant capacity allocation summary used by the

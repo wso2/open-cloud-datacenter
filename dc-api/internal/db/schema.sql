@@ -1057,3 +1057,17 @@ UPDATE key_vaults        SET zone = 'zone-1' WHERE zone IS NULL;
 UPDATE databases         SET zone = 'zone-1' WHERE zone IS NULL;
 UPDATE private_endpoints SET zone = 'zone-1' WHERE zone IS NULL;
 UPDATE vnets             SET zone = 'zone-1' WHERE zone IS NULL;
+
+-- ── Tenant and project delete ────────────────────────────────────────────────
+-- A tenant or project being deleted is DELETING until its Kubernetes namespace
+-- and dependent rows are gone. Meanwhile dc-api refuses writes to it, and the
+-- teardown loop (internal/teardown) resumes the delete after a restart.
+-- Existing rows default to ACTIVE.
+ALTER TABLE tenants  ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'ACTIVE';
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'ACTIVE';
+DO $$ BEGIN
+    ALTER TABLE tenants ADD CONSTRAINT tenants_status_check CHECK (status IN ('ACTIVE', 'DELETING'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+    ALTER TABLE projects ADD CONSTRAINT projects_status_check CHECK (status IN ('ACTIVE', 'DELETING'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;

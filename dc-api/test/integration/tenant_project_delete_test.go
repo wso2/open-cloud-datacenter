@@ -1,0 +1,225 @@
+//go:build integration
+
+package integration
+
+// tenant_project_delete_test.go — tenant and project delete.
+//
+//  1. A project that still holds a resource is refused with 409, and the
+//     message names the resource.
+//  2. An empty project is accepted with 202, then disappears together with
+//     its project-scoped role assignments.
+//  3. A DELETING project refuses writes (409) but still answers reads and a
+//     repeated delete.
+//  4. A tenant with a project is refused with 409 naming the project; only a
+//     platform admin may delete a tenant; an empty tenant is accepted with
+//     202 and disappears together with its tenant-scoped role assignments.
+//  5. A DELETING tenant refuses writes such as creating a project.
+//
+// Runs in cluster-free (nop) mode: the delete flow is decided in the database
+// and handlers. Against a live cluster the same tests also remove the
+// namespaces.
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+)
+
+// deleteTestTenant registers a fresh tenant with an owner and returns the
+// tenant ID and the owner's client.
+func deleteTestTenant(t *testing.T, label string) (string, *APIClient) {
+	t.Helper()
+	tenantID := randomTenantID(label)
+	mustGrantOwner(t, tenantID, tenantID)
+	token, err := env.JWT.MintToken(tenantID, tenantID+"-email")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = env.DB.Pool().Exec(ctx, `DELETE FROM vnets WHERE tenant_id = $1`, tenantID)
+		_, _ = env.DB.Pool().Exec(ctx, `DELETE FROM projects WHERE tenant_id = $1`, tenantID)
+		_, _ = env.DB.Pool().Exec(ctx, `DELETE FROM role_assignments WHERE scope_id = $1`, tenantID)
+		_, _ = env.DB.Pool().Exec(ctx, `DELETE FROM tenants WHERE id = $1`, tenantID)
+	})
+	return tenantID, NewAPIClientForTenant(env.BaseURL, token, tenantID)
+}
+
+// deleteTestAdmin returns a platform-admin client for tenantID.
+func deleteTestAdmin(t *testing.T, tenantID string) *APIClient {
+	t.Helper()
+	sub := "sub-delete-admin-" + randomName("u")
+	token, err := env.JWT.MintTokenWithGroups(sub, sub+"@test.dc", []string{"dc-admin"})
+	require.NoError(t, err)
+	return NewAPIClientForTenant(env.BaseURL, token, tenantID)
+}
+
+// createDeleteTestProject creates project p1 and returns its UUID.
+func createDeleteTestProject(t *testing.T, client *APIClient) uuid.UUID {
+	t.Helper()
+	p, body, status, err := client.CreateProject(context.Background(), CreateProjectRequest{
+		ID: "p1", Name: "P1", CPUCores: 4, MemoryGB: 8, StorageGB: 100,
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, status, "create project: %s", body)
+	u, err := uuid.Parse(p.ProjectUUID)
+	require.NoError(t, err)
+	return u
+}
+
+// waitGone polls path until it returns 404.
+func waitGone(t *testing.T, client *APIClient, path string) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		body, status, err := client.do(context.Background(), http.MethodGet, path, nil)
+		require.NoError(t, err)
+		if status == http.StatusNotFound {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s still answers %d after 20s: %s", path, status, body)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+func countRows(t *testing.T, query string, args ...interface{}) int {
+	t.Helper()
+	var n int
+	require.NoError(t, env.DB.Pool().QueryRow(context.Background(), query, args...).Scan(&n))
+	return n
+}
+
+func TestProjectDelete_RefusesNonEmpty(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tenantID, owner := deleteTestTenant(t, "del-nonempty")
+	projectUUID := createDeleteTestProject(t, owner)
+
+	tenantUUID, err := env.DB.GetTenantUUIDBySlug(ctx, tenantID)
+	require.NoError(t, err)
+	_, err = env.DB.Pool().Exec(ctx,
+		`INSERT INTO vnets (id, tenant_id, tenant_uuid, project_id, project_uuid, name, region, address_space, status, provider_type)
+		 VALUES ($1, $2, $3, 'p1', $4, 'web-vnet', 'lk', ARRAY['10.91.0.0/16'], 'ACTIVE', 'kubeovn')`,
+		uuid.New(), tenantID, tenantUUID, projectUUID)
+	require.NoError(t, err, "seed VNet")
+
+	body, status, err := owner.DeleteProject(ctx, "p1")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusConflict, status, "non-empty project: %s", body)
+	require.Contains(t, string(body), "VNet web-vnet", "409 must name what is left")
+
+	p, _, status, err := owner.GetProject(ctx, "p1")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, "ACTIVE", p.Status, "a refused delete must leave the project ACTIVE")
+}
+
+func TestProjectDelete_EmptyProject(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tenantID, owner := deleteTestTenant(t, "del-empty")
+	projectUUID := createDeleteTestProject(t, owner)
+
+	_, err := env.DB.Pool().Exec(ctx,
+		`INSERT INTO role_assignments (principal_type, principal_id, scope_type, scope_id, scope_uuid, role_definition, granted_by)
+		 VALUES ('user', 'someone', 'project', 'p1', $1, 'viewer', 'test')`, projectUUID)
+	require.NoError(t, err, "seed project role assignment")
+
+	body, status, err := owner.DeleteProject(ctx, "p1")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusAccepted, status, "empty project: %s", body)
+
+	waitGone(t, owner, "/v1/tenants/"+tenantID+"/projects/p1")
+	require.Zero(t, countRows(t, `SELECT count(*) FROM role_assignments WHERE scope_uuid = $1`, projectUUID),
+		"project role assignments must go with the project")
+	require.Zero(t, countRows(t, `SELECT count(*) FROM project_quotas WHERE project_uuid = $1`, projectUUID))
+}
+
+func TestProjectDelete_DeletingRefusesWrites(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tenantID, owner := deleteTestTenant(t, "del-writes")
+	projectUUID := createDeleteTestProject(t, owner)
+
+	// Put the project in DELETING without starting the teardown.
+	_, err := env.DB.Pool().Exec(ctx, `UPDATE projects SET status = 'DELETING' WHERE project_uuid = $1`, projectUUID)
+	require.NoError(t, err)
+
+	cpu := 6
+	_, body, status, err := owner.PatchProject(ctx, "p1", PatchProjectRequest{CPUCores: &cpu})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusConflict, status, "write to a DELETING project: %s", body)
+	require.Contains(t, string(body), "being deleted")
+
+	p, _, status, err := owner.GetProject(ctx, "p1")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status, "reads still work while DELETING")
+	require.Equal(t, "DELETING", p.Status)
+
+	// A repeated delete is accepted and finishes the job.
+	body, status, err = owner.DeleteProject(ctx, "p1")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusAccepted, status, "repeat delete: %s", body)
+	waitGone(t, owner, "/v1/tenants/"+tenantID+"/projects/p1")
+}
+
+func TestTenantDelete(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tenantID, owner := deleteTestTenant(t, "del-tenant")
+	createDeleteTestProject(t, owner)
+	admin := deleteTestAdmin(t, tenantID)
+	adminPath := "/v1/admin/tenants/" + tenantID
+
+	// Only a platform admin may delete a tenant.
+	body, status, err := owner.do(ctx, http.MethodDelete, adminPath, nil)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusForbidden, status, "owner deleting the tenant: %s", body)
+
+	// A tenant with a project is refused, naming the project.
+	body, status, err = admin.do(ctx, http.MethodDelete, adminPath, nil)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusConflict, status, "tenant with a project: %s", body)
+	require.Contains(t, string(body), "project p1")
+
+	// Empty it, then delete it.
+	_, status, err = owner.DeleteProject(ctx, "p1")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusAccepted, status)
+	waitGone(t, owner, "/v1/tenants/"+tenantID+"/projects/p1")
+
+	tenantUUID, err := env.DB.GetTenantUUIDBySlug(ctx, tenantID)
+	require.NoError(t, err)
+	body, status, err = admin.do(ctx, http.MethodDelete, adminPath, nil)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusAccepted, status, "empty tenant: %s", body)
+
+	waitGone(t, admin, "/v1/tenants/"+tenantID)
+	require.Zero(t, countRows(t, `SELECT count(*) FROM tenants WHERE id = $1`, tenantID))
+	require.Zero(t, countRows(t, `SELECT count(*) FROM role_assignments WHERE scope_uuid = $1`, tenantUUID),
+		"tenant role assignments must go with the tenant")
+
+	// Deleting a tenant that no longer exists is a 404.
+	_, status, err = admin.do(ctx, http.MethodDelete, adminPath, nil)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusNotFound, status)
+}
+
+func TestTenantDelete_DeletingRefusesWrites(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tenantID, owner := deleteTestTenant(t, "del-twrites")
+
+	_, err := env.DB.Pool().Exec(ctx, `UPDATE tenants SET status = 'DELETING' WHERE id = $1`, tenantID)
+	require.NoError(t, err)
+
+	_, body, status, err := owner.CreateProject(ctx, CreateProjectRequest{ID: "p2", Name: "P2"})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusConflict, status, "project create in a DELETING tenant: %s", body)
+	require.True(t, strings.Contains(string(body), "being deleted"), "body: %s", body)
+}
