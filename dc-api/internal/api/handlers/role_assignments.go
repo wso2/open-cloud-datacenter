@@ -171,7 +171,7 @@ func (h *RoleAssignmentsHandler) tenantGuard(w http.ResponseWriter, r *http.Requ
 // Create grants a role at the active scope. Requires roleAssignments/write
 // (Owner, at this scope or inherited from above). 201 on success, 409 on dup.
 func (h *RoleAssignmentsHandler) Create(w http.ResponseWriter, r *http.Request) {
-	tenantID, ok := h.tenantGuard(w, r)
+	_, ok := h.tenantGuard(w, r)
 	if !ok {
 		return
 	}
@@ -267,15 +267,9 @@ func (h *RoleAssignmentsHandler) Create(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// UPSERT the tenants registry so the tenant is enumerable via GET /v1/tenants
-	// immediately. Tenant scope only — projects already exist. Fail-open: registry
-	// visibility is a quality-of-life feature, not a correctness gate.
-	if scope.Type == models.ScopeTypeTenant {
-		if _, err := h.repo.UpsertTenant(r.Context(), tenantID, tenantID, "", "role-grant:"+callerID); err != nil {
-			h.log.Warn().Err(err).Str("tenant", tenantID).
-				Msg("tenants-registry UPSERT after role grant failed")
-		}
-	}
+	// No tenants-registry write here. TenantContext already refused this
+	// request unless the tenant is registered, and an upsert would race a
+	// tenant delete and re-create the tenant it just removed.
 
 	// NOTE: role grants are IAM events, not resource lifecycle — they are
 	// outside the audit framework's resource registry today. Extending the

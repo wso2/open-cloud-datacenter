@@ -14,6 +14,9 @@ package integration
 //     platform admin may delete a tenant; an empty tenant is accepted with
 //     202 and disappears together with its tenant-scoped role assignments.
 //  5. A DELETING tenant refuses writes such as creating a project.
+//  6. Names that would share a Kubernetes namespace are refused at create.
+//  7. The database refuses a row added to a DELETING project, and a project
+//     added to a DELETING tenant, even past the middleware.
 //
 // Runs in cluster-free (nop) mode: the delete flow is decided in the database
 // and handlers. Against a live cluster the same tests also remove the
@@ -28,6 +31,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+
+	"github.com/wso2/dc-api/internal/db"
+	"github.com/wso2/dc-api/internal/models"
 )
 
 // deleteTestTenant registers a fresh tenant with an owner and returns the
@@ -222,4 +228,103 @@ func TestTenantDelete_DeletingRefusesWrites(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusConflict, status, "project create in a DELETING tenant: %s", body)
 	require.True(t, strings.Contains(string(body), "being deleted"), "body: %s", body)
+}
+
+// TestProjectCreate_RefusesNamespaceCollision: tenant X project "b-c" and
+// tenant "X-b" project "c" would share namespace dc-X-b-c, so one delete could
+// remove the other's workloads. The second create is refused.
+func TestProjectCreate_RefusesNamespaceCollision(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tenantA, ownerA := deleteTestTenant(t, "col")
+	tenantB := tenantA + "-b"
+	mustGrantOwner(t, tenantB, tenantB)
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = env.DB.Pool().Exec(ctx, `DELETE FROM projects WHERE tenant_id = $1`, tenantB)
+		_, _ = env.DB.Pool().Exec(ctx, `DELETE FROM role_assignments WHERE scope_id = $1`, tenantB)
+		_, _ = env.DB.Pool().Exec(ctx, `DELETE FROM tenants WHERE id = $1`, tenantB)
+	})
+	tokenB, err := env.JWT.MintToken(tenantB, tenantB+"-email")
+	require.NoError(t, err)
+	ownerB := NewAPIClientForTenant(env.BaseURL, tokenB, tenantB)
+
+	_, body, status, err := ownerA.CreateProject(ctx, CreateProjectRequest{ID: "b-c", Name: "BC", CPUCores: 2, MemoryGB: 4, StorageGB: 50})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, status, "first project: %s", body)
+
+	_, body, status, err = ownerB.CreateProject(ctx, CreateProjectRequest{ID: "c", Name: "C", CPUCores: 2, MemoryGB: 4, StorageGB: 50})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusConflict, status, "colliding project: %s", body)
+	require.Contains(t, string(body), "collides")
+}
+
+// TestTenantCreate_RefusesNamespaceCollision: project P of tenant "tenant" and
+// tenant P would share namespace dc-tenant-P. Registering tenant P is refused.
+// Not parallel: it uses the fixed slug "tenant".
+func TestTenantCreate_RefusesNamespaceCollision(t *testing.T) {
+	ctx := context.Background()
+	const host = "tenant"
+	mustGrantOwner(t, host, host)
+	token, err := env.JWT.MintToken(host, host+"-email")
+	require.NoError(t, err)
+	owner := NewAPIClientForTenant(env.BaseURL, token, host)
+	projectID := "p" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = env.DB.Pool().Exec(ctx, `DELETE FROM projects WHERE tenant_id = $1 AND id = $2`, host, projectID)
+		_, _ = env.DB.Pool().Exec(ctx, `DELETE FROM tenants WHERE id = $1`, projectID)
+		_, _ = env.DB.Pool().Exec(ctx, `DELETE FROM role_assignments WHERE scope_id = $1`, host)
+		_, _ = env.DB.Pool().Exec(ctx, `DELETE FROM tenants WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM projects WHERE tenant_id = $1)`, host)
+	})
+
+	_, body, status, err := owner.CreateProject(ctx, CreateProjectRequest{ID: projectID, Name: "P", CPUCores: 2, MemoryGB: 4, StorageGB: 50})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, status, "project: %s", body)
+
+	admin := deleteTestAdmin(t, projectID)
+	body, status, err = admin.do(ctx, http.MethodPost, "/v1/admin/tenants", map[string]string{"id": projectID})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusConflict, status, "colliding tenant: %s", body)
+	require.Contains(t, string(body), "collides")
+}
+
+// TestProjectDelete_LateInsertRefused: a row added to a project after it was
+// marked DELETING is refused by the database, even when the request got past
+// the middleware before the delete was accepted.
+func TestProjectDelete_LateInsertRefused(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tenantID, owner := deleteTestTenant(t, "del-late")
+	projectUUID := createDeleteTestProject(t, owner)
+	tenantUUID, err := env.DB.GetTenantUUIDBySlug(ctx, tenantID)
+	require.NoError(t, err)
+
+	_, err = env.DB.Pool().Exec(ctx, `UPDATE projects SET status = 'DELETING' WHERE project_uuid = $1`, projectUUID)
+	require.NoError(t, err)
+
+	_, err = env.DB.Pool().Exec(ctx,
+		`INSERT INTO vnets (id, tenant_id, tenant_uuid, project_id, project_uuid, name, region, address_space, status, provider_type)
+		 VALUES ($1, $2, $3, 'p1', $4, 'late-vnet', 'lk', ARRAY['10.92.0.0/16'], 'ACTIVE', 'kubeovn')`,
+		uuid.New(), tenantID, tenantUUID, projectUUID)
+	require.Error(t, err, "insert into a DELETING project must fail")
+	require.Contains(t, err.Error(), "being deleted")
+}
+
+// TestProjectCreate_TenantDeletingRefusedInDB: project create checks the tenant
+// status under its tenant-row lock, not only in the middleware.
+func TestProjectCreate_TenantDeletingRefusedInDB(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tenantID, _ := deleteTestTenant(t, "del-tlock")
+	tenantUUID, err := env.DB.GetTenantUUIDBySlug(ctx, tenantID)
+	require.NoError(t, err)
+	_, err = env.DB.Pool().Exec(ctx, `UPDATE tenants SET status = 'DELETING' WHERE id = $1`, tenantID)
+	require.NoError(t, err)
+
+	_, _, _, err = env.DB.CreateProject(ctx,
+		models.Project{ID: "p3", TenantID: tenantID, TenantUUID: tenantUUID, Name: "P3",
+			CPUCores: 2, MemoryGB: 4, StorageGB: 50, CreatedBy: "test"},
+		models.ProjectQuota{MaxVNets: 1, MaxClusters: 1, MaxVolumes: 1, MaxPublicIPs: 1})
+	require.ErrorIs(t, err, db.ErrTenantDeleting)
 }

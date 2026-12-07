@@ -28,8 +28,20 @@ func namespaceObj(name string, labels map[string]string) *unstructured.Unstructu
 
 func newNamespaceClient(objs ...runtime.Object) (*Client, *dynamicfake.FakeDynamicClient) {
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{namespacesGVR: "NamespaceList"}, objs...)
+		map[schema.GroupVersionResource]string{
+			namespacesGVR:   "NamespaceList",
+			namespaceVMGVR:  "VirtualMachineList",
+			namespacePVCGVR: "PersistentVolumeClaimList",
+		}, objs...)
 	return &Client{dynamic: dyn}, dyn
+}
+
+func namespacedObj(apiVersion, kind, ns, name string) *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": apiVersion,
+		"kind":       kind,
+		"metadata":   map[string]interface{}{"name": name, "namespace": ns},
+	}}
 }
 
 func deleteActions(dyn *dynamicfake.FakeDynamicClient) int {
@@ -116,6 +128,44 @@ func TestDeleteProjectNamespace(t *testing.T) {
 		}
 	})
 
+	t.Run("namespace without an owner label is left alone", func(t *testing.T) {
+		// e.g. tenant "acme"'s namespace dc-tenant-acme, which project "acme"
+		// of tenant "tenant" also maps to.
+		c, dyn := newNamespaceClient(namespaceObj("dc-acme-web", map[string]string{"dc-api/managed": "true"}))
+		_, err := c.DeleteProjectNamespace(context.Background(), "acme", "web", projectUUID)
+		if err == nil || !strings.Contains(err.Error(), "leaving it") {
+			t.Fatalf("got err=%v, want a missing-owner error", err)
+		}
+		if n := deleteActions(dyn); n != 0 {
+			t.Errorf("issued %d deletes, want 0", n)
+		}
+	})
+
+	t.Run("namespace that still holds a VM is left alone", func(t *testing.T) {
+		c, dyn := newNamespaceClient(namespaceObj("dc-acme-web", managed),
+			namespacedObj("kubevirt.io/v1", "VirtualMachine", "dc-acme-web", "someone-elses-vm"))
+		_, err := c.DeleteProjectNamespace(context.Background(), "acme", "web", projectUUID)
+		if err == nil || !strings.Contains(err.Error(), "1 VMs and 0 volumes") {
+			t.Fatalf("got err=%v, want a workloads error", err)
+		}
+		if n := deleteActions(dyn); n != 0 {
+			t.Errorf("issued %d deletes, want 0", n)
+		}
+	})
+
+	t.Run("volumes already being deleted don't block", func(t *testing.T) {
+		pvc := namespacedObj("v1", "PersistentVolumeClaim", "dc-acme-web", "old-disk")
+		now := metav1.Now()
+		pvc.SetDeletionTimestamp(&now)
+		c, dyn := newNamespaceClient(namespaceObj("dc-acme-web", managed), pvc)
+		if _, err := c.DeleteProjectNamespace(context.Background(), "acme", "web", projectUUID); err != nil {
+			t.Fatalf("got err=%v, want the delete to go ahead", err)
+		}
+		if n := deleteActions(dyn); n != 1 {
+			t.Errorf("issued %d deletes, want 1", n)
+		}
+	})
+
 	t.Run("delete is preconditioned on the checked UID", func(t *testing.T) {
 		c, dyn := newNamespaceClient(namespaceObj("dc-acme-web", managed))
 		if _, err := c.DeleteProjectNamespace(context.Background(), "acme", "web", projectUUID); err != nil {
@@ -134,17 +184,34 @@ func TestDeleteProjectNamespace(t *testing.T) {
 
 func TestDeleteTenantNamespace(t *testing.T) {
 	tenantUUID := uuid.New()
-	c, dyn := newNamespaceClient(namespaceObj("dc-tenant-acme", map[string]string{
-		"dc-api/managed":              "true",
-		"dc-api.wso2.com/tenant-uuid": tenantUUID.String(),
-	}))
-	gone, err := c.DeleteTenantNamespace(context.Background(), "acme", tenantUUID)
-	if err != nil || gone {
-		t.Fatalf("got gone=%v err=%v, want gone=false (delete issued)", gone, err)
-	}
-	if n := deleteActions(dyn); n != 1 {
-		t.Fatalf("issued %d deletes, want 1", n)
-	}
+
+	t.Run("own namespace with backend volumes is deleted", func(t *testing.T) {
+		c, dyn := newNamespaceClient(namespaceObj("dc-tenant-acme", map[string]string{
+			"dc-api/managed":              "true",
+			"dc-api.wso2.com/tenant-uuid": tenantUUID.String(),
+		}), namespacedObj("v1", "PersistentVolumeClaim", "dc-tenant-acme", "openbao-data-0"))
+		gone, err := c.DeleteTenantNamespace(context.Background(), "acme", tenantUUID)
+		if err != nil || gone {
+			t.Fatalf("got gone=%v err=%v, want gone=false (delete issued)", gone, err)
+		}
+		if n := deleteActions(dyn); n != 1 {
+			t.Fatalf("issued %d deletes, want 1", n)
+		}
+	})
+
+	t.Run("a project namespace with the same name is left alone", func(t *testing.T) {
+		// Project "acme" of tenant "tenant" maps to dc-tenant-acme too.
+		c, dyn := newNamespaceClient(namespaceObj("dc-tenant-acme", map[string]string{
+			"dc-api/managed":               "true",
+			"dc-api.wso2.com/project-uuid": uuid.NewString(),
+		}))
+		if _, err := c.DeleteTenantNamespace(context.Background(), "acme", tenantUUID); err == nil {
+			t.Fatal("want an ownership error")
+		}
+		if n := deleteActions(dyn); n != 0 {
+			t.Errorf("issued %d deletes, want 0", n)
+		}
+	})
 }
 
 func TestDeleteNamespaceRemoteZone(t *testing.T) {

@@ -471,6 +471,11 @@ paths:
         Creates a new project in the tenant. Tenant-owner role required.
         Allocates compute/storage quotas and provisions the backing Kubernetes
         namespace (best-effort, retried on first resource create).
+
+        `409 Conflict` if the project id is taken in this tenant, if the
+        tenant is being deleted, or if the project's Kubernetes namespace name
+        would collide with an existing project or tenant (for example project
+        `b-c` in tenant `a` and project `c` in tenant `a-b`).
       requestBody:
         required: true
         content:
@@ -600,8 +605,9 @@ paths:
         Otherwise the project becomes `DELETING` and `202` is returned. dc-api
         then removes its service accounts and role assignments and the project
         itself; poll `GET` until it returns `404`. While `DELETING`, requests
-        that would change the project are refused with `409`. Repeating the
-        delete returns `202` again. Tenant-owner only.
+        that would change the project are refused with `409`, except
+        `DELETE` requests. Repeating the delete returns `202` again.
+        Tenant-owner only.
       responses:
         "202":
           description: Deletion accepted
@@ -2749,7 +2755,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: A tenant with this `id` already exists.
+          description: |
+            A tenant with this `id` already exists, or its Kubernetes
+            namespace name would collide with an existing project's.
           content:
             application/json:
               schema:
@@ -2822,7 +2830,8 @@ paths:
         and the tenant itself; audit history is kept. Poll
         `GET /v1/tenants/{tenant_id}/cap-usage` until it returns `404`.
         While `DELETING`, requests that would change the tenant are refused
-        with `409`. Repeating the delete returns `202` again.
+        with `409`, except `DELETE` requests. Repeating the delete returns
+        `202` again.
 
         **Required auth**: platform admin.
       responses:
@@ -6213,7 +6222,8 @@ components:
       description: |
         `DELETING` after a delete was accepted and until it finishes; the
         tenant or project then disappears. While `DELETING`, requests that
-        would change it or anything in it are refused with `409`.
+        would change it or anything in it are refused with `409`, except
+        `DELETE` requests.
       example: ACTIVE
 
     CreateProjectRequest:

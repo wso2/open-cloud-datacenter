@@ -413,10 +413,15 @@ func runProjectDelete(ctx context.Context, tenantID, projectID string, skipConfi
 		if err != nil {
 			continue
 		}
-		if get.StatusCode() == http.StatusNotFound {
+		switch get.StatusCode() {
+		case http.StatusNotFound:
 			fmt.Println(" done!")
 			fmt.Printf("Project %s deleted from tenant %s.\n", projectID, tenantID)
 			return nil
+		case http.StatusUnauthorized, http.StatusForbidden:
+			fmt.Println()
+			return fmt.Errorf("the delete was accepted, but checking on it failed with HTTP %d; run dcctl login, then: dcctl project get %s",
+				get.StatusCode(), projectID)
 		}
 	}
 	fmt.Println()

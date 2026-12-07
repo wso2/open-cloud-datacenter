@@ -329,9 +329,10 @@ shifts.
 
 ## 6. Tenant lifecycle
 
-Today dc-api can **register** a tenant (`POST /v1/admin/tenants`) but
-cannot **delete** one. The asymmetry causes two real problems, addressed
-in two sub-sections below.
+dc-api can **register** a tenant (`POST /v1/admin/tenants`) and **delete**
+an empty one (`DELETE /v1/admin/tenants/{id}`), but cannot yet delete a
+tenant together with everything in it. The two sub-sections below cover
+the identity model that makes this safe and the delete itself.
 
 ### 6a. UUID-keyed identity (shipped 2026-05-20)
 
@@ -396,12 +397,20 @@ should.
 **What exists.** `DELETE /v1/admin/tenants/{id}` (platform admin) and
 `DELETE /v1/tenants/{tid}/projects/{pid}` refuse rather than cascade: a
 tenant with any project, or a project with any resource, gets `409` naming
-what is left. An empty one is marked `DELETING` (writes to it are refused
-with `409`) and `202` is returned. dc-api then deletes its Kubernetes
-namespace and, once that is gone, its service accounts, role assignments
-and row; audit events are kept. `internal/teardown` does this and resumes
-any delete a restart interrupted. Because everything inside must first be
-deleted through its own API, nothing is orphaned on the provider side.
+what is left. An empty one is marked `DELETING` and `202` is returned.
+While `DELETING`, requests that would change it get `409`, except `DELETE`
+requests, which still go through (repeating the delete, or removing a
+leftover service account or role assignment). dc-api then deletes its
+Kubernetes namespace and, once that is gone, its service accounts, role
+assignments and row; audit events are kept. `internal/teardown` does this
+and resumes any delete a restart interrupted.
+
+Provider-side cleanup stays with each resource's own delete. If one of
+those leaves something behind (for example NAT objects after a failed VNet
+NAT cleanup, which the VNet delete only logs), the tenant or project delete
+does not find or remove it. Namespace deletion is guarded: dc-api deletes
+only a namespace labelled with the exact tenant or project UUID, and leaves
+a project namespace alone while it still holds VMs or volumes.
 
 **What is pending** is a cascade: one call that deletes everything inside a
 tenant. The rest of this section is its design.

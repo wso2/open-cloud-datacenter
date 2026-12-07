@@ -83,3 +83,22 @@ func TestProjectDeleteTimesOut(t *testing.T) {
 		t.Fatalf("got %v, want a still-being-deleted error", err)
 	}
 }
+
+func TestProjectDeleteStopsOnAuthFailure(t *testing.T) {
+	shortPolls(t)
+	testapi.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		testapi.JSON(w, http.StatusUnauthorized, `{"error":"token expired"}`)
+	}))
+	start := time.Now()
+	err := runProjectDelete(context.Background(), "acme", "web", true, false)
+	if err == nil || !strings.Contains(err.Error(), "dcctl login") {
+		t.Fatalf("got %v, want an error telling the user to log in", err)
+	}
+	if time.Since(start) > time.Second {
+		t.Errorf("took %v; an auth failure should stop the wait at once", time.Since(start))
+	}
+}

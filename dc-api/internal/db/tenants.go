@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/wso2/dc-api/internal/models"
+	"github.com/wso2/dc-api/internal/providers/common"
 )
 
 const tenantCols = `id, tenant_uuid, name, asgardeo_group, description, cpu_cores_cap, memory_gb_cap, storage_gb_cap, created_at, created_by, status`
@@ -82,6 +83,19 @@ func (r *Repository) UpsertTenant(ctx context.Context, id, name, asgardeoGroup, 
 // The handler is the right place for "cap ≥ 1" validation — this layer just
 // passes through.
 func (r *Repository) CreateTenant(ctx context.Context, t models.Tenant) (*models.Tenant, error) {
+	// Refuse a tenant whose namespace name a project already maps to (see
+	// namespaceTaken). Not atomic with the insert; a concurrent colliding
+	// project create is the only gap.
+	var taken bool
+	if err := r.pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM projects WHERE 'dc-' || lower(tenant_id) || '-' || lower(id) = $1)`,
+		common.NamespaceForTenant(t.ID)).Scan(&taken); err != nil {
+		return nil, fmt.Errorf("db check tenant namespace: %w", err)
+	}
+	if taken {
+		return nil, ErrNamespaceTaken
+	}
+
 	q := `
 		INSERT INTO tenants
 			(id, name, asgardeo_group, description, created_by,
@@ -274,6 +288,10 @@ func (r *Repository) GetTenantUUIDBySlug(ctx context.Context, slug string) (uuid
 // ErrTenantAlreadyExists is returned by CreateTenant when the id is taken.
 // Distinct from a generic DB error so the handler can map it to 409.
 var ErrTenantAlreadyExists = errors.New("tenant already exists")
+
+// ErrTenantDeleting is returned by CreateProject when the tenant is being
+// deleted. Maps to 409.
+var ErrTenantDeleting = errors.New("tenant is being deleted")
 
 // ErrCapBelowAllocated is returned by UpdateTenantCap when the requested
 // new cap is lower than what's already distributed across projects.

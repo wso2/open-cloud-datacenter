@@ -179,6 +179,10 @@ func (h *AdminTenantHandler) Create(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "tenant with this id already exists")
 			return
 		}
+		if errors.Is(err, db.ErrNamespaceTaken) {
+			writeError(w, http.StatusConflict, "tenant id collides with an existing project; choose another id")
+			return
+		}
 		h.log.Error().Err(err).Str("tenant_id", req.ID).Msg("create tenant failed")
 		writeError(w, http.StatusInternalServerError, "failed to create tenant")
 		return
