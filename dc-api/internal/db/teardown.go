@@ -390,3 +390,37 @@ func (r *Repository) TenantUUIDExists(ctx context.Context, u uuid.UUID) (bool, e
 	}
 	return ok, nil
 }
+
+// WithActiveProject runs fn while holding a share lock on the project row, if
+// the project with this UUID is ACTIVE; it reports whether fn ran. Background
+// namespace provisioning uses it: MarkProjectDeleting and teardown take the
+// row FOR UPDATE, so a delete waits until provisioning has finished, and
+// provisioning that starts after a delete finds no ACTIVE row and does
+// nothing. No provisioning step can therefore act for a project that is being
+// deleted or has been replaced. Resource inserts are not blocked: their
+// foreign-key check takes FOR KEY SHARE, which is compatible.
+func (r *Repository) WithActiveProject(ctx context.Context, projectUUID uuid.UUID, fn func(context.Context) error) (bool, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("db begin tx (active project %s): %w", projectUUID, err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	var active bool
+	err = tx.QueryRow(ctx,
+		`SELECT true FROM projects WHERE project_uuid = $1 AND status = 'ACTIVE' FOR SHARE`,
+		projectUUID).Scan(&active)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("db lock active project %s: %w", projectUUID, err)
+	}
+	if err := fn(ctx); err != nil {
+		return true, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return true, fmt.Errorf("db commit tx (active project %s): %w", projectUUID, err)
+	}
+	return true, nil
+}
