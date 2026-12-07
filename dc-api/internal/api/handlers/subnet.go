@@ -448,7 +448,9 @@ func (h *SubnetHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.tasks.Go(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		// Up to ~90 s for the DNS pods, 3 min for the NAT objects and 90 s for
+		// the gateway pods, before the subnet itself.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 		if subnet.BackendUID == "" {
 			_ = h.repo.DeleteSubnet(ctx, subnetID)
@@ -492,16 +494,20 @@ func (h *SubnetHandler) Delete(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if h.nat != nil {
+				// A NAT gateway left behind keeps an external IP, so stop here
+				// and let the user retry rather than delete the subnet under it.
 				if natErr := h.nat.DeleteVpcNAT(ctx, vnet.BackendUID); natErr != nil {
-					h.log.Warn().Err(natErr).Str("vpc", vnet.BackendUID).
-						Msg("subnet-delete: DeleteVpcNAT failed; continuing with subnet delete")
-				} else {
-					h.log.Info().Str("vpc", vnet.BackendUID).
-						Msg("subnet-delete: deleted per-VPC NAT to release LSP")
-					// Clear the cached outbound IP for the same reason.
-					if clearErr := h.repo.SetVNetOutboundIP(ctx, vnetID, nil); clearErr != nil {
-						h.log.Warn().Err(clearErr).Str("vpc", vnet.BackendUID).Msg("subnet-delete: failed to clear outbound_ip")
-					}
+					h.log.Error().Err(natErr).Str("vpc", vnet.BackendUID).
+						Msg("subnet-delete: DeleteVpcNAT failed")
+					_ = h.repo.UpdateSubnetStatus(ctx, subnetID, models.StatusFailed,
+						"deletion failed: removing the VNet's NAT gateway: "+natErr.Error(), "")
+					return
+				}
+				h.log.Info().Str("vpc", vnet.BackendUID).
+					Msg("subnet-delete: deleted per-VPC NAT to release LSP")
+				// Clear the cached outbound IP for the same reason.
+				if clearErr := h.repo.SetVNetOutboundIP(ctx, vnetID, nil); clearErr != nil {
+					h.log.Warn().Err(clearErr).Str("vpc", vnet.BackendUID).Msg("subnet-delete: failed to clear outbound_ip")
 				}
 				if waitErr := h.nat.WaitVpcNATPodsGone(ctx, vnet.BackendUID, 90*time.Second); waitErr != nil {
 					h.log.Warn().Err(waitErr).Str("vpc", vnet.BackendUID).

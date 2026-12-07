@@ -282,6 +282,10 @@ func main() {
 				runDNSBackfill(bfCtx, repo, kvClient, cfg.LocalRegion, cfg.LocalZone)
 				bfCancel()
 			}
+
+			// Remove NAT gateways, EIPs and SNAT rules whose VPC is gone: a
+			// failed or interrupted delete leaves them holding external IPs.
+			go kvClient.RunNATSweep(ctx, 10*time.Minute)
 		}
 	} else {
 		// Multi-zone (agent-only) mode: no local cluster, no local startup
