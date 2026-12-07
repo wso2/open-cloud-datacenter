@@ -28,9 +28,11 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/wso2/dc-api/internal/api/middleware"
+	"github.com/wso2/dc-api/internal/async"
 	"github.com/wso2/dc-api/internal/db"
 	"github.com/wso2/dc-api/internal/models"
 	"github.com/wso2/dc-api/internal/providers"
+	"github.com/wso2/dc-api/internal/teardown"
 )
 
 // tenantIDPattern is the canonical slug regex. Mirrors the openapi spec
@@ -42,6 +44,9 @@ var tenantIDPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}[a-z0-9]$`)
 type AdminTenantHandler struct {
 	repo     *db.Repository
 	tenantNS providers.TenantNamespaceProvisioner // may be nil in tests
+	tasks    *async.Group
+	// teardown finishes a delete after Delete marks the tenant DELETING.
+	teardown *teardown.Service
 	log      zerolog.Logger
 }
 
@@ -52,13 +57,51 @@ type AdminTenantHandler struct {
 func NewAdminTenantHandler(
 	repo *db.Repository,
 	tenantNS providers.TenantNamespaceProvisioner,
+	tasks *async.Group,
+	td *teardown.Service,
 	log zerolog.Logger,
 ) *AdminTenantHandler {
 	return &AdminTenantHandler{
 		repo:     repo,
 		tenantNS: tenantNS,
+		tasks:    tasks,
+		teardown: td,
 		log:      log,
 	}
+}
+
+// Delete handles DELETE /v1/admin/tenants/{tenant_id}. Platform-admin only.
+// A tenant with any project is refused with 409; otherwise it is marked
+// DELETING and 202 is returned. Its namespace, service accounts, role
+// assignments and row are removed in the background (internal/teardown).
+func (h *AdminTenantHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	if !middleware.IsAdminFromContext(r.Context()) {
+		writeError(w, http.StatusForbidden, "platform admin role required")
+		return
+	}
+	tenantID, ok := middleware.TenantFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "no tenant in context")
+		return
+	}
+
+	t, err := h.repo.MarkTenantDeleting(r.Context(), tenantID)
+	var notEmpty *db.NotEmptyError
+	switch {
+	case errors.As(err, &notEmpty):
+		writeError(w, http.StatusConflict, notEmpty.Error())
+		return
+	case errors.Is(err, db.ErrTenantNotFound):
+		writeError(w, http.StatusNotFound, "tenant not found")
+		return
+	case err != nil:
+		h.log.Error().Err(err).Str("tenant_id", tenantID).Msg("delete tenant")
+		writeError(w, http.StatusInternalServerError, "failed to delete tenant")
+		return
+	}
+	_, actor, _ := middleware.PrincipalFromContext(r.Context())
+	h.tasks.Go(func() { h.teardown.FollowTenant(actor, *t) })
+	w.WriteHeader(http.StatusAccepted)
 }
 
 // createTenantRequest matches the openapi spec's CreateTenantRequest schema.

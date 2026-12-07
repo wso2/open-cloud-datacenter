@@ -34,7 +34,17 @@ type Project struct {
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 	CreatedBy string    `json:"created_by"`
+	// Status is LifecycleActive, or LifecycleDeleting while a delete is in
+	// progress (see internal/teardown).
+	Status string `json:"status"`
 }
+
+// Lifecycle states of a tenant or project. A DELETING one refuses writes
+// until its namespace and dependent rows are gone and its row is removed.
+const (
+	LifecycleActive   = "ACTIVE"
+	LifecycleDeleting = "DELETING"
+)
 
 // ProjectQuota holds object-count guardrails for a project.
 // Separate from the capacity quotas (which live on the Project row itself).

@@ -32,6 +32,7 @@ import (
 	"github.com/wso2/dc-api/internal/providers"
 	"github.com/wso2/dc-api/internal/providers/endpoints"
 	"github.com/wso2/dc-api/internal/rbac"
+	"github.com/wso2/dc-api/internal/teardown"
 )
 
 // RouterDeps bundles the dependencies needed to build the router.
@@ -135,6 +136,10 @@ type RouterDeps struct {
 	// mid-flight. Optional: nil (tests, contract harness) falls back to plain
 	// detached goroutines inside async.Group's nil-receiver path.
 	Tasks *async.Group
+	// Teardown finishes tenant and project deletes (namespace, then rows).
+	// main.go passes the instance whose Run loop it starts; nil builds one from
+	// Repo and the namespace provisioners (tests, contract harness).
+	Teardown *teardown.Service
 	Log   zerolog.Logger
 }
 
@@ -151,6 +156,10 @@ func NewRouter(deps RouterDeps) http.Handler {
 	resolve := deps.Providers
 	if resolve == nil {
 		resolve = providers.NewFixedResolver(deps.ComputeProvider, deps.ClusterProvider, deps.NetworkProvider)
+	}
+	td := deps.Teardown
+	if td == nil {
+		td = teardown.New(deps.Repo, deps.NSProvisioner, deps.TenantNSProvisioner, deps.Log)
 	}
 
 	// ── Global middleware (applied to ALL routes) ─────────────────────────────
@@ -319,7 +328,7 @@ func NewRouter(deps RouterDeps) http.Handler {
 		// Admin tenant registry — pre-register empty tenants so they're
 		// visible to GET /v1/tenants before any member has logged in.
 		// Platform-admin-only (enforced in the handler itself).
-		adminTenantHandler := handlers.NewAdminTenantHandler(deps.Repo, deps.TenantNSProvisioner, deps.Log)
+		adminTenantHandler := handlers.NewAdminTenantHandler(deps.Repo, deps.TenantNSProvisioner, deps.Tasks, td, deps.Log)
 		r.Post("/admin/tenants", adminTenantHandler.Create) // POST /v1/admin/tenants
 
 		// PATCH /v1/admin/tenants/{tenant_id} — adjust the tenant capacity cap.
@@ -328,6 +337,7 @@ func NewRouter(deps RouterDeps) http.Handler {
 		r.Route("/admin/tenants/{tenant_id}", func(r chi.Router) {
 			r.Use(middleware.NewTenantContext(deps.Repo).Validate)
 			r.Patch("/", adminTenantHandler.PatchCap) // PATCH /v1/admin/tenants/{tenant_id}
+			r.Delete("/", adminTenantHandler.Delete)  // DELETE /v1/admin/tenants/{tenant_id}
 		})
 
 		// ── M3 chunk 1+2: Key Vault handler + optional endpoint handler ────
@@ -359,7 +369,7 @@ func NewRouter(deps RouterDeps) http.Handler {
 		// tenant_uuid and enforces that the caller has at least Viewer access.
 		tenantCtx := middleware.NewTenantContext(deps.Repo)
 		projectCtx := middleware.NewProjectContext(deps.Repo)
-		projectHandler := handlers.NewProjectHandler(deps.Repo, deps.NSProvisioner, deps.Tasks, deps.Log)
+		projectHandler := handlers.NewProjectHandler(deps.Repo, deps.NSProvisioner, deps.Tasks, td, deps.Log)
 
 		r.Route("/tenants/{tenant_id}", func(r chi.Router) {
 			r.Use(tenantCtx.Validate)

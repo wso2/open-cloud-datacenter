@@ -619,6 +619,7 @@ type ProjectResponse struct {
 	CreatedAt    string `json:"created_at"`
 	UpdatedAt    string `json:"updated_at"`
 	CreatedBy    string `json:"created_by"`
+	Status       string `json:"status"`
 }
 
 // CreateProjectRequest mirrors handlers.createProjectRequest.

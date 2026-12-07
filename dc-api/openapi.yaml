@@ -583,19 +583,28 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
 
     delete:
       operationId: deleteProject
       tags: [projects]
-      summary: Delete a project
+      summary: Delete a project (async)
       description: |
-        Deletes a project. The project must have no active resources (VMs, VNets,
-        clusters, etc.) otherwise `409 Conflict` is returned. Tenant-owner only.
+        Deletes an empty project. If the project still holds anything (VMs,
+        clusters, VNets, key vaults, databases, …), `409 Conflict` is returned
+        and its message lists what to delete first.
+
+        Otherwise the project becomes `DELETING` and `202` is returned. dc-api
+        then removes its service accounts and role assignments and the project
+        itself; poll `GET` until it returns `404`. While `DELETING`, requests
+        that would change the project are refused with `409`. Repeating the
+        delete returns `202` again. Tenant-owner only.
       responses:
-        "204":
-          description: Project deleted
+        "202":
+          description: Deletion accepted
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -662,6 +671,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -898,6 +909,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -1252,6 +1265,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/QuotaExceeded"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -1375,6 +1390,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -1866,6 +1883,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -2208,6 +2227,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -2783,6 +2804,40 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    delete:
+      operationId: adminDeleteTenant
+      tags: [tenants, admin]
+      summary: Delete a tenant (async, platform-admin only)
+      description: |
+        Deletes a tenant that has no projects. If any project remains,
+        including one still being deleted, `409 Conflict` is returned and its
+        message lists them.
+
+        Otherwise the tenant becomes `DELETING` and `202` is returned. dc-api
+        then removes its tenant-level service accounts and role assignments
+        and the tenant itself; audit history is kept. Poll
+        `GET /v1/tenants/{tenant_id}` until it returns `404`. While `DELETING`,
+        requests that would change the tenant are refused with `409`.
+        Repeating the delete returns `202` again.
+
+        **Required auth**: platform admin.
+      responses:
+        "202":
+          description: Deletion accepted
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -3226,6 +3281,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -4268,6 +4325,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -4885,6 +4944,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
         "500":
@@ -5311,6 +5372,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -5517,6 +5580,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -6072,7 +6137,8 @@ components:
     Project:
       type: object
       required: [id, tenant_id, project_uuid, name, cpu_cores, memory_gb, storage_gb,
-                 max_vnets, max_clusters, max_volumes, max_public_ips, created_at, updated_at, created_by]
+                 max_vnets, max_clusters, max_volumes, max_public_ips, created_at, updated_at, created_by,
+                 status]
       properties:
         id:
           type: string
@@ -6135,6 +6201,17 @@ components:
           type: string
           description: User ID of the project creator
           example: user@wso2.com
+        status:
+          $ref: "#/components/schemas/LifecycleStatus"
+
+    LifecycleStatus:
+      type: string
+      enum: [ACTIVE, DELETING]
+      description: |
+        `DELETING` after a delete was accepted and until it finishes; the
+        tenant or project then disappears. While `DELETING`, requests that
+        would change it or anything in it are refused with `409`.
+      example: ACTIVE
 
     CreateProjectRequest:
       type: object
@@ -7371,6 +7448,8 @@ components:
             `role-grant:<granter-sub>` when the row was upserted by the
             first role assignment into the tenant.
           example: admin:01abc123-0000-0000-0000-user000000001
+        status:
+          $ref: "#/components/schemas/LifecycleStatus"
         cpu_cores_cap:
           type: integer
           minimum: 1

@@ -301,6 +301,17 @@ type ProjectNamespaceProvisioner interface {
 		projectUUID interface{ String() string },
 		cpuCores, memoryGB, storageGB, maxVolumes int,
 	) error
+
+	// DeleteProjectNamespace starts deleting the project's namespace and
+	// reports whether it is gone. Kubernetes removes everything inside it,
+	// which can take a while, so callers call again until it returns true.
+	// It refuses a namespace that dc-api doesn't manage or that belongs to a
+	// different project UUID.
+	DeleteProjectNamespace(
+		ctx context.Context,
+		tenantID, projectID string,
+		projectUUID interface{ String() string },
+	) (gone bool, err error)
 }
 
 // KVIProvisioner is the optional interface that drives the KVI operator's
@@ -556,6 +567,15 @@ type TenantNamespaceProvisioner interface {
 		tenantID string,
 		tenantUUID interface{ String() string },
 	) error
+
+	// DeleteTenantNamespace starts deleting the tenant's namespace and
+	// reports whether it is gone, like DeleteProjectNamespace. Anything in it,
+	// such as a key vault backend, is removed by Kubernetes and its operator.
+	DeleteTenantNamespace(
+		ctx context.Context,
+		tenantID string,
+		tenantUUID interface{ String() string },
+	) (gone bool, err error)
 }
 
 // VPCDNSProvisioner is the optional F20 interface for per-VPC CoreDNS provisioning.

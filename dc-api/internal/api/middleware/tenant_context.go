@@ -96,7 +96,7 @@ func (t *TenantContext) Validate(next http.Handler) http.Handler {
 		// is not a registered tenant: 404 for everyone (admins included),
 		// so a re-registered slug must go through POST /v1/admin/tenants
 		// before any tenant-scoped request will succeed.
-		tenantUUID, err := t.repo.GetTenantUUIDBySlug(r.Context(), urlTenant)
+		tenantUUID, status, err := t.repo.GetTenantStateBySlug(r.Context(), urlTenant)
 		if err != nil {
 			log.Error().Err(err).Str("tenant", urlTenant).
 				Msg("tenant_context: tenant uuid lookup failed")
@@ -108,8 +108,14 @@ func (t *TenantContext) Validate(next http.Handler) http.Handler {
 			return
 		}
 
-		// Helper to inject both keys and dispatch.
+		// Helper to inject both keys and dispatch. Runs only once access is
+		// granted, so the DELETING refusal never reveals a tenant to a caller
+		// who would get 404.
 		dispatch := func(ctx context.Context) {
+			if status == models.LifecycleDeleting && writesTo(r.Method) {
+				respond.Error(w, http.StatusConflict, "tenant is being deleted")
+				return
+			}
 			ctx = context.WithValue(ctx, ContextKeyTenantID, urlTenant)
 			ctx = context.WithValue(ctx, ContextKeyTenantUUID, tenantUUID)
 			next.ServeHTTP(w, r.WithContext(ctx))

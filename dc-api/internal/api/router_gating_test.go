@@ -29,6 +29,7 @@ var allowlistedV1Routes = map[string]bool{
 	"GET /v1/role-definitions/{key}":                 true,
 	"POST /v1/admin/tenants":                         true,
 	"PATCH /v1/admin/tenants/{tenant_id}/":           true,
+	"DELETE /v1/admin/tenants/{tenant_id}/":          true,
 	"POST /v1/tenants/{tenant_id}/permissions:check": true,
 	"POST /v1/tenants/{tenant_id}/projects/{project_id}/permissions:check":                       true,
 	"POST /v1/tenants/{tenant_id}/projects/{project_id}/virtual-machines/{id}/permissions:check": true,

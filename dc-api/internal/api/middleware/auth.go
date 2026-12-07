@@ -187,15 +187,16 @@ type AuthRepo interface {
 		principalID string,
 	) ([]models.RoleAssignment, error)
 
-	// GetTenantUUIDBySlug returns the immutable tenant_uuid for the slug.
-	// Returns (uuid.Nil, nil) when no row exists (TenantContext maps that to
-	// 404); a non-nil error means a genuine DB failure (mapped to 500).
-	GetTenantUUIDBySlug(ctx context.Context, slug string) (uuid.UUID, error)
+	// GetTenantStateBySlug returns the immutable tenant_uuid and lifecycle
+	// status for the slug. Returns (uuid.Nil, "", nil) when no row exists
+	// (TenantContext maps that to 404); a non-nil error means a genuine DB
+	// failure (mapped to 500).
+	GetTenantStateBySlug(ctx context.Context, slug string) (uuid.UUID, string, error)
 
-	// GetProjectUUIDByTenantAndSlug returns the immutable project_uuid for the
-	// (tenantID, projectSlug) pair. Returns (uuid.Nil, nil) when no row exists;
-	// non-nil error means DB failure.
-	GetProjectUUIDByTenantAndSlug(ctx context.Context, tenantID, projectSlug string) (uuid.UUID, error)
+	// GetProjectStateByTenantAndSlug returns the immutable project_uuid and
+	// lifecycle status for the (tenantID, projectSlug) pair. Returns
+	// (uuid.Nil, "", nil) when no row exists; non-nil error means DB failure.
+	GetProjectStateByTenantAndSlug(ctx context.Context, tenantID, projectSlug string) (uuid.UUID, string, error)
 
 	// GetTenantSlugByProjectUUID resolves a project_uuid to its parent tenant
 	// slug, so TenantContext can admit a principal who holds only a project-scope

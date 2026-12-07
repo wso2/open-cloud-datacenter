@@ -2461,3 +2461,64 @@ func (c *Client) EnsureTenantNamespace(
 	}
 	return nil
 }
+
+// DeleteProjectNamespace satisfies providers.ProjectNamespaceProvisioner.
+func (c *Client) DeleteProjectNamespace(
+	ctx context.Context,
+	tenantID, projectID string,
+	projectUUID interface{ String() string },
+) (bool, error) {
+	if c.dynamic == nil {
+		return false, c.localOnlyErr("DeleteProjectNamespace")
+	}
+	return c.deleteManagedNamespace(ctx, common.NamespaceForProject(tenantID, projectID),
+		"dc-api.wso2.com/project-uuid", projectUUID.String())
+}
+
+// DeleteTenantNamespace satisfies providers.TenantNamespaceProvisioner.
+func (c *Client) DeleteTenantNamespace(
+	ctx context.Context,
+	tenantID string,
+	tenantUUID interface{ String() string },
+) (bool, error) {
+	if c.dynamic == nil {
+		return false, c.localOnlyErr("DeleteTenantNamespace")
+	}
+	return c.deleteManagedNamespace(ctx, common.NamespaceForTenant(tenantID),
+		"dc-api.wso2.com/tenant-uuid", tenantUUID.String())
+}
+
+// deleteManagedNamespace deletes ns if dc-api manages it and its uuidLabel,
+// when set, matches wantUUID. It returns true once the namespace is gone and
+// false while it is still terminating. The delete is preconditioned on the
+// UID it checked, so a namespace re-created in between is never touched.
+func (c *Client) deleteManagedNamespace(ctx context.Context, ns, uuidLabel, wantUUID string) (bool, error) {
+	obj, err := c.dynamic.Resource(namespacesGVR).Get(ctx, ns, metav1.GetOptions{})
+	if k8serrors.IsNotFound(err) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("delete namespace %s: get: %w", ns, err)
+	}
+	labels := obj.GetLabels()
+	if labels["dc-api/managed"] != "true" {
+		return false, fmt.Errorf("delete namespace %s: not managed by dc-api, leaving it", ns)
+	}
+	if got := labels[uuidLabel]; got != "" && got != wantUUID {
+		return false, fmt.Errorf("delete namespace %s: %s is %s, not %s, leaving it", ns, uuidLabel, got, wantUUID)
+	}
+	if obj.GetDeletionTimestamp() != nil {
+		return false, nil // already terminating
+	}
+	uid := obj.GetUID()
+	err = c.dynamic.Resource(namespacesGVR).Delete(ctx, ns, metav1.DeleteOptions{
+		Preconditions: &metav1.Preconditions{UID: &uid},
+	})
+	if k8serrors.IsNotFound(err) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("delete namespace %s: %w", ns, err)
+	}
+	return false, nil
+}

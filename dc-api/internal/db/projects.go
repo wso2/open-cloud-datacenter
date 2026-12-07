@@ -20,7 +20,7 @@ import (
 	"github.com/wso2/dc-api/internal/models"
 )
 
-const projectCols = `id, tenant_id, tenant_uuid, project_uuid, name, description, cpu_cores, memory_gb, storage_gb, created_at, updated_at, created_by`
+const projectCols = `id, tenant_id, tenant_uuid, project_uuid, name, description, cpu_cores, memory_gb, storage_gb, created_at, updated_at, created_by, status`
 
 // scanProject reads one project row (in projectCols order) into a models.Project.
 func scanProject(row pgx.Row, p *models.Project) error {
@@ -29,7 +29,7 @@ func scanProject(row pgx.Row, p *models.Project) error {
 		&p.ID, &p.TenantID, &p.TenantUUID, &p.ProjectUUID,
 		&p.Name, &desc,
 		&p.CPUCores, &p.MemoryGB, &p.StorageGB,
-		&p.CreatedAt, &p.UpdatedAt, &p.CreatedBy,
+		&p.CreatedAt, &p.UpdatedAt, &p.CreatedBy, &p.Status,
 	); err != nil {
 		return err
 	}
@@ -63,10 +63,6 @@ func (r *Repository) GetTenantSlugByProjectUUID(ctx context.Context, projectUUID
 // within the same tenant. Distinct from a generic DB error so the handler can
 // map it to 409.
 var ErrProjectAlreadyExists = errors.New("project already exists")
-
-// ErrProjectNotEmpty is returned by DeleteProject when any per-resource table
-// still has rows referencing this project_uuid. Maps to 409.
-var ErrProjectNotEmpty = errors.New("project has active resources; delete them first")
 
 // CreateProject inserts a new project row and its companion project_quotas row.
 // Uses a transaction so both rows appear atomically. Also enforces the tenant
@@ -429,50 +425,4 @@ func (r *Repository) GetProjectUUIDByTenantAndSlug(ctx context.Context, tenantID
 		return uuid.Nil, fmt.Errorf("db get project uuid by slug: %w", err)
 	}
 	return u, nil
-}
-
-// DeleteProject removes the project row if — and only if — no per-resource
-// table still references this project_uuid. Returns ErrProjectNotEmpty when
-// any row is found. The FK ON DELETE RESTRICT constraint is the DB-level guard;
-// this check provides an application-level guard with a friendly error message.
-//
-// Note: the project_quotas row is removed via ON DELETE CASCADE on the FK.
-func (r *Repository) DeleteProject(ctx context.Context, tenantID, projectID string) error {
-	// First, look up the project_uuid so we can query the dependent tables.
-	var projectUUID uuid.UUID
-	err := r.pool.QueryRow(ctx,
-		`SELECT project_uuid FROM projects WHERE tenant_id = $1 AND id = $2`,
-		tenantID, projectID,
-	).Scan(&projectUUID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil // already gone — idempotent
-	}
-	if err != nil {
-		return fmt.Errorf("db delete project lookup: %w", err)
-	}
-
-	// Check every per-resource table for live rows.
-	tables := []string{
-		"resources", "vnets", "subnets", "route_tables", "route_table_associations",
-		"network_security_groups", "nsg_attachments", "peerings", "private_dns_zones",
-		"dns_records", "service_accounts", "key_vaults", "private_endpoints",
-	}
-	for _, tbl := range tables {
-		var count int
-		q := fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE project_uuid = $1`, tbl)
-		if err := r.pool.QueryRow(ctx, q, projectUUID).Scan(&count); err != nil {
-			return fmt.Errorf("db delete project check %s: %w", tbl, err)
-		}
-		if count > 0 {
-			return ErrProjectNotEmpty
-		}
-	}
-
-	if _, err := r.pool.Exec(ctx,
-		`DELETE FROM projects WHERE tenant_id = $1 AND id = $2`,
-		tenantID, projectID,
-	); err != nil {
-		return fmt.Errorf("db delete project: %w", err)
-	}
-	return nil
 }
