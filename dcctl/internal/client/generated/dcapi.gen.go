@@ -1888,7 +1888,8 @@ type KeyVaultSecretSummary struct {
 
 // LifecycleStatus `DELETING` after a delete was accepted and until it finishes; the
 // tenant or project then disappears. While `DELETING`, requests that
-// would change it or anything in it are refused with `409`.
+// would change it or anything in it are refused with `409`, except
+// `DELETE` requests.
 type LifecycleStatus string
 
 // NSG defines model for NSG.
@@ -2197,7 +2198,8 @@ type Project struct {
 
 	// Status `DELETING` after a delete was accepted and until it finishes; the
 	// tenant or project then disappears. While `DELETING`, requests that
-	// would change it or anything in it are refused with `409`.
+	// would change it or anything in it are refused with `409`, except
+	// `DELETE` requests.
 	Status LifecycleStatus `json:"status"`
 
 	// StorageGb Total storage quota (GiB) for this project
@@ -2517,7 +2519,8 @@ type Tenant struct {
 
 	// Status `DELETING` after a delete was accepted and until it finishes; the
 	// tenant or project then disappears. While `DELETING`, requests that
-	// would change it or anything in it are refused with `409`.
+	// would change it or anything in it are refused with `409`, except
+	// `DELETE` requests.
 	Status *LifecycleStatus `json:"status,omitempty"`
 
 	// StorageGbCap Tenant capacity ceiling for storage (GB). Same model as `cpu_cores_cap`.

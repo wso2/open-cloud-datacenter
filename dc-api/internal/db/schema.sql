@@ -1071,3 +1071,65 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
     ALTER TABLE projects ADD CONSTRAINT projects_status_check CHECK (status IN ('ACTIVE', 'DELETING'));
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- A row must not be added to a project once it is DELETING. The API refuses
+-- such writes up front, but a request can pass that check just before the
+-- delete is accepted. FOR KEY SHARE waits for MarkProjectDeleting (which holds
+-- the project row FOR UPDATE) and then sees its committed status, so the insert
+-- fails instead of leaving a row behind a project whose namespace is going
+-- away. SQLSTATE 55000 = object_not_in_prerequisite_state.
+CREATE OR REPLACE FUNCTION assert_project_active() RETURNS trigger AS $$
+BEGIN
+    IF NEW.project_uuid IS NOT NULL THEN
+        PERFORM 1 FROM projects
+        WHERE  project_uuid = NEW.project_uuid AND status = 'ACTIVE'
+        FOR KEY SHARE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'project % is being deleted', NEW.project_uuid
+                USING ERRCODE = 'object_not_in_prerequisite_state';
+        END IF;
+    END IF;
+    RETURN NEW;
+END $$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS resources_project_active ON resources;
+CREATE TRIGGER resources_project_active BEFORE INSERT ON resources
+    FOR EACH ROW EXECUTE FUNCTION assert_project_active();
+DROP TRIGGER IF EXISTS databases_project_active ON databases;
+CREATE TRIGGER databases_project_active BEFORE INSERT ON databases
+    FOR EACH ROW EXECUTE FUNCTION assert_project_active();
+DROP TRIGGER IF EXISTS key_vaults_project_active ON key_vaults;
+CREATE TRIGGER key_vaults_project_active BEFORE INSERT ON key_vaults
+    FOR EACH ROW EXECUTE FUNCTION assert_project_active();
+DROP TRIGGER IF EXISTS private_endpoints_project_active ON private_endpoints;
+CREATE TRIGGER private_endpoints_project_active BEFORE INSERT ON private_endpoints
+    FOR EACH ROW EXECUTE FUNCTION assert_project_active();
+DROP TRIGGER IF EXISTS vnets_project_active ON vnets;
+CREATE TRIGGER vnets_project_active BEFORE INSERT ON vnets
+    FOR EACH ROW EXECUTE FUNCTION assert_project_active();
+DROP TRIGGER IF EXISTS subnets_project_active ON subnets;
+CREATE TRIGGER subnets_project_active BEFORE INSERT ON subnets
+    FOR EACH ROW EXECUTE FUNCTION assert_project_active();
+DROP TRIGGER IF EXISTS peerings_project_active ON peerings;
+CREATE TRIGGER peerings_project_active BEFORE INSERT ON peerings
+    FOR EACH ROW EXECUTE FUNCTION assert_project_active();
+DROP TRIGGER IF EXISTS route_tables_project_active ON route_tables;
+CREATE TRIGGER route_tables_project_active BEFORE INSERT ON route_tables
+    FOR EACH ROW EXECUTE FUNCTION assert_project_active();
+DROP TRIGGER IF EXISTS route_table_associations_project_active ON route_table_associations;
+CREATE TRIGGER route_table_associations_project_active BEFORE INSERT ON route_table_associations
+    FOR EACH ROW EXECUTE FUNCTION assert_project_active();
+DROP TRIGGER IF EXISTS network_security_groups_project_active ON network_security_groups;
+CREATE TRIGGER network_security_groups_project_active BEFORE INSERT ON network_security_groups
+    FOR EACH ROW EXECUTE FUNCTION assert_project_active();
+DROP TRIGGER IF EXISTS nsg_attachments_project_active ON nsg_attachments;
+CREATE TRIGGER nsg_attachments_project_active BEFORE INSERT ON nsg_attachments
+    FOR EACH ROW EXECUTE FUNCTION assert_project_active();
+DROP TRIGGER IF EXISTS private_dns_zones_project_active ON private_dns_zones;
+CREATE TRIGGER private_dns_zones_project_active BEFORE INSERT ON private_dns_zones
+    FOR EACH ROW EXECUTE FUNCTION assert_project_active();
+DROP TRIGGER IF EXISTS dns_records_project_active ON dns_records;
+CREATE TRIGGER dns_records_project_active BEFORE INSERT ON dns_records
+    FOR EACH ROW EXECUTE FUNCTION assert_project_active();
+DROP TRIGGER IF EXISTS service_accounts_project_active ON service_accounts;
+CREATE TRIGGER service_accounts_project_active BEFORE INSERT ON service_accounts
+    FOR EACH ROW EXECUTE FUNCTION assert_project_active();

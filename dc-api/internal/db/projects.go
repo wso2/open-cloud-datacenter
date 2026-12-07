@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/wso2/dc-api/internal/models"
+	"github.com/wso2/dc-api/internal/providers/common"
 )
 
 const projectCols = `id, tenant_id, tenant_uuid, project_uuid, name, description, cpu_cores, memory_gb, storage_gb, created_at, updated_at, created_by, status`
@@ -64,6 +65,34 @@ func (r *Repository) GetTenantSlugByProjectUUID(ctx context.Context, projectUUID
 // map it to 409.
 var ErrProjectAlreadyExists = errors.New("project already exists")
 
+// ErrNamespaceTaken is returned by CreateProject and CreateTenant when the new
+// project or tenant would share its Kubernetes namespace name with an existing
+// one. Maps to 409.
+var ErrNamespaceTaken = errors.New("the name collides with an existing project or tenant")
+
+// namespaceTaken reports whether ns is already the namespace of a project or
+// tenant other than (selfTenant, selfProject). Names are not collision-free:
+// project "acme" of tenant "tenant" and tenant "acme" both map to
+// dc-tenant-acme, and tenant "a-b" project "c" and tenant "a" project "b-c"
+// both map to dc-a-b-c. Sharing a namespace would let one delete remove the
+// other's workloads. The SQL mirrors common.NamespaceForProject/ForTenant.
+func namespaceTaken(ctx context.Context, q pgx.Tx, ns, selfTenant, selfProject string) (bool, error) {
+	var taken bool
+	err := q.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM projects
+			WHERE  'dc-' || lower(tenant_id) || '-' || lower(id) = $1
+			  AND  NOT (tenant_id = $2 AND id = $3)
+			UNION ALL
+			SELECT 1 FROM tenants
+			WHERE  'dc-tenant-' || lower(id) = $1
+		)`, ns, selfTenant, selfProject).Scan(&taken)
+	if err != nil {
+		return false, fmt.Errorf("db check namespace %s: %w", ns, err)
+	}
+	return taken, nil
+}
+
 // CreateProject inserts a new project row and its companion project_quotas row.
 // Uses a transaction so both rows appear atomically. Also enforces the tenant
 // cap: the new project's quotas plus the sum of existing projects' quotas in
@@ -81,18 +110,32 @@ func (r *Repository) CreateProject(ctx context.Context, p models.Project, q mode
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	// Lock the tenant row + read its cap.
+	// Lock the tenant row + read its cap and status. Reading the status under
+	// the same lock MarkTenantDeleting takes means a project can't be added to
+	// a tenant that is being deleted.
 	var cap models.TenantCap
+	var tenantStatus string
 	const tenantQ = `
-		SELECT cpu_cores_cap, memory_gb_cap, storage_gb_cap
+		SELECT cpu_cores_cap, memory_gb_cap, storage_gb_cap, status
 		FROM   tenants
 		WHERE  tenant_uuid = $1
 		FOR UPDATE`
-	if err := tx.QueryRow(ctx, tenantQ, p.TenantUUID).Scan(&cap.CPUCores, &cap.MemoryGB, &cap.StorageGB); err != nil {
+	if err := tx.QueryRow(ctx, tenantQ, p.TenantUUID).Scan(&cap.CPUCores, &cap.MemoryGB, &cap.StorageGB, &tenantStatus); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil, nil, fmt.Errorf("db create project: tenant %s not found", p.TenantUUID)
 		}
 		return nil, nil, nil, fmt.Errorf("db lock tenant row: %w", err)
+	}
+	if tenantStatus == models.LifecycleDeleting {
+		return nil, nil, nil, ErrTenantDeleting
+	}
+
+	// Refuse a project whose namespace name another project or tenant
+	// already maps to (see namespaceTaken).
+	if taken, err := namespaceTaken(ctx, tx, common.NamespaceForProject(p.TenantID, p.ID), p.TenantID, p.ID); err != nil {
+		return nil, nil, nil, err
+	} else if taken {
+		return nil, nil, nil, ErrNamespaceTaken
 	}
 
 	// Sum existing project allocations within this tenant.

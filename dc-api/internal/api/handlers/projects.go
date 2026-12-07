@@ -220,6 +220,10 @@ func (h *ProjectHandler) Create(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, db.ErrProjectAlreadyExists):
 			writeError(w, http.StatusConflict, fmt.Sprintf("project %q already exists in this tenant", req.ID))
+		case errors.Is(err, db.ErrNamespaceTaken):
+			writeError(w, http.StatusConflict, fmt.Sprintf("project id %q collides with an existing project or tenant; choose another id", req.ID))
+		case errors.Is(err, db.ErrTenantDeleting):
+			writeError(w, http.StatusConflict, "tenant is being deleted")
 		case errors.Is(err, db.ErrProjectQuotaExceedsTenantCap):
 			writeQuotaExceeded(w, "project quotas would exceed tenant cap", usage, models.TenantCap{
 				CPUCores: req.CPUCores, MemoryGB: req.MemoryGB, StorageGB: req.StorageGB,
@@ -238,15 +242,38 @@ func (h *ProjectHandler) Create(w http.ResponseWriter, r *http.Request) {
 		h.tasks.Go(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
+			// A delete can be accepted before this runs. Skip the namespace
+			// for a project that is no longer ACTIVE, and if one is deleted
+			// while the namespace is being created, remove it again: teardown
+			// may already have seen "no namespace" and finished.
+			if !h.projectActive(ctx, tenantID, req.ID) {
+				return
+			}
 			if nsErr := h.nsProvisioner.EnsureProjectNamespace(ctx, tenantID, req.ID, p.ProjectUUID, p.CPUCores, p.MemoryGB, p.StorageGB, q.MaxVolumes); nsErr != nil {
 				h.log.Warn().Err(nsErr).
 					Str("tenant", tenantID).Str("project", req.ID).
 					Msg("project namespace provisioning failed (best-effort; will retry on first resource create)")
 			}
+			if !h.projectActive(ctx, tenantID, req.ID) {
+				if _, err := h.nsProvisioner.DeleteProjectNamespace(ctx, tenantID, req.ID, p.ProjectUUID); err != nil {
+					h.log.Warn().Err(err).Str("tenant", tenantID).Str("project", req.ID).
+						Msg("project deleted while its namespace was being created; removing the namespace failed")
+				}
+			}
 		})
 	}
 
 	writeJSON(w, http.StatusCreated, projectToResponse(p, q))
+}
+
+// projectActive reports whether the project exists and is ACTIVE. A lookup
+// error counts as active, so a database hiccup never skips provisioning.
+func (h *ProjectHandler) projectActive(ctx context.Context, tenantID, projectID string) bool {
+	p, err := h.repo.GetProject(ctx, tenantID, projectID)
+	if err != nil {
+		return true
+	}
+	return p != nil && p.Status == models.LifecycleActive
 }
 
 // List handles GET /v1/tenants/{tenant_id}/projects.

@@ -88,10 +88,15 @@ func runAdminTenantDelete(ctx context.Context, tenantID string, skipConfirm, noW
 		if err != nil {
 			continue
 		}
-		if get.StatusCode() == http.StatusNotFound {
+		switch get.StatusCode() {
+		case http.StatusNotFound:
 			fmt.Println(" done!")
 			fmt.Printf("Tenant %s deleted.\n", tenantID)
 			return nil
+		case http.StatusUnauthorized, http.StatusForbidden:
+			fmt.Println()
+			return fmt.Errorf("the delete was accepted, but checking on it failed with HTTP %d; run dcctl login and check again",
+				get.StatusCode())
 		}
 	}
 	fmt.Println()

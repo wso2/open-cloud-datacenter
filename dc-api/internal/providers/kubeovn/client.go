@@ -2463,6 +2463,9 @@ func (c *Client) EnsureTenantNamespace(
 }
 
 // DeleteProjectNamespace satisfies providers.ProjectNamespaceProvisioner.
+// Besides the ownership check it refuses a namespace that still holds VMs or
+// volumes: the project is empty in dc-api's records, so anything left there
+// belongs to someone else or is a leak, and deleting it would destroy data.
 func (c *Client) DeleteProjectNamespace(
 	ctx context.Context,
 	tenantID, projectID string,
@@ -2472,10 +2475,12 @@ func (c *Client) DeleteProjectNamespace(
 		return false, c.localOnlyErr("DeleteProjectNamespace")
 	}
 	return c.deleteManagedNamespace(ctx, common.NamespaceForProject(tenantID, projectID),
-		"dc-api.wso2.com/project-uuid", projectUUID.String())
+		"dc-api.wso2.com/project-uuid", projectUUID.String(), true)
 }
 
-// DeleteTenantNamespace satisfies providers.TenantNamespaceProvisioner.
+// DeleteTenantNamespace satisfies providers.TenantNamespaceProvisioner. A
+// tenant namespace holds only operator-managed backends (e.g. the key vault
+// backend's volumes), which its operator removes, so no workload check.
 func (c *Client) DeleteTenantNamespace(
 	ctx context.Context,
 	tenantID string,
@@ -2485,14 +2490,22 @@ func (c *Client) DeleteTenantNamespace(
 		return false, c.localOnlyErr("DeleteTenantNamespace")
 	}
 	return c.deleteManagedNamespace(ctx, common.NamespaceForTenant(tenantID),
-		"dc-api.wso2.com/tenant-uuid", tenantUUID.String())
+		"dc-api.wso2.com/tenant-uuid", tenantUUID.String(), false)
 }
 
-// deleteManagedNamespace deletes ns if dc-api manages it and its uuidLabel,
-// when set, matches wantUUID. It returns true once the namespace is gone and
-// false while it is still terminating. The delete is preconditioned on the
-// UID it checked, so a namespace re-created in between is never touched.
-func (c *Client) deleteManagedNamespace(ctx context.Context, ns, uuidLabel, wantUUID string) (bool, error) {
+var (
+	namespaceVMGVR  = schema.GroupVersionResource{Group: "kubevirt.io", Version: "v1", Resource: "virtualmachines"}
+	namespacePVCGVR = schema.GroupVersionResource{Group: "", Version: "v1", Resource: "persistentvolumeclaims"}
+)
+
+// deleteManagedNamespace deletes ns only when dc-api manages it and its
+// uuidLabel equals wantUUID: a missing or different owner label means the
+// name is shared with another tenant or project, so it is left alone. With
+// checkWorkloads it also refuses while VMs or volumes remain. It returns true
+// once the namespace is gone and false while it is still terminating. The
+// delete is preconditioned on the UID it checked, so a namespace re-created in
+// between is never touched.
+func (c *Client) deleteManagedNamespace(ctx context.Context, ns, uuidLabel, wantUUID string, checkWorkloads bool) (bool, error) {
 	obj, err := c.dynamic.Resource(namespacesGVR).Get(ctx, ns, metav1.GetOptions{})
 	if k8serrors.IsNotFound(err) {
 		return true, nil
@@ -2504,11 +2517,24 @@ func (c *Client) deleteManagedNamespace(ctx context.Context, ns, uuidLabel, want
 	if labels["dc-api/managed"] != "true" {
 		return false, fmt.Errorf("delete namespace %s: not managed by dc-api, leaving it", ns)
 	}
-	if got := labels[uuidLabel]; got != "" && got != wantUUID {
-		return false, fmt.Errorf("delete namespace %s: %s is %s, not %s, leaving it", ns, uuidLabel, got, wantUUID)
+	if got := labels[uuidLabel]; got != wantUUID {
+		return false, fmt.Errorf("delete namespace %s: %s is %q, not %s, leaving it", ns, uuidLabel, got, wantUUID)
 	}
 	if obj.GetDeletionTimestamp() != nil {
 		return false, nil // already terminating
+	}
+	if checkWorkloads {
+		vms, err := c.countLive(ctx, namespaceVMGVR, ns)
+		if err != nil {
+			return false, fmt.Errorf("delete namespace %s: list VMs: %w", ns, err)
+		}
+		pvcs, err := c.countLive(ctx, namespacePVCGVR, ns)
+		if err != nil {
+			return false, fmt.Errorf("delete namespace %s: list volumes: %w", ns, err)
+		}
+		if vms > 0 || pvcs > 0 {
+			return false, fmt.Errorf("delete namespace %s: it still holds %d VMs and %d volumes that dc-api has no record of, leaving it", ns, vms, pvcs)
+		}
 	}
 	uid := obj.GetUID()
 	err = c.dynamic.Resource(namespacesGVR).Delete(ctx, ns, metav1.DeleteOptions{
@@ -2521,4 +2547,19 @@ func (c *Client) deleteManagedNamespace(ctx context.Context, ns, uuidLabel, want
 		return false, fmt.Errorf("delete namespace %s: %w", ns, err)
 	}
 	return false, nil
+}
+
+// countLive counts the objects of gvr in ns that are not already being deleted.
+func (c *Client) countLive(ctx context.Context, gvr schema.GroupVersionResource, ns string) (int, error) {
+	list, err := c.dynamic.Resource(gvr).Namespace(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for i := range list.Items {
+		if list.Items[i].GetDeletionTimestamp() == nil {
+			n++
+		}
+	}
+	return n, nil
 }
