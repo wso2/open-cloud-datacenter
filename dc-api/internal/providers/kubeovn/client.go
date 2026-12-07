@@ -2340,6 +2340,14 @@ func (c *Client) EnsureProjectNamespace(
 		}
 		if existing.GetDeletionTimestamp().IsZero() {
 			// Namespace is healthy — skip Create but still apply the ResourceQuota below.
+			// If it carries another project's UUID (a stray left by a project
+			// deleted while its namespace was being created), take it over
+			// when it is empty, so this project can later delete it.
+			if existing.GetLabels()["dc-api.wso2.com/project-uuid"] != projectUUID.String() {
+				if err := c.adoptEmptyNamespace(ctx, existing, nsObj.GetLabels()); err != nil {
+					return fmt.Errorf("ensure project namespace %s: %w", ns, err)
+				}
+			}
 			goto applyQuota
 		}
 		select {
@@ -2565,4 +2573,31 @@ func (c *Client) countLive(ctx context.Context, gvr schema.GroupVersionResource,
 		}
 	}
 	return n, nil
+}
+
+// adoptEmptyNamespace relabels an existing dc-api namespace for a new owner,
+// but only when it holds no live VMs or volumes: then nothing in it belongs
+// to the previous owner. Otherwise it refuses, leaving the namespace as is.
+func (c *Client) adoptEmptyNamespace(ctx context.Context, ns *unstructured.Unstructured, labels map[string]string) error {
+	name := ns.GetName()
+	if ns.GetLabels()["dc-api/managed"] != "true" {
+		return fmt.Errorf("namespace %s is not managed by dc-api", name)
+	}
+	vms, err := c.countLive(ctx, namespaceVMGVR, name)
+	if err != nil {
+		return fmt.Errorf("list VMs in %s: %w", name, err)
+	}
+	pvcs, err := c.countLive(ctx, namespacePVCGVR, name)
+	if err != nil {
+		return fmt.Errorf("list volumes in %s: %w", name, err)
+	}
+	if vms > 0 || pvcs > 0 {
+		return fmt.Errorf("namespace %s belongs to another project and holds %d VMs and %d volumes", name, vms, pvcs)
+	}
+	patch, err := json.Marshal(map[string]interface{}{"metadata": map[string]interface{}{"labels": labels}})
+	if err != nil {
+		return err
+	}
+	_, err = c.dynamic.Resource(namespacesGVR).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+	return err
 }

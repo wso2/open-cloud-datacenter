@@ -71,7 +71,8 @@ var ErrProjectAlreadyExists = errors.New("project already exists")
 var ErrNamespaceTaken = errors.New("the name collides with an existing project or tenant")
 
 // namespaceTaken reports whether ns is already the namespace of a project or
-// tenant other than (selfTenant, selfProject). Names are not collision-free:
+// tenant other than the caller's own: the project (selfTenant, selfProject),
+// or, when selfProject is empty, the tenant selfTenant. Names are not collision-free:
 // project "acme" of tenant "tenant" and tenant "acme" both map to
 // dc-tenant-acme, and tenant "a-b" project "c" and tenant "a" project "b-c"
 // both map to dc-a-b-c. Sharing a namespace would let one delete remove the
@@ -86,19 +87,35 @@ func namespaceTaken(ctx context.Context, q pgx.Tx, ns, selfTenant, selfProject s
 		return false, fmt.Errorf("db lock namespace %s: %w", ns, err)
 	}
 	var taken bool
-	err := q.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM projects
-			WHERE  'dc-' || lower(tenant_id) || '-' || lower(id) = $1
-			  AND  NOT (tenant_id = $2 AND id = $3)
-			UNION ALL
-			SELECT 1 FROM tenants
-			WHERE  'dc-tenant-' || lower(id) = $1
-		)`, ns, selfTenant, selfProject).Scan(&taken)
-	if err != nil {
+	if err := q.QueryRow(ctx, namespaceSharedQuery, ns, selfTenant, selfProject).Scan(&taken); err != nil {
 		return false, fmt.Errorf("db check namespace %s: %w", ns, err)
 	}
 	return taken, nil
+}
+
+// namespaceSharedQuery: does a project or tenant other than the caller's own
+// (see namespaceTaken) map to namespace $1? Mirrors common.NamespaceFor*.
+const namespaceSharedQuery = `
+	SELECT EXISTS (
+		SELECT 1 FROM projects
+		WHERE  'dc-' || lower(tenant_id) || '-' || lower(id) = $1
+		  AND  NOT (tenant_id = $2 AND id = $3)
+		UNION ALL
+		SELECT 1 FROM tenants
+		WHERE  'dc-tenant-' || lower(id) = $1
+		  AND  NOT ($3 = '' AND id = $2)
+	)`
+
+// NamespaceShared reports whether ns is also the namespace of another project
+// or tenant (arguments as for namespaceTaken). Teardown uses it to leave a
+// namespace in place when a collision that predates the create-time check
+// means it still belongs to someone else.
+func (r *Repository) NamespaceShared(ctx context.Context, ns, selfTenant, selfProject string) (bool, error) {
+	var shared bool
+	if err := r.pool.QueryRow(ctx, namespaceSharedQuery, ns, selfTenant, selfProject).Scan(&shared); err != nil {
+		return false, fmt.Errorf("db check shared namespace %s: %w", ns, err)
+	}
+	return shared, nil
 }
 
 // CreateProject inserts a new project row and its companion project_quotas row.

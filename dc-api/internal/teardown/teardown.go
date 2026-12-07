@@ -22,6 +22,7 @@ import (
 	"github.com/wso2/dc-api/internal/audit"
 	"github.com/wso2/dc-api/internal/models"
 	"github.com/wso2/dc-api/internal/providers"
+	"github.com/wso2/dc-api/internal/providers/common"
 )
 
 // Repo is the subset of db.Repository teardown needs.
@@ -30,6 +31,7 @@ type Repo interface {
 	FinishTenantDelete(ctx context.Context, tenantUUID uuid.UUID) error
 	ListDeletingProjects(ctx context.Context) ([]models.Project, error)
 	ListDeletingTenants(ctx context.Context) ([]models.Tenant, error)
+	NamespaceShared(ctx context.Context, ns, selfTenant, selfProject string) (bool, error)
 }
 
 const (
@@ -76,9 +78,21 @@ func (s *Service) FinishProject(ctx context.Context, p models.Project) (bool, er
 	ctx, cancel := context.WithTimeout(ctx, stepTimeout)
 	defer cancel()
 	if s.projectNS != nil {
-		gone, err := s.projectNS.DeleteProjectNamespace(ctx, p.TenantID, p.ID, p.ProjectUUID)
-		if err != nil || !gone {
+		ns := common.NamespaceForProject(p.TenantID, p.ID)
+		shared, err := s.repo.NamespaceShared(ctx, ns, p.TenantID, p.ID)
+		if err != nil {
 			return false, err
+		}
+		if shared {
+			// A collision from before create-time checks existed: the
+			// namespace still belongs to another tenant or project.
+			s.log.Warn().Str("namespace", ns).Str("tenant", p.TenantID).Str("project", p.ID).
+				Msg("namespace is shared with another tenant or project; leaving it")
+		} else {
+			gone, err := s.projectNS.DeleteProjectNamespace(ctx, p.TenantID, p.ID, p.ProjectUUID)
+			if err != nil || !gone {
+				return false, err
+			}
 		}
 	}
 	if err := s.repo.FinishProjectDelete(ctx, p.ProjectUUID); err != nil {
@@ -92,9 +106,19 @@ func (s *Service) FinishTenant(ctx context.Context, t models.Tenant) (bool, erro
 	ctx, cancel := context.WithTimeout(ctx, stepTimeout)
 	defer cancel()
 	if s.tenantNS != nil {
-		gone, err := s.tenantNS.DeleteTenantNamespace(ctx, t.ID, t.TenantUUID)
-		if err != nil || !gone {
+		ns := common.NamespaceForTenant(t.ID)
+		shared, err := s.repo.NamespaceShared(ctx, ns, t.ID, "")
+		if err != nil {
 			return false, err
+		}
+		if shared {
+			s.log.Warn().Str("namespace", ns).Str("tenant", t.ID).
+				Msg("namespace is shared with a project; leaving it")
+		} else {
+			gone, err := s.tenantNS.DeleteTenantNamespace(ctx, t.ID, t.TenantUUID)
+			if err != nil || !gone {
+				return false, err
+			}
 		}
 	}
 	if err := s.repo.FinishTenantDelete(ctx, t.TenantUUID); err != nil {

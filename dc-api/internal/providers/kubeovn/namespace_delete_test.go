@@ -29,9 +29,10 @@ func namespaceObj(name string, labels map[string]string) *unstructured.Unstructu
 func newNamespaceClient(objs ...runtime.Object) (*Client, *dynamicfake.FakeDynamicClient) {
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{
-			namespacesGVR:   "NamespaceList",
-			namespaceVMGVR:  "VirtualMachineList",
-			namespacePVCGVR: "PersistentVolumeClaimList",
+			namespacesGVR:    "NamespaceList",
+			namespaceVMGVR:   "VirtualMachineList",
+			namespacePVCGVR:  "PersistentVolumeClaimList",
+			resourceQuotaGVR: "ResourceQuotaList",
 		}, objs...)
 	return &Client{dynamic: dyn}, dyn
 }
@@ -234,4 +235,39 @@ func TestDeleteNamespaceRemoteZone(t *testing.T) {
 	if _, err := c.DeleteProjectNamespace(context.Background(), "acme", "web", uuid.New()); err == nil {
 		t.Fatal("want an error for a remote-zone client")
 	}
+}
+
+func TestEnsureProjectNamespaceAdoptsEmptyStray(t *testing.T) {
+	newUUID := uuid.New()
+	stray := namespaceObj("dc-acme-web", map[string]string{
+		"dc-api/managed":               "true",
+		"dc-api.wso2.com/project-uuid": uuid.NewString(), // a deleted project's
+	})
+
+	t.Run("empty stray is relabelled for the new project", func(t *testing.T) {
+		c, dyn := newNamespaceClient(stray.DeepCopy())
+		if err := c.EnsureProjectNamespace(context.Background(), "acme", "web", newUUID, 4, 8, 100, 10); err != nil {
+			t.Fatalf("ensure: %v", err)
+		}
+		got, err := dyn.Resource(namespacesGVR).Get(context.Background(), "dc-acme-web", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l := got.GetLabels()["dc-api.wso2.com/project-uuid"]; l != newUUID.String() {
+			t.Errorf("project-uuid label = %q, want %s", l, newUUID)
+		}
+	})
+
+	t.Run("stray holding a VM is refused and left as is", func(t *testing.T) {
+		c, dyn := newNamespaceClient(stray.DeepCopy(),
+			namespacedObj("kubevirt.io/v1", "VirtualMachine", "dc-acme-web", "old-vm"))
+		err := c.EnsureProjectNamespace(context.Background(), "acme", "web", newUUID, 4, 8, 100, 10)
+		if err == nil || !strings.Contains(err.Error(), "belongs to another project") {
+			t.Fatalf("got err=%v, want a refusal", err)
+		}
+		got, _ := dyn.Resource(namespacesGVR).Get(context.Background(), "dc-acme-web", metav1.GetOptions{})
+		if l := got.GetLabels()["dc-api.wso2.com/project-uuid"]; l == newUUID.String() {
+			t.Error("namespace was relabelled although it holds a VM")
+		}
+	})
 }
