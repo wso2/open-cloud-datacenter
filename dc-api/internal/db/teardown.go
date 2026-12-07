@@ -355,3 +355,23 @@ func (r *Repository) GetTenantStateBySlug(ctx context.Context, slug string) (uui
 	}
 	return u, status, nil
 }
+
+// ProjectUUIDExists reports whether a project row with this UUID exists, in
+// any state. Teardown uses it to tell a stray namespace (its labelled owner is
+// gone) from one that belongs to a live project.
+func (r *Repository) ProjectUUIDExists(ctx context.Context, u uuid.UUID) (bool, error) {
+	var ok bool
+	if err := r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM projects WHERE project_uuid = $1)`, u).Scan(&ok); err != nil {
+		return false, fmt.Errorf("db project exists: %w", err)
+	}
+	return ok, nil
+}
+
+// TenantUUIDExists is ProjectUUIDExists for tenants.
+func (r *Repository) TenantUUIDExists(ctx context.Context, u uuid.UUID) (bool, error) {
+	var ok bool
+	if err := r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tenants WHERE tenant_uuid = $1)`, u).Scan(&ok); err != nil {
+		return false, fmt.Errorf("db tenant exists: %w", err)
+	}
+	return ok, nil
+}

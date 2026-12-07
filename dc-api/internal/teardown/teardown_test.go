@@ -11,6 +11,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/wso2/dc-api/internal/models"
+	"github.com/wso2/dc-api/internal/providers/common"
 )
 
 // fakeRepo records which deletes were finished.
@@ -22,6 +23,7 @@ type fakeRepo struct {
 	finishedTenants  []uuid.UUID
 	finishErr        error
 	sharedNamespace  bool
+	liveUUIDs        map[uuid.UUID]bool
 }
 
 func (r *fakeRepo) FinishProjectDelete(_ context.Context, id uuid.UUID) error {
@@ -56,6 +58,14 @@ func (r *fakeRepo) NamespaceShared(context.Context, string, string, string) (boo
 	return r.sharedNamespace, nil
 }
 
+func (r *fakeRepo) ProjectUUIDExists(_ context.Context, u uuid.UUID) (bool, error) {
+	return r.liveUUIDs[u], nil
+}
+
+func (r *fakeRepo) TenantUUIDExists(_ context.Context, u uuid.UUID) (bool, error) {
+	return r.liveUUIDs[u], nil
+}
+
 func (r *fakeRepo) finished() (projects, tenants int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -69,11 +79,17 @@ type fakeNS struct {
 	callsUntilGone int
 	err            error
 	calls          int
+	labelOwner     uuid.UUID // when set, deletes for any other UUID are refused
+	deletedAs      []string
 }
 
-func (f *fakeNS) step() (bool, error) {
+func (f *fakeNS) step(as interface{ String() string }) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.labelOwner != uuid.Nil && as.String() != f.labelOwner.String() {
+		return false, &common.NamespaceOwnerError{Namespace: "dc-ns", Owner: f.labelOwner.String()}
+	}
+	f.deletedAs = append(f.deletedAs, as.String())
 	f.calls++
 	if f.err != nil {
 		return false, f.err
@@ -85,16 +101,16 @@ func (f *fakeNS) EnsureProjectNamespace(context.Context, string, string, interfa
 	return nil
 }
 
-func (f *fakeNS) DeleteProjectNamespace(context.Context, string, string, interface{ String() string }) (bool, error) {
-	return f.step()
+func (f *fakeNS) DeleteProjectNamespace(_ context.Context, _, _ string, as interface{ String() string }) (bool, error) {
+	return f.step(as)
 }
 
 func (f *fakeNS) EnsureTenantNamespace(context.Context, string, interface{ String() string }) error {
 	return nil
 }
 
-func (f *fakeNS) DeleteTenantNamespace(context.Context, string, interface{ String() string }) (bool, error) {
-	return f.step()
+func (f *fakeNS) DeleteTenantNamespace(_ context.Context, _ string, as interface{ String() string }) (bool, error) {
+	return f.step(as)
 }
 
 func project() models.Project {
@@ -212,5 +228,36 @@ func TestFinishLeavesSharedNamespace(t *testing.T) {
 	}
 	if p, tn := repo.finished(); p != 1 || tn != 1 {
 		t.Errorf("finished %d projects and %d tenants, want 1 and 1", p, tn)
+	}
+}
+
+func TestFinishRemovesStrayOfGoneOwner(t *testing.T) {
+	stray := uuid.New() // labelled owner, no longer in the database
+	repo := &fakeRepo{}
+	ns := &fakeNS{callsUntilGone: 1, labelOwner: stray}
+	s := New(repo, ns, ns, zerolog.Nop())
+	if done, err := s.FinishProject(context.Background(), project()); err != nil || !done {
+		t.Fatalf("done=%v err=%v, want the stray removed and the project finished", done, err)
+	}
+	if len(ns.deletedAs) != 1 || ns.deletedAs[0] != stray.String() {
+		t.Errorf("deleted as %v, want once as the stray's owner %s", ns.deletedAs, stray)
+	}
+}
+
+func TestFinishLeavesLiveOwnersNamespace(t *testing.T) {
+	other := uuid.New()
+	repo := &fakeRepo{liveUUIDs: map[uuid.UUID]bool{other: true}}
+	ns := &fakeNS{callsUntilGone: 1, labelOwner: other}
+	s := New(repo, ns, ns, zerolog.Nop())
+	done, err := s.FinishProject(context.Background(), project())
+	var owned *common.NamespaceOwnerError
+	if done || !errors.As(err, &owned) {
+		t.Fatalf("done=%v err=%v, want not done with a NamespaceOwnerError", done, err)
+	}
+	if len(ns.deletedAs) != 0 {
+		t.Errorf("deleted %v; a live owner's namespace must be left alone", ns.deletedAs)
+	}
+	if n, _ := repo.finished(); n != 0 {
+		t.Error("project rows removed although its namespace couldn't be")
 	}
 }
