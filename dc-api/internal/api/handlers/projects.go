@@ -238,42 +238,50 @@ func (h *ProjectHandler) Create(w http.ResponseWriter, r *http.Request) {
 	// Best-effort: provision the K8s namespace + ResourceQuota.
 	// The project is committed regardless — the namespace can be re-created
 	// on first VNet/VM create via the provider's ensureNamespace call.
-	if h.nsProvisioner != nil {
-		h.tasks.Go(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			defer cancel()
-			// A delete can be accepted before this runs. Skip the namespace
-			// for a project that is no longer ACTIVE, and if one is deleted
-			// while the namespace is being created, remove it again: teardown
-			// may already have seen "no namespace" and finished.
-			if !h.projectActive(ctx, tenantID, req.ID) {
-				return
-			}
-			if nsErr := h.nsProvisioner.EnsureProjectNamespace(ctx, tenantID, req.ID, p.ProjectUUID, p.CPUCores, p.MemoryGB, p.StorageGB, q.MaxVolumes); nsErr != nil {
-				h.log.Warn().Err(nsErr).
-					Str("tenant", tenantID).Str("project", req.ID).
-					Msg("project namespace provisioning failed (best-effort; will retry on first resource create)")
-			}
-			if !h.projectActive(ctx, tenantID, req.ID) {
-				if _, err := h.nsProvisioner.DeleteProjectNamespace(ctx, tenantID, req.ID, p.ProjectUUID); err != nil {
-					h.log.Warn().Err(err).Str("tenant", tenantID).Str("project", req.ID).
-						Msg("project deleted while its namespace was being created; removing the namespace failed")
-				}
-			}
-		})
-	}
+	h.ensureNamespace(*p, q.MaxVolumes, 2*time.Minute,
+		"project namespace provisioning failed (best-effort; will retry on first resource create)")
 
 	writeJSON(w, http.StatusCreated, projectToResponse(p, q))
 }
 
-// projectActive reports whether the project exists and is ACTIVE. A lookup
-// error counts as active, so a database hiccup never skips provisioning.
-func (h *ProjectHandler) projectActive(ctx context.Context, tenantID, projectID string) bool {
-	p, err := h.repo.GetProject(ctx, tenantID, projectID)
-	if err != nil {
-		return true
+// ensureNamespace creates or updates p's namespace and ResourceQuota in the
+// background. A delete can be accepted before or while this runs, and the
+// project's id can even be reused by a new project, so it checks the project
+// by UUID before and after the Kubernetes call. It skips a project that is
+// gone, and removes a namespace it may have created for one that went away
+// meanwhile: teardown may already have seen "no namespace" and finished.
+func (h *ProjectHandler) ensureNamespace(p models.Project, maxVolumes int, timeout time.Duration, failMsg string) {
+	if h.nsProvisioner == nil {
+		return
 	}
-	return p != nil && p.Status == models.LifecycleActive
+	h.tasks.Go(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		log := h.log.With().Str("tenant", p.TenantID).Str("project", p.ID).Logger()
+		if h.projectGone(ctx, p) {
+			return
+		}
+		if err := h.nsProvisioner.EnsureProjectNamespace(ctx, p.TenantID, p.ID, p.ProjectUUID, p.CPUCores, p.MemoryGB, p.StorageGB, maxVolumes); err != nil {
+			log.Warn().Err(err).Msg(failMsg)
+		}
+		if h.projectGone(ctx, p) {
+			if _, err := h.nsProvisioner.DeleteProjectNamespace(ctx, p.TenantID, p.ID, p.ProjectUUID); err != nil {
+				log.Warn().Err(err).Msg("project deleted while its namespace was being provisioned; removing the namespace failed")
+			}
+		}
+	})
+}
+
+// projectGone reports whether project p (by UUID) no longer exists or is
+// being deleted. A lookup error counts as not gone: removing a live project's
+// namespace would be worse than leaving a stray one, which the namespace
+// delete's owner check then leaves alone.
+func (h *ProjectHandler) projectGone(ctx context.Context, p models.Project) bool {
+	cur, err := h.repo.GetProject(ctx, p.TenantID, p.ID)
+	if err != nil {
+		return false
+	}
+	return cur == nil || cur.ProjectUUID != p.ProjectUUID || cur.Status != models.LifecycleActive
 }
 
 // List handles GET /v1/tenants/{tenant_id}/projects.
@@ -533,21 +541,12 @@ func (h *ProjectHandler) Patch(w http.ResponseWriter, r *http.Request) {
 	// Update the namespace's k8s ResourceQuota to mirror the new project caps.
 	// Best-effort: log on failure but commit the DB change. Operators can
 	// re-run via PATCH or kubectl directly. (TODO: surface a follow-up.)
-	if h.nsProvisioner != nil {
-		h.tasks.Go(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-			defer cancel()
-			currentQuota, _ := h.repo.GetProjectQuota(ctx, p.ProjectUUID)
-			maxVolumes := 0
-			if currentQuota != nil {
-				maxVolumes = currentQuota.MaxVolumes
-			}
-			if rqErr := h.nsProvisioner.EnsureProjectNamespace(ctx, tenantID, projectID, p.ProjectUUID, p.CPUCores, p.MemoryGB, p.StorageGB, maxVolumes); rqErr != nil {
-				h.log.Warn().Err(rqErr).Str("project", projectID).
-					Msg("ResourceQuota update after PATCH failed; DB row updated but namespace quota lags")
-			}
-		})
+	maxVolumes := 0
+	if currentQuota, _ := h.repo.GetProjectQuota(r.Context(), p.ProjectUUID); currentQuota != nil {
+		maxVolumes = currentQuota.MaxVolumes
 	}
+	h.ensureNamespace(*p, maxVolumes, 60*time.Second,
+		"ResourceQuota update after PATCH failed; DB row updated but namespace quota lags")
 
 	q, _ := h.repo.GetProjectQuota(r.Context(), p.ProjectUUID)
 	writeJSON(w, http.StatusOK, projectToResponse(p, q))

@@ -2740,8 +2740,10 @@ paths:
                 $ref: "#/components/schemas/Tenant"
         "400":
           description: |
-            Validation error — `id` empty, malformed, or longer than the
-            allowed length.
+            Validation error — `id` empty, malformed, longer than the
+            allowed length, or the reserved id `tenant` (tenant namespaces
+            are `dc-tenant-<id>`, so its projects would collide with other
+            tenants).
           content:
             application/json:
               schema:

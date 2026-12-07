@@ -83,16 +83,17 @@ func (r *Repository) UpsertTenant(ctx context.Context, id, name, asgardeoGroup, 
 // The handler is the right place for "cap ≥ 1" validation — this layer just
 // passes through.
 func (r *Repository) CreateTenant(ctx context.Context, t models.Tenant) (*models.Tenant, error) {
-	// Refuse a tenant whose namespace name a project already maps to (see
-	// namespaceTaken). Not atomic with the insert; a concurrent colliding
-	// project create is the only gap.
-	var taken bool
-	if err := r.pool.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM projects WHERE 'dc-' || lower(tenant_id) || '-' || lower(id) = $1)`,
-		common.NamespaceForTenant(t.ID)).Scan(&taken); err != nil {
-		return nil, fmt.Errorf("db check tenant namespace: %w", err)
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("db create tenant begin tx: %w", err)
 	}
-	if taken {
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	// Refuse a tenant whose namespace name a project already maps to. The
+	// check and the insert share namespaceTaken's lock (see there).
+	if taken, err := namespaceTaken(ctx, tx, common.NamespaceForTenant(t.ID), "", ""); err != nil {
+		return nil, err
+	} else if taken {
 		return nil, ErrNamespaceTaken
 	}
 
@@ -107,7 +108,7 @@ func (r *Repository) CreateTenant(ctx context.Context, t models.Tenant) (*models
 			 COALESCE(NULLIF($8, 0), 2000))
 		RETURNING ` + tenantCols
 
-	row := r.pool.QueryRow(ctx, q,
+	row := tx.QueryRow(ctx, q,
 		t.ID, t.Name, t.AsgardeoGroup, t.Description, t.CreatedBy,
 		t.CPUCoresCap, t.MemoryGBCap, t.StorageGBCap,
 	)
@@ -118,6 +119,9 @@ func (r *Repository) CreateTenant(ctx context.Context, t models.Tenant) (*models
 			return nil, ErrTenantAlreadyExists
 		}
 		return nil, fmt.Errorf("db create tenant: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("db create tenant commit: %w", err)
 	}
 	return &out, nil
 }

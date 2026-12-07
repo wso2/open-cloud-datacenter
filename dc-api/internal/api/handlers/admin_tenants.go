@@ -40,6 +40,9 @@ import (
 // starts with a letter, ends with letter or digit, 2-32 chars total.
 var tenantIDPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}[a-z0-9]$`)
 
+// reservedTenantID can't be registered; see Create.
+const reservedTenantID = "tenant"
+
 // AdminTenantHandler handles POST /v1/admin/tenants.
 type AdminTenantHandler struct {
 	repo     *db.Repository
@@ -144,6 +147,13 @@ func (h *AdminTenantHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if !tenantIDPattern.MatchString(req.ID) {
 		writeError(w, http.StatusBadRequest,
 			"id must match ^[a-z][a-z0-9-]{0,30}[a-z0-9]$ (lowercase, starts with letter, 2-32 chars)")
+		return
+	}
+	// "tenant" is reserved: tenant namespaces are dc-tenant-<id>, so every
+	// project of a tenant named "tenant" would share a namespace name with
+	// another tenant (project acme -> dc-tenant-acme = tenant acme's).
+	if req.ID == reservedTenantID {
+		writeError(w, http.StatusBadRequest, `tenant id "tenant" is reserved`)
 		return
 	}
 
