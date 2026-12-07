@@ -2969,8 +2969,9 @@ paths:
       summary: Delete a VNet (async)
       description: |
         Marks the VNet as DELETING and triggers async removal from KubeOVN.
-        Returns 409 if the VNet has non-FAILED subnets, route tables, or
-        peerings — delete those first.
+        Returns 409 if the VNet has subnets, route tables, or peerings —
+        delete those first. A FAILED subnet doesn't count if it never reached
+        the cluster; one whose delete failed does, so retry its delete.
 
         If the VNet's NAT gateway can't be removed, the VNet becomes FAILED
         with the reason in `message` and is not deleted; retry the delete.
@@ -2994,7 +2995,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
               example:
-                error: "VNet has active subnets; delete them first: 3a1c..."
+                error: "VNet still has subnets; delete them first: 3a1c..."
         "500":
           $ref: "#/components/responses/InternalError"
 

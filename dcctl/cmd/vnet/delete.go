@@ -21,7 +21,7 @@ func newDeleteCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "delete <name-or-id>",
 		Short: "Delete a VNet",
-		Long: `Delete a VNet. The VNet must have no active subnets, peerings, or route tables.
+		Long: `Delete a VNet. The VNet must have no subnets, peerings, or route tables.
 
 Delete subnets and peerings first, then delete the VNet.`,
 		Args: cobra.ExactArgs(1),
