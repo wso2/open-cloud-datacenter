@@ -185,3 +185,31 @@ func TestNATDelete_VNetFailsWhileNATStays(t *testing.T) {
 	assert.Contains(t, msg, "NAT gateway")
 	assert.Empty(t, network.deletedUIDs(), "the VPC must not be deleted while its NAT gateway stays")
 }
+
+// A subnet whose delete failed still exists on the cluster, so it blocks the
+// VNet delete; one that failed before reaching the cluster does not.
+func TestNATDelete_VNetRefusedWhileFailedSubnetRemains(t *testing.T) {
+	tenantID, owner := deleteTestTenant(t, "natfailed")
+	projectUUID := createDeleteTestProject(t, owner)
+	vnetID, subnetID, _, _ := seedVNet(t, tenantID, projectUUID, true)
+	_, err := env.DB.Pool().Exec(context.Background(),
+		`UPDATE subnets SET status = 'FAILED', message = 'deletion failed' WHERE id = $1`, subnetID)
+	require.NoError(t, err)
+	network := &recordingNetwork{}
+	client := NewAPIClientForProject(natTestServer(t, stubNAT{}, network), owner.token, tenantID, "p1")
+
+	body, status, err := client.DeleteVNet(context.Background(), vnetID.String())
+	require.NoError(t, err)
+	require.Equal(t, http.StatusConflict, status, "%s", body)
+	assert.Contains(t, string(body), subnetID.String())
+
+	// Never reached the cluster: no backend_uid.
+	_, err = env.DB.Pool().Exec(context.Background(),
+		`UPDATE subnets SET backend_uid = NULL WHERE id = $1`, subnetID)
+	require.NoError(t, err)
+	body, status, err = client.DeleteVNet(context.Background(), vnetID.String())
+	require.NoError(t, err)
+	require.Equal(t, http.StatusAccepted, status, "%s", body)
+	got, _ := waitStatus(t, vnetStatusQuery, vnetID, "gone")
+	assert.Equal(t, "gone", got)
+}

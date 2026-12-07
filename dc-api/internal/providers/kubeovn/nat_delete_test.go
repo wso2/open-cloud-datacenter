@@ -215,4 +215,52 @@ func TestSweepOrphanedVpcNAT_StopsWhenVPCReturns(t *testing.T) {
 	assert.Empty(t, swept)
 	assert.True(t, sim.exists(iptablesEIPGVR, natEIPName("vnet-back")))
 	assert.True(t, sim.exists(vpcNatGatewayGVR, natGWName("vnet-back")))
+
+	// The SNAT rule went before the VPC came back. The chain must not count
+	// as present, so the new VNet's first subnet re-creates the rule.
+	assert.False(t, sim.exists(iptablesSnatRuleGVR, natSnatName("vnet-back")))
+	present, err := c.IsVpcNATPresent(context.Background(), "vnet-back")
+	require.NoError(t, err)
+	assert.False(t, present)
+}
+
+// A VPC that comes back before the sweep starts on its NAT must be left
+// alone: its default route is not touched and no NAT object is deleted.
+func TestSweepOrphanedVpcNAT_ChecksVPCBeforeRoute(t *testing.T) {
+	fastNATDelete(t, 2*time.Second)
+	c, sim := newNATSim(t, 0)
+	sim.seedNAT(t, "vnet-back")
+	// The sweep's first check finds no VPC; it exists by the next one.
+	gets := 0
+	sim.dyn.PrependReactor("get", vpcGVR.Resource, func(a k8stesting.Action) (bool, runtime.Object, error) {
+		gets++
+		if gets > 1 {
+			return false, nil, nil
+		}
+		vpc := unstruct("kubeovn.io/v1", "Vpc", "vnet-back", map[string]interface{}{})
+		if err := sim.dyn.Tracker().Create(vpcGVR, vpc, ""); err != nil {
+			return true, nil, err
+		}
+		return true, nil, k8serrors.NewNotFound(vpcGVR.GroupResource(), "vnet-back")
+	})
+
+	swept, err := c.SweepOrphanedVpcNAT(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, swept)
+	assert.True(t, sim.exists(iptablesSnatRuleGVR, natSnatName("vnet-back")))
+	assert.True(t, sim.exists(iptablesEIPGVR, natEIPName("vnet-back")))
+	assert.True(t, sim.exists(vpcNatGatewayGVR, natGWName("vnet-back")))
+}
+
+func TestIsVpcNATPresent_RequiresSNATRule(t *testing.T) {
+	c, sim := newNATSim(t, 0)
+	sim.seedNAT(t, "vnet-a")
+	present, err := c.IsVpcNATPresent(context.Background(), "vnet-a")
+	require.NoError(t, err)
+	assert.True(t, present)
+
+	require.NoError(t, sim.dyn.Tracker().Delete(iptablesSnatRuleGVR, "", natSnatName("vnet-a")))
+	present, err = c.IsVpcNATPresent(context.Background(), "vnet-a")
+	require.NoError(t, err)
+	assert.False(t, present)
 }

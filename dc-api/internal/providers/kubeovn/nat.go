@@ -346,6 +346,12 @@ func (c *Client) deleteVpcNAT(ctx context.Context, vpcName string, beforeEach fu
 	// ── 1. Remove VPC default route FIRST (gotcha 3) ─────────────────────────
 	// Remove before deleting the gateway so the controller doesn't enter a
 	// confused state where the route target disappears before the route does.
+	// The check also runs here, so a sweep never edits a recreated VPC.
+	if beforeEach != nil {
+		if err := beforeEach(ctx); err != nil {
+			return fmt.Errorf("delete vpc nat: %w", err)
+		}
+	}
 	if err := c.removeVPCDefaultRoute(ctx, vpcName); err != nil {
 		log.Warn().Err(err).Str("vpc", vpcName).Msg("kubeovn: failed to remove VPC default route during NAT delete; continuing")
 	}
@@ -521,9 +527,11 @@ func (c *Client) WaitVpcNATPodsGone(ctx context.Context, vpcUID string, timeout 
 	return fmt.Errorf("wait vpc nat pods gone: pods matching %q in kube-system still present after %s", selector, timeout)
 }
 
-// IsVpcNATPresent returns true if the VpcNatGateway and IptablesEIP both exist
-// (SnatRule is inferred present if EIP exists). Used by the startup backfill
-// loop to skip VPCs that are already fully provisioned.
+// IsVpcNATPresent returns true if the VpcNatGateway, IptablesEIP and
+// IptablesSnatRule all exist. Used by the startup backfill and the subnet
+// handler to skip VPCs that are already fully provisioned; a partial chain,
+// such as one an interrupted delete left, reports false so EnsureVpcNAT
+// completes it.
 func (c *Client) IsVpcNATPresent(ctx context.Context, vpcName string) (bool, error) {
 	gwName := natGWName(vpcName)
 	_, err := c.dynamic.Resource(vpcNatGatewayGVR).Get(ctx, gwName, metav1.GetOptions{})
@@ -541,6 +549,15 @@ func (c *Client) IsVpcNATPresent(ctx context.Context, vpcName string) (bool, err
 	}
 	if err != nil {
 		return false, fmt.Errorf("check vpc nat present (%s): get IptablesEIP: %w", eipName, err)
+	}
+
+	snatName := natSnatName(vpcName)
+	_, err = c.dynamic.Resource(iptablesSnatRuleGVR).Get(ctx, snatName, metav1.GetOptions{})
+	if k8serrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check vpc nat present (%s): get IptablesSnatRule: %w", snatName, err)
 	}
 
 	return true, nil

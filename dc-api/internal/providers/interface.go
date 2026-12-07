@@ -630,8 +630,8 @@ type VPCNATProvisioner interface {
 	// the default route from the VPC. Idempotent.
 	DeleteVpcNAT(ctx context.Context, vpcName string) error
 
-	// IsVpcNATPresent returns true if the VpcNatGateway and IptablesEIP for
-	// vpcName both exist and are present on the cluster.
+	// IsVpcNATPresent returns true if the VpcNatGateway, IptablesEIP and
+	// IptablesSnatRule for vpcName all exist on the cluster.
 	IsVpcNATPresent(ctx context.Context, vpcName string) (bool, error)
 
 	// WaitVpcNATPodsGone blocks until the VpcNatGateway's StatefulSet pods for

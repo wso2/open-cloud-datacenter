@@ -377,21 +377,24 @@ func (h *VNetHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Delete guard: reject if active subnets exist.
+	// Delete guard: reject while subnets exist. A FAILED subnet only lets the
+	// delete through if it never reached the cluster (no backend_uid): one
+	// whose delete failed still has its KubeOVN Subnet, which would be
+	// orphaned when the VPC goes.
 	subnets, err := h.repo.ListSubnetsByVNet(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to check VNet dependencies")
 		return
 	}
-	var activeSubnets []string
+	var remaining []string
 	for _, s := range subnets {
-		if s.Status != models.StatusFailed {
-			activeSubnets = append(activeSubnets, s.ID.String())
+		if s.Status != models.StatusFailed || s.BackendUID != "" {
+			remaining = append(remaining, s.ID.String())
 		}
 	}
-	if len(activeSubnets) > 0 {
+	if len(remaining) > 0 {
 		writeError(w, http.StatusConflict,
-			fmt.Sprintf("VNet has active subnets; delete them first: %s", strings.Join(activeSubnets, ", ")))
+			fmt.Sprintf("VNet still has subnets; delete them first: %s", strings.Join(remaining, ", ")))
 		return
 	}
 
