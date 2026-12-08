@@ -235,10 +235,14 @@ jobs:
           # stable release. The release list misses a newer run that moved
           # latest and then failed before creating its draft, so the image's
           # own version label is checked too. Returns 2 when left alone.
+          # Callers run it under `|| rc=$?`, which turns off set -e inside,
+          # so each failure returns explicitly.
           move_latest() {
             local repo=$1 ref=$2 current=""
             if docker pull -q "$repo:latest" > "$RUNNER_TEMP/latest.log" 2>&1; then
-              current=$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$repo:latest")
+              current=$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$repo:latest") || {
+                echo "::error::Cannot read the version label of $repo:latest"; return 1
+              }
             elif ! grep -qiE "$NOT_PUBLISHED" "$RUNNER_TEMP/latest.log"; then
               cat "$RUNNER_TEMP/latest.log"; echo "::error::Cannot read $repo:latest"; return 1
             fi
