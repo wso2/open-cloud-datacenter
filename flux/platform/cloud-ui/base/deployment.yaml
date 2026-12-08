@@ -19,7 +19,7 @@ spec:
       containers:
         - name: cloud-ui
           # Bumped by Flux Image Automation. Overlay patches the registry org.
-          image: ghcr.io/wso2/cloud-ui:v0.9.0 # {"$imagepolicy": "flux-system:cloud-ui"}
+          image: ghcr.io/wso2/cloud-ui:0.1.0 # {"$imagepolicy": "flux-system:cloud-ui"}
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080

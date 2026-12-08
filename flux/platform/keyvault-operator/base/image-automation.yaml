@@ -15,14 +15,13 @@ metadata:
   namespace: flux-system
 spec:
   imageRepositoryRef: { name: keyvault-operator }
-  # Filter on the timestamp-prefixed tags the operators-branch CI publishes:
-  # <YYYYMMDD>-<HHMMSS>-<git-sha>. The date + time groups concatenate to 14
-  # decimal digits sorted numerically, picking the most recently built image.
-  # Bare-SHA tags are deliberately NOT matched — alphabetical sort of hex SHAs
-  # is meaningless and previously pinned whatever tag began with "ff".
+  # Release channel: follow the X.Y.Z images built from keyvault/vX.Y.Z tags
+  # on the operators branch.
+  # Pre-releases and dev-<timestamp>-<sha> builds are ignored. To deploy
+  # every merged build instead, an environment overrides filterTags and policy
+  # in its overlay (see flux/DEPLOY.md, "Image channels").
   filterTags:
-    pattern: '^(?P<ts>\d{8})-(?P<tm>\d{6})-[a-f0-9]+$'
-    extract: '$ts$tm'
+    pattern: '^\d+\.\d+\.\d+$'
   policy:
-    numerical:
-      order: asc
+    semver:
+      range: '>=0.1.0'

@@ -15,12 +15,13 @@ metadata:
   namespace: flux-system
 spec:
   imageRepositoryRef: { name: cloud-ui }
-  # Filter on the timestamp-prefixed tag format (<YYYYMMDD>-<HHMMSS>-<sha>)
-  # that the OCD cloud-ui workflow publishes. See the dc-api policy in
-  # ../dc-api/base/image-automation.yaml for the full rationale on why
-  # alphabetical-sort of hex SHAs was broken.
+  # Release channel: follow the X.Y.Z images built from controlplane/vX.Y.Z
+  # tags on the controlplane branch.
+  # Pre-releases and dev-<timestamp>-<sha> builds are ignored. To deploy
+  # every merged build instead, an environment overrides filterTags and policy
+  # in its overlay (see flux/DEPLOY.md, "Image channels").
   filterTags:
-    pattern: '^(?P<ts>\d{8})-(?P<tm>\d{6})-[a-f0-9]+$'
-    extract: '$ts$tm'
+    pattern: '^\d+\.\d+\.\d+$'
   policy:
-    numerical: { order: asc }
+    semver:
+      range: '>=0.1.0'

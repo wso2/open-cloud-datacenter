@@ -81,6 +81,8 @@ jobs:
       # Dockerfile context is the repo root so the build can copy from
       # both cloud-ui/ and dc-api/openapi.yaml. Matches sovereign-cloud's
       # context pattern.
+      # Dev channel: dev-<ts>-<sha> plus the bare SHA. Only releases
+      # (controlplane-release.yaml) publish X.Y.Z and move latest.
       - name: Build and push cloud-ui
         uses: docker/build-push-action@v5
         with:
@@ -88,9 +90,8 @@ jobs:
           file: ./cloud-ui/Dockerfile
           push: true
           tags: |
-            ${{ env.IMAGE }}:latest
             ${{ env.IMAGE }}:${{ github.sha }}
-            ${{ env.IMAGE }}:${{ steps.ts.outputs.tag }}-${{ github.sha }}
+            ${{ env.IMAGE }}:dev-${{ steps.ts.outputs.tag }}-${{ github.sha }}
           cache-from: type=gha,scope=cloud-ui
           cache-to: type=gha,mode=max,scope=cloud-ui
 
@@ -99,6 +100,8 @@ jobs:
           {
             echo "### cloud-ui published"
             echo
-            echo "- \`${{ env.IMAGE }}:latest\`"
             echo "- \`${{ env.IMAGE }}:${{ github.sha }}\`"
+            echo "- \`${{ env.IMAGE }}:dev-${{ steps.ts.outputs.tag }}-${{ github.sha }}\`"
+            echo
+            echo "Dev channel. Releases come from controlplane/vX.Y.Z tags (controlplane-release.yaml)."
           } >> "$GITHUB_STEP_SUMMARY"

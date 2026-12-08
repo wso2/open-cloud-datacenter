@@ -24,16 +24,13 @@ metadata:
 spec:
   imageRepositoryRef:
     name: dc-api
-  # Filter on the timestamp-prefixed tag format that the OCD workflows
-  # publish: <YYYYMMDD>-<HHMMSS>-<git-sha>. The date and time capture groups
-  # concatenate to 14 decimal digits we then sort numerically — picks the most recently
-  # built image. Bare-SHA tags (the previous format) are deliberately NOT
-  # matched here; alphabetical-sort of hex SHAs is meaningless and
-  # previously pinned us on whatever SHA happened to start with "ff",
-  # missing every newer build.
+  # Release channel: follow the X.Y.Z images built from controlplane/vX.Y.Z
+  # tags on the controlplane branch.
+  # Pre-releases and dev-<timestamp>-<sha> builds are ignored. To deploy
+  # every merged build instead, an environment overrides filterTags and policy
+  # in its overlay (see flux/DEPLOY.md, "Image channels").
   filterTags:
-    pattern: '^(?P<ts>\d{8})-(?P<tm>\d{6})-[a-f0-9]+$'
-    extract: '$ts$tm'
+    pattern: '^\d+\.\d+\.\d+$'
   policy:
-    numerical:
-      order: asc
+    semver:
+      range: '>=0.1.0'

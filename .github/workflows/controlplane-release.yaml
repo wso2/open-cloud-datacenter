@@ -1,0 +1,260 @@
+name: controlplane-release
+
+# Release the control-plane images from a controlplane/vX.Y.Z tag on the
+# controlplane branch. Every image gets the same version:
+#
+#   ghcr.io/<owner>/dc-api:X.Y.Z
+#   ghcr.io/<owner>/cloud-ui:X.Y.Z
+#   ghcr.io/<owner>/dc-api-webhook:X.Y.Z
+#   ghcr.io/<owner>/dc-agent:X.Y.Z
+#
+# This is the release channel. The Flux base's image policies follow these
+# semver tags; merges to controlplane publish dev-<timestamp>-<sha> tags for
+# environments that opt into the dev channel (see flux/DEPLOY.md). `latest`
+# moves to a version only if it is the highest stable one released so far.
+#
+# The run ends with a DRAFT GitHub release listing the images and digests.
+# The tag is the release decision: images are public as soon as they are
+# pushed. Publish the draft once the notes are edited.
+#
+# Published versions are immutable. A run that fails part-way is finished by
+# re-running it: images it already pushed from this commit are reused, and an
+# image with this version from any other commit stops the run.
+#
+# <owner> is the repository owner, so a fork rehearses the whole release
+# against its own ghcr.io namespace.
+
+on:
+  push:
+    tags:
+      - 'controlplane/v*'
+
+permissions: {}
+
+concurrency:
+  group: controlplane-release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  prepare:
+    name: Check the tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      owner: ${{ steps.version.outputs.owner }}
+      latest: ${{ steps.version.outputs.latest }}
+      previous: ${{ steps.version.outputs.previous }}
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag and work out what moves
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+
+          version="${TAG#controlplane/v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || fail "Tag $TAG is not controlplane/vX.Y.Z"
+
+          git branch -r --contains "$GITHUB_SHA" | grep -qx '  origin/controlplane' \
+            || fail "$TAG is not on the controlplane branch"
+
+          if gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName --jq '.[].tagName' | grep -qxF "$TAG"; then
+            fail "A release for $TAG already exists, possibly as a draft. Bump the version instead of re-releasing it."
+          fi
+
+          # Is $1 older than or equal to $2, by version order?
+          at_most() { [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" == "$1" ]]; }
+
+          # Stable releases other than this one, newest first.
+          stable=$(git tag -l 'controlplane/v*' | sed 's|^controlplane/v||' \
+            | { grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true; } | { grep -vxF "$version" || true; } | sort -rV)
+
+          # latest moves only to a stable version at least as high as every
+          # other stable release, so a patch to an older line never moves it.
+          latest=false
+          if [[ "$version" != *-* ]]; then
+            latest=true
+            highest=$(head -1 <<< "$stable")
+            if [[ -n "$highest" ]] && ! at_most "$highest" "$version"; then
+              latest=false
+            fi
+          fi
+
+          # The newest stable release older than this one, for the notes.
+          previous=""
+          while read -r v; do
+            if [[ -n "$v" ]] && at_most "$v" "$version"; then
+              previous="controlplane/v$v"
+              break
+            fi
+          done <<< "$stable"
+
+          {
+            echo "version=$version"
+            echo "owner=$(echo "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')"
+            echo "latest=$latest"
+            echo "previous=$previous"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing $version (latest: $latest, previous: ${previous:-none})"
+
+  images:
+    name: Publish ${{ matrix.image }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write   # push to ghcr.io
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: dc-api
+            context: ./dc-api
+            file: ./dc-api/Dockerfile
+          - image: cloud-ui
+            context: .
+            file: ./cloud-ui/Dockerfile
+          - image: dc-api-webhook
+            context: ./dc-api
+            file: ./dc-api/Dockerfile.webhook
+          - image: dc-agent
+            context: ./dc-agent
+            file: ./dc-agent/Dockerfile
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      IMAGE: ghcr.io/${{ needs.prepare.outputs.owner }}/${{ matrix.image }}
+      # What ghcr.io answers for a version that is not published. Any other
+      # failure stops the job rather than risk pushing over a published version.
+      NOT_PUBLISHED: 'manifest unknown|not found|name unknown|denied'
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to ghcr.io
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Refuse to overwrite a published version
+        id: existing
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          if docker manifest inspect "$IMAGE:$VERSION" > "$RUNNER_TEMP/inspect.log" 2>&1; then
+            docker pull -q "$IMAGE:$VERSION"
+            revision=$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE:$VERSION")
+            [[ "$revision" == "$GITHUB_SHA" ]] || fail "$IMAGE:$VERSION exists from another commit. Bump the version instead of re-releasing it."
+            echo "Reusing $IMAGE:$VERSION, pushed from this commit."
+            echo "reuse=true" >> "$GITHUB_OUTPUT"
+          elif ! grep -qiE "$NOT_PUBLISHED" "$RUNNER_TEMP/inspect.log"; then
+            cat "$RUNNER_TEMP/inspect.log"; fail "Cannot tell whether $IMAGE:$VERSION exists"
+          fi
+
+      - name: Build and push
+        if: steps.existing.outputs.reuse != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/amd64
+          push: true
+          build-args: VERSION=${{ env.VERSION }}
+          tags: ${{ env.IMAGE }}:${{ env.VERSION }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.title=${{ matrix.image }}
+
+  release:
+    name: Move latest and draft the release
+    needs: [prepare, images]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # create the draft release
+      packages: write   # move latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: ${{ github.ref_name }}
+      REGISTRY: ghcr.io/${{ needs.prepare.outputs.owner }}
+      LATEST: ${{ needs.prepare.outputs.latest }}
+      PREVIOUS: ${{ needs.prepare.outputs.previous }}
+    steps:
+      - name: Log in to ghcr.io
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Record digests and move latest
+        run: |
+          mkdir -p dist
+          {
+            echo "| Image | Digest |"
+            echo "|---|---|"
+          } > dist/images.md
+          for image in dc-api cloud-ui dc-api-webhook dc-agent; do
+            ref="$REGISTRY/$image:$VERSION"
+            digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -r .digest)
+            [[ "$digest" == sha256:* ]] || { echo "::error::No digest for $ref"; exit 1; }
+            echo "| \`$ref\` | \`$digest\` |" >> dist/images.md
+            if [[ "$LATEST" == true ]]; then
+              docker buildx imagetools create --tag "$REGISTRY/$image:latest" "$ref@$digest"
+            fi
+          done
+          cat dist/images.md
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "## Images"
+            echo
+            cat dist/images.md
+            echo
+            if [[ "$LATEST" == true ]]; then
+              echo "\`latest\` now points at $VERSION."
+            else
+              echo "\`latest\` was not moved: $VERSION is a pre-release or older than the newest release."
+            fi
+          } > dist/release-notes.md
+
+          args=(--draft --verify-tag --title "Control plane $VERSION" --notes-file dist/release-notes.md --generate-notes)
+          [[ -n "$PREVIOUS" ]] && args+=(--notes-start-tag "$PREVIOUS")
+          [[ "$VERSION" == *-* ]] && args+=(--prerelease)
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${args[@]}"
+
+      - name: Summary
+        run: |
+          {
+            echo "### Control plane $VERSION: draft release created"
+            echo
+            cat dist/images.md
+            echo
+            echo "Edit the notes, then publish the draft."
+          } >> "$GITHUB_STEP_SUMMARY"
