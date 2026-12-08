@@ -208,19 +208,49 @@ jobs:
         env:
           LATEST: ${{ steps.channel.outputs.latest }}
         run: |
+          # Is $1 older than or equal to $2, by version order?
+          at_most() { [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" == "$1" ]]; }
+
+          # Point <repo>:latest at <ref> unless it already holds a higher
+          # stable release. The release list misses a newer run that moved
+          # latest and then failed before creating its draft, so the image's
+          # own version label is checked too. Returns 2 when left alone.
+          move_latest() {
+            local repo=$1 ref=$2 current=""
+            if docker pull -q "$repo:latest" > "$RUNNER_TEMP/latest.log" 2>&1; then
+              current=$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$repo:latest")
+            elif ! grep -qiE "$NOT_PUBLISHED" "$RUNNER_TEMP/latest.log"; then
+              cat "$RUNNER_TEMP/latest.log"; echo "::error::Cannot read $repo:latest"; return 1
+            fi
+            if [[ "$current" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && ! at_most "$current" "$VERSION"; then
+              echo "$repo:latest holds $current, newer than $VERSION: left alone."
+              return 2
+            fi
+            docker buildx imagetools create --tag "$repo:latest" "$ref"
+          }
+
           ref="$IMAGE:$VERSION"
           digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -r .digest)
           [[ "$digest" == sha256:* ]] || { echo "::error::No digest for $ref"; exit 1; }
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          moved=false
           if [[ "$LATEST" == true ]]; then
-            docker buildx imagetools create --tag "$IMAGE:latest" "$ref@$digest"
+            rc=0
+            move_latest "$IMAGE" "$ref@$digest" || rc=$?
+            case $rc in
+              0) moved=true ;;
+              2) ;;
+              *) exit 1 ;;
+            esac
           fi
+          echo "moved=$moved" >> "$GITHUB_OUTPUT"
 
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
           DIGEST: ${{ steps.image.outputs.digest }}
           LATEST: ${{ steps.channel.outputs.latest }}
+          MOVED: ${{ steps.image.outputs.moved }}
           PREVIOUS: ${{ steps.channel.outputs.previous }}
         run: |
           mkdir -p dist
@@ -231,8 +261,10 @@ jobs:
             echo "|---|---|"
             echo "| \`$IMAGE:$VERSION\` | \`$DIGEST\` |"
             echo
-            if [[ "$LATEST" == true ]]; then
+            if [[ "$MOVED" == true ]]; then
               echo "\`latest\` now points at $VERSION."
+            elif [[ "$LATEST" == true ]]; then
+              echo "\`latest\` was left on a newer release."
             else
               echo "\`latest\` was not moved: $VERSION is a pre-release or older than the newest release."
             fi
