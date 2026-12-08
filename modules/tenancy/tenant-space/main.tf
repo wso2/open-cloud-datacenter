@@ -26,20 +26,30 @@ locals {
 
   effective_namespace_quotas = length(var.namespace_quotas) > 0 ? var.namespace_quotas : (
     local.single_namespace_project ? {
+      # Each dimension resolves from its namespace_*_limit override first and
+      # falls back to the project limit. Without that, a caller pairing
+      # cpu_limit = "16" with namespace_cpu_limit = "8" would get an explicit
+      # namespace quota of 16, and an explicit quota overrides the default the
+      # override was meant to set.
       (local.namespaces[0]) = {
-        cpu_limit     = var.cpu_limit
-        memory_limit  = var.memory_limit
-        storage_limit = var.storage_limit
+        cpu_limit     = var.namespace_cpu_limit != null ? var.namespace_cpu_limit : var.cpu_limit
+        memory_limit  = var.namespace_memory_limit != null ? var.namespace_memory_limit : var.memory_limit
+        storage_limit = var.namespace_storage_limit != null ? var.namespace_storage_limit : var.storage_limit
       }
     } : {}
   )
 
   # Zero out the namespace default whenever every namespace that needs an
   # allowance has one of its own.
+  #
+  # Only dimensions the project quota actually sets are zeroed. Rancher requires
+  # namespaceDefaultResourceQuota to cover the same fields as resourceQuota and
+  # rejects a mismatch with MissingRequired, so a CPU-only project quota must
+  # keep a CPU-only default rather than gaining zeroed memory and storage.
   zero_namespace_default  = length(local.effective_namespace_quotas) > 0
-  namespace_cpu_limit     = var.namespace_cpu_limit != null ? var.namespace_cpu_limit : (local.zero_namespace_default ? "0" : var.cpu_limit)
-  namespace_memory_limit  = var.namespace_memory_limit != null ? var.namespace_memory_limit : (local.zero_namespace_default ? "0Mi" : var.memory_limit)
-  namespace_storage_limit = var.namespace_storage_limit != null ? var.namespace_storage_limit : (local.zero_namespace_default ? "0Gi" : var.storage_limit)
+  namespace_cpu_limit     = var.namespace_cpu_limit != null ? var.namespace_cpu_limit : (local.zero_namespace_default && var.cpu_limit != null ? "0" : var.cpu_limit)
+  namespace_memory_limit  = var.namespace_memory_limit != null ? var.namespace_memory_limit : (local.zero_namespace_default && var.memory_limit != null ? "0Mi" : var.memory_limit)
+  namespace_storage_limit = var.namespace_storage_limit != null ? var.namespace_storage_limit : (local.zero_namespace_default && var.storage_limit != null ? "0Gi" : var.storage_limit)
 
   # Common namespace path — mutually exclusive with the network namespace path.
   # When enabled, all network resources land here instead of the -net namespace.
@@ -149,10 +159,19 @@ resource "rancher2_namespace" "this" {
   # the rest get no resource_quota block here and fall to the project's
   # namespace default, which is zero whenever any namespace quota is in effect.
   #
-  # So an unlisted namespace is capped at zero. That is what holds the network
-  # namespaces listed in var.namespaces at zero, and it is why partial adoption
-  # has to be deliberate: a workload namespace left out of the map cannot
-  # schedule anything.
+  # An unlisted namespace is therefore left unmanaged here, and what it ends up
+  # with depends on whether it already has a quota:
+  #
+  #   - No quota yet (a new namespace, or a network namespace listed in
+  #     var.namespaces): Rancher stamps the zero default on it and nothing can
+  #     be scheduled there. This is what holds the network namespaces at zero.
+  #   - A quota already stamped from an earlier, non-zero default: it keeps it.
+  #     Rancher does not re-stamp existing namespaces when the default changes,
+  #     and no block is emitted here to overwrite it, so the old allowance
+  #     silently survives as drift this module will not correct.
+  #
+  # Either way partial adoption is a decision: list every namespace that needs
+  # an allowance.
   #
   # Use this when one namespace would otherwise be able to consume the whole
   # project quota, e.g. a project whose namespaces differ by an order of

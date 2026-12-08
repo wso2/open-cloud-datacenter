@@ -102,16 +102,16 @@ variable "namespace_quotas" {
     bulk of the workload and another runs a single small VM.
 
     A namespace that is NOT listed here keeps the existing behaviour: no explicit
-    per-namespace ResourceQuota of its own, and the project's namespace default
-    applies instead. Note what that default becomes: setting this map at all
-    drops the namespace default to zero (see the note in main.tf), so an
-    unlisted namespace is capped at zero and nothing can be scheduled in it.
+    per-namespace ResourceQuota of its own and is not managed here. Setting this
+    map at all drops the project's namespace default to zero, so an unlisted
+    namespace with no quota yet is capped at zero and nothing can be scheduled
+    in it -- this is how the network namespaces listed in var.namespaces are
+    held down. An unlisted namespace that already has a quota keeps it, since
+    Rancher does not re-stamp existing namespaces when the default changes.
 
-    That is deliberate, and it is how the network namespaces listed in
-    var.namespaces are held at zero. But it does mean partial adoption is a
-    decision, not a safe default: list every namespace that needs an allowance,
-    or set namespace_*_limit explicitly to choose a different default for the
-    rest.
+    Partial adoption is therefore a decision, not a safe default: list every
+    namespace that needs an allowance, or set namespace_*_limit explicitly to
+    choose a different default for the rest.
 
     Keys must be namespaces this module creates (var.namespaces plus the project
     namespace when create_default_namespace is true). The network and common
