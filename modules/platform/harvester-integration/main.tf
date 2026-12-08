@@ -211,20 +211,9 @@ locals {
 
 # Guard: patch_coredns = true requires both rancher_lb_ip and rancher_hostname.
 # Without them, the hosts block renders empty strings and breaks CoreDNS resolution.
-check "coredns_patch_vars_set" {
-  assert {
-    condition     = !var.patch_coredns || (var.rancher_lb_ip != "" && var.rancher_hostname != "")
-    error_message = "patch_coredns = true requires both rancher_lb_ip and rancher_hostname to be set."
-  }
-}
 
-# Guard: patch_coredns is a no-op unless the Corefile is managed at all.
-check "coredns_patch_requires_management" {
-  assert {
-    condition     = !var.patch_coredns || var.manage_coredns
-    error_message = "patch_coredns = true has no effect while manage_coredns = false; the Corefile is left to the rke2-coredns chart."
-  }
-}
+
+
 
 # Validate that the kubeconfig contains embedded CA data (certificate-authority file paths
 # are not supported when building a portable SA kubeconfig for Rancher).
@@ -263,6 +252,29 @@ resource "rancher2_cluster" "harvester_hci" {
   )
 
   depends_on = [rancher2_app_v2.harvester]
+
+  # ── CoreDNS prerequisites ───────────────────────────────────────────────────
+  # Preconditions, not check blocks. Both describe a combination that is always
+  # a mistake, and a check only warns: the apply would continue, the hosts entry
+  # would never be written, and Harvester nodes that cannot resolve
+  # rancher_hostname would fail to register against this very cluster.
+  #
+  # They hang here because this resource is unconditional, and because the
+  # resource they really concern — kubernetes_config_map_v1_data
+  # .harvester_coredns_patch — is count-gated and so absent in exactly the
+  # invalid state. Registration is also the thing the patch exists to make work,
+  # so failing before it is created is the right place to stop.
+  lifecycle {
+    precondition {
+      condition     = !var.patch_coredns || var.manage_coredns
+      error_message = "patch_coredns = true requires manage_coredns = true; with manage_coredns = false the Corefile is left to the rke2-coredns chart and the hosts entry is never written."
+    }
+
+    precondition {
+      condition     = !var.patch_coredns || (var.rancher_lb_ip != "" && var.rancher_hostname != "")
+      error_message = "patch_coredns = true requires both rancher_lb_ip and rancher_hostname to be set; without them the hosts block renders empty strings and breaks CoreDNS resolution."
+    }
+  }
 }
 
 # 9. Apply Registration Command to Harvester
