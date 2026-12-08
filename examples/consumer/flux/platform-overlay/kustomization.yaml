@@ -123,7 +123,9 @@ patches:
 # for this consumer's actual builds + pin an initial tag. The
 # `{"$imagepolicy": "..."}` marker on each `newTag` tells Flux's Image
 # Update Automation to bump just that field whenever the matching
-# ImagePolicy resolves a newer tag.
+# ImagePolicy resolves a newer tag. The base policies follow releases, so
+# start on a release version such as 0.1.0; to run every merged build
+# instead, see "Image channels" in OCD's flux/DEPLOY.md.
 images:
   - name: ghcr.io/wso2/dc-api
     newName: ghcr.io/CHANGE-ME-org/dc-api

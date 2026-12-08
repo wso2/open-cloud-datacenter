@@ -24,7 +24,7 @@ spec:
       containers:
         - name: webhook
           # Public image; tag pinned + auto-bumped by the consumer overlay.
-          image: ghcr.io/wso2/dc-api-webhook:latest # {"$imagepolicy": "flux-system:dc-api-webhook"}
+          image: ghcr.io/wso2/dc-api-webhook:0.1.0 # {"$imagepolicy": "flux-system:dc-api-webhook"}
           imagePullPolicy: IfNotPresent
           ports:
             - name: https

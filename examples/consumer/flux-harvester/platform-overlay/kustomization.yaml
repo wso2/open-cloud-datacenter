@@ -41,7 +41,9 @@ patches:
 # Swap each base Deployment's placeholder image for this env's pinned tag. The
 # `{"$imagepolicy": "...:tag"}` marker tells the host cluster's
 # ImageUpdateAutomation to bump ONLY this tag field. The initial tag MUST exist
-# in GHCR.
+# in GHCR: a release version such as 0.1.0 for the base's release-channel
+# policies, or a dev- tag if this env opts into the dev channel (see "Image
+# channels" in OCD's flux/DEPLOY.md).
 images:
   - name: ghcr.io/wso2/keyvault-operator
     newName: ghcr.io/wso2/keyvault-operator

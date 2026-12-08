@@ -16,11 +16,13 @@ metadata:
   namespace: flux-system
 spec:
   imageRepositoryRef: { name: dc-api-webhook }
-  # Same timestamp-prefixed tag scheme as dc-api / keyvault-operator:
-  # <YYYYMMDD>-<HHMMSS>-<git-sha>, sorted numerically to pick the newest build.
+  # Release channel: follow the X.Y.Z images built from controlplane/vX.Y.Z
+  # tags on the controlplane branch.
+  # Pre-releases and dev-<timestamp>-<sha> builds are ignored. To deploy
+  # every merged build instead, an environment overrides filterTags and policy
+  # in its overlay (see flux/DEPLOY.md, "Image channels").
   filterTags:
-    pattern: '^(?P<ts>\d{8})-(?P<tm>\d{6})-[a-f0-9]+$'
-    extract: '$ts$tm'
+    pattern: '^\d+\.\d+\.\d+$'
   policy:
-    numerical:
-      order: asc
+    semver:
+      range: '>=0.1.0'

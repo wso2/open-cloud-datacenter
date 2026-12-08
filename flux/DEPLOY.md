@@ -157,6 +157,44 @@ Flux's `prune: true` — re-add them to your platform-overlay if needed.
 
 ---
 
+## Image channels
+
+OCD publishes every image on two channels:
+
+| Channel | Built from | Tags | Base policy |
+|---|---|---|---|
+| Release | a `controlplane/vX.Y.Z` tag (dc-api, cloud-ui, dc-api-webhook, dc-agent); a `keyvault/vX.Y.Z` tag on the `operators` branch (keyvault-operator) | `X.Y.Z`; `latest` moves to the highest stable release | **Followed.** `semver: >=0.1.0`, stable versions only |
+| Dev | every merge to `controlplane` (or `operators` for keyvault-operator) | `dev-<YYYYMMDD>-<HHMMSS>-<sha>` and `<sha>` | Not followed |
+
+The base's ImagePolicies follow the release channel, so an environment built
+on it only rolls forward when a release is tagged. A development environment
+that should run every merged build opts in from its overlay by replacing each
+policy's `filterTags` and `policy`:
+
+```yaml
+patches:
+  - target: {kind: ImagePolicy}
+    patch: |-
+      - op: replace
+        path: /spec/filterTags
+        value:
+          pattern: '^dev-(?P<ts>\d{8})-(?P<tm>\d{6})-[a-f0-9]+$'
+          extract: '$ts$tm'
+      - op: replace
+        path: /spec/policy
+        value:
+          numerical:
+            order: asc
+```
+
+The `images:` pins in the overlay must start on a tag of the chosen channel: a
+release version such as `0.1.0`, or a `dev-` tag.
+
+To release, tag a commit that is on the branch: `git tag controlplane/v0.2.0
+<sha> && git push origin controlplane/v0.2.0`. `controlplane-release.yaml`
+builds the images, moves `latest` and opens a draft GitHub release. Published
+versions are immutable; fix a bad release with a new version.
+
 ## Step-by-step
 
 ### 1. Pull OCD into your consumer repo
@@ -358,9 +396,11 @@ open https://<cloud-ui-hostname>
 
 ## Iterating after first install
 
-- **Code change to dc-api**: push to dc-api source repo → GHA workflow
-  builds + pushes `ghcr.io/<your-org>/dc-api:main-<sha>` → Flux Image
-  Automation Controller bumps the manifest → rolling update. ~3 min.
+- **Code change to dc-api**: merge to `controlplane` → GHA workflow
+  builds + pushes `ghcr.io/<your-org>/dc-api:dev-<timestamp>-<sha>` →
+  dev-channel environments roll it out in ~3 min. Release-channel
+  environments wait for the next `controlplane/vX.Y.Z` tag (see
+  [Image channels](#image-channels)).
 - **In-cluster config change**: edit YAML under
   `environments/<env>/flux/` → commit + push → Flux reconciles. ~30s.
 - **Infra change** (cluster nodes, network, …): edit the relevant TF

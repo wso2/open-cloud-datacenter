@@ -27,7 +27,7 @@ spec:
       containers:
         - name: manager
           # Bumped by Flux Image Automation. Overlay patches the registry org.
-          image: ghcr.io/wso2/keyvault-operator:v0.9.0 # {"$imagepolicy": "flux-system:keyvault-operator"}
+          image: ghcr.io/wso2/keyvault-operator:0.1.0 # {"$imagepolicy": "flux-system:keyvault-operator"}
           imagePullPolicy: IfNotPresent
           command: ["/manager"]
           args:

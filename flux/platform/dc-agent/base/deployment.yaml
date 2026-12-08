@@ -24,7 +24,7 @@ spec:
       containers:
         - name: agent
           # Public image; tag pinned + auto-bumped by the consumer overlay.
-          image: ghcr.io/wso2/dc-agent:latest # {"$imagepolicy": "flux-system:dc-agent"}
+          image: ghcr.io/wso2/dc-agent:0.1.0 # {"$imagepolicy": "flux-system:dc-agent"}
           imagePullPolicy: IfNotPresent
           # No ports and no probes: dc-agent runs no server — it only dials OUT
           # to DCAGENT_ENDPOINT over WSS. Liveness is observed control-plane-side
