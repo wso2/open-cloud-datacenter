@@ -29,9 +29,13 @@ on:
 
 permissions: {}
 
+# One release at a time, and every pushed tag gets its run: queue: max keeps
+# all pending runs (by default a new one cancels the one already pending).
+# actionlint 1.7.12 predates the key and flags it.
 concurrency:
   group: keyvault-release
   cancel-in-progress: false
+  queue: max
 
 defaults:
   run:
@@ -46,8 +50,6 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       owner: ${{ steps.version.outputs.owner }}
-      latest: ${{ steps.version.outputs.latest }}
-      previous: ${{ steps.version.outputs.previous }}
     steps:
       - name: Clone the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,7 +57,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Check the tag and work out what moves
+      - name: Check the tag
         id: version
         env:
           TAG: ${{ github.ref_name }}
@@ -74,40 +76,10 @@ jobs:
             fail "A release for $TAG already exists, possibly as a draft. Bump the version instead of re-releasing it."
           fi
 
-          # Is $1 older than or equal to $2, by version order?
-          at_most() { [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" == "$1" ]]; }
-
-          # Stable releases other than this one, newest first.
-          stable=$(git tag -l 'keyvault/v*' | sed 's|^keyvault/v||' \
-            | { grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true; } | { grep -vxF "$version" || true; } | sort -rV)
-
-          # latest moves only to a stable version at least as high as every
-          # other stable release, so a patch to an older line never moves it.
-          latest=false
-          if [[ "$version" != *-* ]]; then
-            latest=true
-            highest=$(head -1 <<< "$stable")
-            if [[ -n "$highest" ]] && ! at_most "$highest" "$version"; then
-              latest=false
-            fi
-          fi
-
-          # The newest stable release older than this one, for the notes.
-          previous=""
-          while read -r v; do
-            if [[ -n "$v" ]] && at_most "$v" "$version"; then
-              previous="keyvault/v$v"
-              break
-            fi
-          done <<< "$stable"
-
           {
             echo "version=$version"
             echo "owner=$(echo "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')"
-            echo "latest=$latest"
-            echo "previous=$previous"
           } >> "$GITHUB_OUTPUT"
-          echo "Releasing $version (latest: $latest, previous: ${previous:-none})"
 
   test:
     name: Operator tests
@@ -141,8 +113,6 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       TAG: ${{ github.ref_name }}
       IMAGE: ghcr.io/${{ needs.prepare.outputs.owner }}/keyvault-operator
-      LATEST: ${{ needs.prepare.outputs.latest }}
-      PREVIOUS: ${{ needs.prepare.outputs.previous }}
       # What ghcr.io answers for a version that is not published. Any other
       # failure stops the job rather than risk pushing over a published version.
       NOT_PUBLISHED: 'manifest unknown|not found|name unknown|denied'
@@ -190,8 +160,53 @@ jobs:
             org.opencontainers.image.version=${{ env.VERSION }}
             org.opencontainers.image.title=keyvault-operator
 
+      # Decided here, from the releases that exist now, not in prepare: a
+      # rerun of this job keeps prepare's outputs and must see releases made
+      # since. Only a finished run creates a release (draft or published),
+      # so a tag whose run failed does not count.
+      - name: Decide whether latest moves
+        id: channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Is $1 older than or equal to $2, by version order?
+          at_most() { [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" == "$1" ]]; }
+
+          # Stable releases other than this one, newest first.
+          stable=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName' \
+            | { grep '^keyvault/v' || true; } | sed 's|^keyvault/v||' \
+            | { grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true; } | { grep -vxF "$VERSION" || true; } | sort -rV)
+
+          # latest moves only to a stable version at least as high as every
+          # other stable release, so a patch to an older line never moves it.
+          latest=false
+          if [[ "$VERSION" != *-* ]]; then
+            latest=true
+            highest=$(head -1 <<< "$stable")
+            if [[ -n "$highest" ]] && ! at_most "$highest" "$VERSION"; then
+              latest=false
+            fi
+          fi
+
+          # The newest stable release older than this one, for the notes.
+          previous=""
+          while read -r v; do
+            if [[ -n "$v" ]] && at_most "$v" "$VERSION"; then
+              previous="keyvault/v$v"
+              break
+            fi
+          done <<< "$stable"
+
+          {
+            echo "latest=$latest"
+            echo "previous=$previous"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing $VERSION (latest: $latest, previous: ${previous:-none})"
+
       - name: Record the digest and move latest
         id: image
+        env:
+          LATEST: ${{ steps.channel.outputs.latest }}
         run: |
           ref="$IMAGE:$VERSION"
           digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -r .digest)
@@ -205,6 +220,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DIGEST: ${{ steps.image.outputs.digest }}
+          LATEST: ${{ steps.channel.outputs.latest }}
+          PREVIOUS: ${{ steps.channel.outputs.previous }}
         run: |
           mkdir -p dist
           {
