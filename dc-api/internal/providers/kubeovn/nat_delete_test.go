@@ -2,7 +2,9 @@ package kubeovn
 
 import (
 	"context"
+	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +17,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
+
+	"github.com/wso2/dc-api/internal/providers/clusteraccess"
 )
 
 // natSim is a fake cluster that deletes NAT objects the way Kube-OVN does:
@@ -263,4 +267,93 @@ func TestIsVpcNATPresent_RequiresSNATRule(t *testing.T) {
 	present, err = c.IsVpcNATPresent(context.Background(), "vnet-a")
 	require.NoError(t, err)
 	assert.False(t, present)
+}
+
+// An unlabelled object at a name dc-api would use is not dc-api's: the sweep
+// deletes the labelled ones beside it and reports the one it left.
+func TestSweepOrphanedVpcNAT_LeavesUnlabelledObjects(t *testing.T) {
+	fastNATDelete(t, 2*time.Second)
+	c, sim := newNATSim(t, 0)
+	l := map[string]string{"dc-api/managed": "true", "dc-api/vpc-name": "vnet-gone"}
+	sim.seed(t, iptablesSnatRuleGVR, "IptablesSnatRule", natSnatName("vnet-gone"), l, map[string]interface{}{})
+	sim.seed(t, iptablesEIPGVR, "IptablesEIP", natEIPName("vnet-gone"), l, map[string]interface{}{})
+	sim.seed(t, vpcNatGatewayGVR, "VpcNatGateway", natGWName("vnet-gone"), nil, map[string]interface{}{})
+
+	swept, err := c.SweepOrphanedVpcNAT(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "without dc-api's labels")
+	assert.Empty(t, swept)
+	assert.False(t, sim.exists(iptablesSnatRuleGVR, natSnatName("vnet-gone")))
+	assert.False(t, sim.exists(iptablesEIPGVR, natEIPName("vnet-gone")))
+	assert.True(t, sim.exists(vpcNatGatewayGVR, natGWName("vnet-gone")), "unlabelled gateway must stay")
+}
+
+// routeRecorder is a cluster accessor that records the VPC route patches.
+type routeRecorder struct {
+	mu     sync.Mutex
+	routes []interface{}
+}
+
+var _ clusteraccess.Accessor = (*routeRecorder)(nil)
+
+func (r *routeRecorder) Apply(_ context.Context, _ schema.GroupVersionResource, _ string, obj *unstructured.Unstructured, _ string, _ bool) (*unstructured.Unstructured, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.routes, _, _ = unstructured.NestedSlice(obj.Object, "spec", "staticRoutes")
+	return obj, nil
+}
+func (r *routeRecorder) Get(context.Context, schema.GroupVersionResource, string, string, metav1.GetOptions) (*unstructured.Unstructured, error) {
+	return nil, errUnused
+}
+func (r *routeRecorder) List(context.Context, schema.GroupVersionResource, string, metav1.ListOptions) (*unstructured.UnstructuredList, error) {
+	return nil, errUnused
+}
+func (r *routeRecorder) Create(context.Context, schema.GroupVersionResource, string, *unstructured.Unstructured, metav1.CreateOptions) (*unstructured.Unstructured, error) {
+	return nil, errUnused
+}
+func (r *routeRecorder) Update(context.Context, schema.GroupVersionResource, string, *unstructured.Unstructured, metav1.UpdateOptions) (*unstructured.Unstructured, error) {
+	return nil, errUnused
+}
+func (r *routeRecorder) Delete(context.Context, schema.GroupVersionResource, string, string, metav1.DeleteOptions) error {
+	return errUnused
+}
+
+var errUnused = k8serrors.NewBadRequest("routeRecorder: not used by this test")
+
+// Completing a partial chain from another subnet keeps the existing gateway,
+// so the default route must point at that gateway's LAN IP, not the new one.
+func TestEnsureVpcNAT_RepairRoutesThroughExistingGateway(t *testing.T) {
+	c, sim := newNATSim(t, 0)
+	routes := &routeRecorder{}
+	c.access = routes
+	l := map[string]string{"dc-api/managed": "true", "dc-api/vpc-name": "vnet-a"}
+	sim.seed(t, vpcGVR, "Vpc", "vnet-a", nil, map[string]interface{}{})
+	sim.seed(t, vpcNatGatewayGVR, "VpcNatGateway", natGWName("vnet-a"), l,
+		map[string]interface{}{"vpc": "vnet-a", "subnet": "subnet-a-app", "lanIp": "10.10.1.254"})
+	eip := unstruct("kubeovn.io/v1", "IptablesEIP", natEIPName("vnet-a"), map[string]interface{}{})
+	eip.SetLabels(l)
+	eip.Object["status"] = map[string]interface{}{"ready": true, "ip": "172.22.101.70"}
+	require.NoError(t, sim.dyn.Tracker().Create(iptablesEIPGVR, eip, ""))
+	pod := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "v1", "kind": "Pod",
+		"metadata": map[string]interface{}{"name": "vpc-nat-gw-" + natGWName("vnet-a") + "-0", "namespace": "kube-system"},
+		"status":   map[string]interface{}{"phase": "Running"},
+	}}
+	require.NoError(t, sim.dyn.Tracker().Create(podGVR, pod, "kube-system"))
+	// Kube-OVN marks a new SNAT rule ready.
+	sim.dyn.PrependReactor("create", iptablesSnatRuleGVR.Resource, func(a k8stesting.Action) (bool, runtime.Object, error) {
+		obj := a.(k8stesting.CreateAction).GetObject().(*unstructured.Unstructured).DeepCopy()
+		obj.Object["status"] = map[string]interface{}{"ready": true}
+		return true, obj, sim.dyn.Tracker().Create(iptablesSnatRuleGVR, obj, "")
+	})
+
+	ip, err := c.EnsureVpcNAT(context.Background(), "vnet-a", "10.10.2.0/24", "subnet-a-db", net.ParseIP("10.10.2.254"))
+	require.NoError(t, err)
+	assert.Equal(t, "172.22.101.70", ip.String())
+	assert.True(t, sim.exists(iptablesSnatRuleGVR, natSnatName("vnet-a")))
+
+	routes.mu.Lock()
+	defer routes.mu.Unlock()
+	require.Len(t, routes.routes, 1)
+	assert.Equal(t, "10.10.1.254", routes.routes[0].(map[string]interface{})["nextHopIP"])
 }

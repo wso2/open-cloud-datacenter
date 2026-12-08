@@ -221,11 +221,24 @@ func (c *Client) EnsureVpcNAT(
 			},
 		},
 	}
+	// The default route must point at the LAN IP the gateway actually holds.
+	// An existing gateway keeps the one it was created with, which differs
+	// from lanIP when a partial chain is completed from another subnet.
+	routeIP := lanIP
 	if _, err := c.dynamic.Resource(vpcNatGatewayGVR).Create(ctx, gw, metav1.CreateOptions{}); err != nil {
 		if !k8serrors.IsAlreadyExists(err) {
 			return nil, fmt.Errorf("ensure vpc nat: create VpcNatGateway %q: %w", gwName, err)
 		}
 		log.Debug().Str("gw", gwName).Msg("kubeovn: VpcNatGateway already exists — skipping create")
+		existingIP, err := c.gatewayLanIP(ctx, gwName)
+		if err != nil {
+			return nil, fmt.Errorf("ensure vpc nat: read VpcNatGateway %q: %w", gwName, err)
+		}
+		if existingIP != nil && !existingIP.Equal(lanIP) {
+			log.Info().Str("gw", gwName).Stringer("lan_ip", existingIP).Stringer("requested_lan_ip", lanIP).
+				Msg("kubeovn: existing VpcNatGateway keeps its LAN IP; routing through it")
+			routeIP = existingIP
+		}
 	}
 
 	// ── 2. Wait for NatGateway pod to be Running ──────────────────────────────
@@ -303,14 +316,14 @@ func (c *Client) EnsureVpcNAT(
 	// ── 7. Patch VPC default route (gotcha 3: merge, don't overwrite) ─────────
 	// KubeOVN does NOT auto-add 0.0.0.0/0 when a VpcNatGateway is created.
 	// Without this route, packets from the tenant subnet cannot reach the gateway.
-	if err := c.ensureVPCDefaultRoute(ctx, vpcName, lanIP.String()); err != nil {
+	if err := c.ensureVPCDefaultRoute(ctx, vpcName, routeIP.String()); err != nil {
 		return nil, fmt.Errorf("ensure vpc nat: patch VPC default route for %q: %w", vpcName, err)
 	}
 
 	log.Info().
 		Str("vpc", vpcName).
 		Str("eip", assignedIP.String()).
-		Str("lan_ip", lanIP.String()).
+		Str("lan_ip", routeIP.String()).
 		Msg("kubeovn: VPC NAT provisioned")
 	return assignedIP, nil
 }
@@ -337,12 +350,13 @@ var errVPCRecreated = errors.New("the VPC exists again")
 // an object is still there after natDeleteStepTimeout; the caller must not
 // treat the NAT as removed.
 func (c *Client) DeleteVpcNAT(ctx context.Context, vpcName string) error {
-	return c.deleteVpcNAT(ctx, vpcName, nil)
+	return c.deleteVpcNAT(ctx, vpcName, nil, false)
 }
 
 // deleteVpcNAT is DeleteVpcNAT with a check that runs before each object is
-// deleted; a non-nil result stops the delete.
-func (c *Client) deleteVpcNAT(ctx context.Context, vpcName string, beforeEach func(context.Context) error) error {
+// deleted; a non-nil result stops the delete. With ownedOnly, an object that
+// lacks dc-api's labels for vpcName is left in place and reported.
+func (c *Client) deleteVpcNAT(ctx context.Context, vpcName string, beforeEach func(context.Context) error, ownedOnly bool) error {
 	// ── 1. Remove VPC default route FIRST (gotcha 3) ─────────────────────────
 	// Remove before deleting the gateway so the controller doesn't enter a
 	// confused state where the route target disappears before the route does.
@@ -366,25 +380,51 @@ func (c *Client) deleteVpcNAT(ctx context.Context, vpcName string, beforeEach fu
 		{iptablesEIPGVR, "IptablesEIP", natEIPName(vpcName)},
 		{vpcNatGatewayGVR, "VpcNatGateway", natGWName(vpcName)},
 	}
+	owner := ""
+	if ownedOnly {
+		owner = vpcName
+	}
+	var notOwned []string
 	for _, st := range steps {
 		if beforeEach != nil {
 			if err := beforeEach(ctx); err != nil {
 				return fmt.Errorf("delete vpc nat: %w", err)
 			}
 		}
-		if err := c.deleteAndWaitGone(ctx, st.gvr, st.name); err != nil {
+		err := c.deleteAndWaitGone(ctx, st.gvr, st.name, owner)
+		if errors.Is(err, errNotOwned) {
+			notOwned = append(notOwned, fmt.Sprintf("%s %q", st.kind, st.name))
+			continue
+		}
+		if err != nil {
 			return fmt.Errorf("delete vpc nat: %s %q: %w", st.kind, st.name, err)
 		}
+	}
+	if len(notOwned) > 0 {
+		return fmt.Errorf("delete vpc nat: left in place, without dc-api's labels: %s", strings.Join(notOwned, ", "))
 	}
 
 	log.Info().Str("vpc", vpcName).Msg("kubeovn: VPC NAT resources deleted")
 	return nil
 }
 
+// errNotOwned marks an object deleteAndWaitGone left because it lacks
+// dc-api's labels for the VPC being swept.
+var errNotOwned = errors.New("not labelled as dc-api's")
+
+// ownsNAT reports whether obj carries the labels EnsureVpcNAT sets for vpc.
+func ownsNAT(obj *unstructured.Unstructured, vpc string) bool {
+	l := obj.GetLabels()
+	return l["dc-api/managed"] == "true" && l["dc-api/vpc-name"] == vpc
+}
+
 // deleteAndWaitGone deletes a cluster-scoped object and returns once it no
 // longer exists. A refused delete is retried until the deadline, since
 // Kube-OVN's webhook can still see an object that was removed a moment ago.
-func (c *Client) deleteAndWaitGone(ctx context.Context, gvr schema.GroupVersionResource, name string) error {
+// If owner is set, an object without dc-api's labels for that VPC is not
+// deleted and errNotOwned is returned. Each delete is pinned to the UID just
+// read, so an object replaced in between is checked again first.
+func (c *Client) deleteAndWaitGone(ctx context.Context, gvr schema.GroupVersionResource, name, owner string) error {
 	ri := c.dynamic.Resource(gvr)
 	deadline := time.Now().Add(natDeleteStepTimeout)
 	var lastErr error
@@ -395,8 +435,12 @@ func (c *Client) deleteAndWaitGone(ctx context.Context, gvr schema.GroupVersionR
 			return nil
 		case err != nil:
 			lastErr = err
+		case owner != "" && !ownsNAT(obj, owner):
+			return errNotOwned
 		case obj.GetDeletionTimestamp() == nil:
-			if err := ri.Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !k8serrors.IsNotFound(err) {
+			uid := obj.GetUID()
+			opts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}
+			if err := ri.Delete(ctx, name, opts); err != nil && !k8serrors.IsNotFound(err) {
 				lastErr = err
 			}
 		}
@@ -416,8 +460,8 @@ func (c *Client) deleteAndWaitGone(ctx context.Context, gvr schema.GroupVersionR
 
 // SweepOrphanedVpcNAT removes the NAT objects dc-api created for VPCs that no
 // longer exist, and returns the names of those VPCs. Only objects labelled
-// dc-api/managed with a dc-api/vpc-name are considered, so NAT objects made by
-// anyone else are never touched.
+// dc-api/managed with a matching dc-api/vpc-name are deleted, so NAT objects
+// made by anyone else are never touched, even at a name dc-api would use.
 //
 // A NAT chain is created after its VPC and deleted before it, so one whose VPC
 // is gone is left over from a failed or interrupted delete. The VPC is checked
@@ -464,7 +508,7 @@ func (c *Client) SweepOrphanedVpcNAT(ctx context.Context) ([]string, error) {
 			}
 			continue
 		}
-		if err := c.deleteVpcNAT(ctx, vpc, vpcGone); err != nil {
+		if err := c.deleteVpcNAT(ctx, vpc, vpcGone, true); err != nil {
 			if !errors.Is(err, errVPCRecreated) {
 				errs = append(errs, fmt.Errorf("vpc %q: %w", vpc, err))
 			}
@@ -492,6 +536,17 @@ func (c *Client) RunNATSweep(ctx context.Context, interval time.Duration) {
 		case <-time.After(interval):
 		}
 	}
+}
+
+// gatewayLanIP returns the LAN IP an existing VpcNatGateway was created with,
+// or nil if its spec has none.
+func (c *Client) gatewayLanIP(ctx context.Context, gwName string) (net.IP, error) {
+	obj, err := c.dynamic.Resource(vpcNatGatewayGVR).Get(ctx, gwName, metav1.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	s, _, _ := unstructured.NestedString(obj.Object, "spec", "lanIp")
+	return net.ParseIP(s), nil
 }
 
 // WaitVpcNATPodsGone polls kube-system until all StatefulSet pods for the VPC's
