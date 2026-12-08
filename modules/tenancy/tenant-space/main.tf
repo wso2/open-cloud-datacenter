@@ -70,6 +70,14 @@ resource "rancher2_project" "this" {
       error_message = "Quota variables (memory_limit, storage_limit, namespace_*_limit) are only applied when cpu_limit is set. Either set cpu_limit or remove the other quota variables."
     }
     precondition {
+      condition     = length(var.namespace_quotas) == 0 || var.cpu_limit != null
+      error_message = "namespace_quotas requires a project-level quota. Set cpu_limit (and memory_limit / storage_limit) or remove namespace_quotas."
+    }
+    precondition {
+      condition     = alltrue([for ns in keys(var.namespace_quotas) : contains(local.namespaces, ns)])
+      error_message = "Every namespace_quotas key must be a namespace this module creates (var.namespaces, plus the project namespace when create_default_namespace is true). The network and common namespaces carry their own zero-limit quota and cannot be overridden."
+    }
+    precondition {
       condition     = !local.use_vyos || length(var.vlan_id) == 1
       error_message = "VyOS path requires exactly one VLAN ID. Set vyos_endpoint = null for multi-VLAN auto-route configurations."
     }
@@ -99,10 +107,25 @@ resource "rancher2_namespace" "this" {
   project_id       = rancher2_project.this.id
   wait_for_cluster = false
 
-  # resource_quota intentionally omitted — the project-level quota already
-  # enforces the aggregate ceiling across all namespaces. A per-namespace
-  # quota would block VM creation when Rancher auto-applies a zero-limit
-  # ResourceQuota to namespaces created via the API.
+  # Per-namespace quota is opt-in via var.namespace_quotas and emitted only for
+  # namespaces explicitly listed there. Namespaces absent from the map get no
+  # resource_quota block at all: the project-level quota remains the aggregate
+  # ceiling, and Rancher is never handed a zero-limit ResourceQuota that would
+  # block VM creation in a namespace created through the API.
+  #
+  # Use this when one namespace would otherwise be able to consume the whole
+  # project quota, e.g. a project whose namespaces differ by an order of
+  # magnitude in size.
+  dynamic "resource_quota" {
+    for_each = lookup(var.namespace_quotas, each.value, null) != null ? [var.namespace_quotas[each.value]] : []
+    content {
+      limit {
+        limits_cpu       = resource_quota.value.cpu_limit
+        limits_memory    = resource_quota.value.memory_limit
+        requests_storage = resource_quota.value.storage_limit
+      }
+    }
+  }
 
   # field.cattle.io/projectId is required for the Harvester UI to show
   # resource quota information correctly for namespaces in this project.
