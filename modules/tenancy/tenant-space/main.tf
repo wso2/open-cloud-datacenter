@@ -1,8 +1,41 @@
 locals {
-  namespace_cpu_limit     = var.namespace_cpu_limit != null ? var.namespace_cpu_limit : var.cpu_limit
-  namespace_memory_limit  = var.namespace_memory_limit != null ? var.namespace_memory_limit : var.memory_limit
-  namespace_storage_limit = var.namespace_storage_limit != null ? var.namespace_storage_limit : var.storage_limit
-  namespaces              = var.namespaces != null ? (var.create_default_namespace ? distinct(concat([var.project_name], var.namespaces)) : var.namespaces) : (var.create_default_namespace ? [var.project_name] : [])
+  namespaces = var.namespaces != null ? (var.create_default_namespace ? distinct(concat([var.project_name], var.namespaces)) : var.namespaces) : (var.create_default_namespace ? [var.project_name] : [])
+
+  # ── Quota resolution ────────────────────────────────────────────────────────
+  # Rancher validates namespaceDefaultResourceQuota as default x
+  # namespaces-without-their-own-quota against the project limit, and rejects the
+  # project with a 422 (code=MaxLimitExceeded) when the product exceeds it. A
+  # default equal to the project limit therefore only validates when at most one
+  # namespace is relying on it.
+  #
+  # Two ways a namespace gets an allowance, both of which drop the default to
+  # zero so the product is zero for any namespace count:
+  #
+  #   1. namespace_quotas — stated per namespace by the caller.
+  #   2. A single-namespace project — that one namespace is the project, so it
+  #      gets the project limit outright and nothing has to be apportioned.
+  #
+  # Anything else (several namespaces, no map) keeps the historical fallback of
+  # default = namespace_*_limit or the project limit, so existing callers are
+  # unaffected. Set namespace_*_limit explicitly to override any of this.
+  single_namespace_project = var.cpu_limit != null && length(var.namespace_quotas) == 0 && length(local.namespaces) == 1
+
+  effective_namespace_quotas = length(var.namespace_quotas) > 0 ? var.namespace_quotas : (
+    local.single_namespace_project ? {
+      (local.namespaces[0]) = {
+        cpu_limit     = var.cpu_limit
+        memory_limit  = var.memory_limit
+        storage_limit = var.storage_limit
+      }
+    } : {}
+  )
+
+  # Zero out the namespace default whenever every namespace that needs an
+  # allowance has one of its own.
+  zero_namespace_default  = length(local.effective_namespace_quotas) > 0
+  namespace_cpu_limit     = var.namespace_cpu_limit != null ? var.namespace_cpu_limit : (local.zero_namespace_default ? "0" : var.cpu_limit)
+  namespace_memory_limit  = var.namespace_memory_limit != null ? var.namespace_memory_limit : (local.zero_namespace_default ? "0Mi" : var.memory_limit)
+  namespace_storage_limit = var.namespace_storage_limit != null ? var.namespace_storage_limit : (local.zero_namespace_default ? "0Gi" : var.storage_limit)
 
   # Common namespace path — mutually exclusive with the network namespace path.
   # When enabled, all network resources land here instead of the -net namespace.
@@ -117,7 +150,7 @@ resource "rancher2_namespace" "this" {
   # project quota, e.g. a project whose namespaces differ by an order of
   # magnitude in size.
   dynamic "resource_quota" {
-    for_each = lookup(var.namespace_quotas, each.value, null) != null ? [var.namespace_quotas[each.value]] : []
+    for_each = lookup(local.effective_namespace_quotas, each.value, null) != null ? [local.effective_namespace_quotas[each.value]] : []
     content {
       limit {
         limits_cpu       = resource_quota.value.cpu_limit

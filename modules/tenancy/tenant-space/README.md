@@ -145,6 +145,21 @@ group_role_bindings = [
   }
   ```
 
+  A **single-namespace project** needs none of this: that namespace *is* the project, so the
+  module gives it the project limit outright and zeroes the namespace default. Set
+  `cpu_limit` / `memory_limit` / `storage_limit` and nothing else — no `namespace_quotas`
+  entry that just repeats them.
+
+  Rancher validates the namespace default as `default x namespaces-without-their-own-quota`
+  against the project limit and returns a 422 (`code=MaxLimitExceeded`) when the product
+  exceeds it — so a default equal to the project limit only validates while at most one
+  namespace relies on it. When a namespace quota is in effect, whether from `namespace_quotas`
+  or derived for a single-namespace project, the namespace default therefore drops to
+  `0` / `0Mi` / `0Gi`: every namespace that needs an allowance has one stated explicitly, the
+  product is zero for any namespace count, and a namespace added to the project later without
+  a map entry gets nothing rather than silently drawing on the project pool. Set
+  `namespace_*_limit` explicitly to override that.
+
   `namespace_quotas` requires a project-level `cpu_limit`, and every key must be a namespace
   this module creates. A namespace left out of the map gets no explicit per-namespace quota —
   it is never implicitly set to zero, so existing tenants are unaffected by adopting this
