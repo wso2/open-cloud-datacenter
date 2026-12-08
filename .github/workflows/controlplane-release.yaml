@@ -169,6 +169,7 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       TAG: ${{ github.ref_name }}
       REGISTRY: ghcr.io/${{ needs.prepare.outputs.owner }}
+      NOT_PUBLISHED: 'manifest unknown|not found|name unknown|denied'
     steps:
       - name: Log in to ghcr.io
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
@@ -227,21 +228,49 @@ jobs:
         env:
           LATEST: ${{ steps.channel.outputs.latest }}
         run: |
+          # Is $1 older than or equal to $2, by version order?
+          at_most() { [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" == "$1" ]]; }
+
+          # Point <repo>:latest at <ref> unless it already holds a higher
+          # stable release. The release list misses a newer run that moved
+          # latest and then failed before creating its draft, so the image's
+          # own version label is checked too. Returns 2 when left alone.
+          move_latest() {
+            local repo=$1 ref=$2 current=""
+            if docker pull -q "$repo:latest" > "$RUNNER_TEMP/latest.log" 2>&1; then
+              current=$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$repo:latest")
+            elif ! grep -qiE "$NOT_PUBLISHED" "$RUNNER_TEMP/latest.log"; then
+              cat "$RUNNER_TEMP/latest.log"; echo "::error::Cannot read $repo:latest"; return 1
+            fi
+            if [[ "$current" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && ! at_most "$current" "$VERSION"; then
+              echo "$repo:latest holds $current, newer than $VERSION: left alone."
+              return 2
+            fi
+            docker buildx imagetools create --tag "$repo:latest" "$ref"
+          }
+
           mkdir -p dist
           {
             echo "| Image | Digest |"
             echo "|---|---|"
           } > dist/images.md
+          : > dist/latest.md
           for image in dc-api cloud-ui dc-api-webhook dc-agent; do
             ref="$REGISTRY/$image:$VERSION"
             digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -r .digest)
             [[ "$digest" == sha256:* ]] || { echo "::error::No digest for $ref"; exit 1; }
             echo "| \`$ref\` | \`$digest\` |" >> dist/images.md
             if [[ "$LATEST" == true ]]; then
-              docker buildx imagetools create --tag "$REGISTRY/$image:latest" "$ref@$digest"
+              rc=0
+              move_latest "$REGISTRY/$image" "$ref@$digest" || rc=$?
+              case $rc in
+                0) echo "- \`$image:latest\` now points at $VERSION." >> dist/latest.md ;;
+                2) echo "- \`$image:latest\` was left on a newer release." >> dist/latest.md ;;
+                *) exit 1 ;;
+              esac
             fi
           done
-          cat dist/images.md
+          cat dist/images.md dist/latest.md
 
       - name: Create the draft release
         env:
@@ -255,7 +284,7 @@ jobs:
             cat dist/images.md
             echo
             if [[ "$LATEST" == true ]]; then
-              echo "\`latest\` now points at $VERSION."
+              cat dist/latest.md
             else
               echo "\`latest\` was not moved: $VERSION is a pre-release or older than the newest release."
             fi
