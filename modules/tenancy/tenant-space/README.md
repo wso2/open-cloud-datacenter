@@ -161,9 +161,11 @@ group_role_bindings = [
   `namespace_*_limit` explicitly to override that.
 
   `namespace_quotas` requires a project-level `cpu_limit`, and every key must be a namespace
-  this module creates. A namespace left out of the map gets no explicit per-namespace quota —
-  it is never implicitly set to zero, so existing tenants are unaffected by adopting this
-  variable elsewhere in the project.
+  this module creates. A namespace left out of the map gets no quota of its own and therefore
+  falls to the zeroed namespace default — it is capped at zero. That is how the network
+  namespaces passed in `namespaces` are held at zero, but it means partial adoption is a
+  deliberate choice: list every namespace that needs an allowance, or set `namespace_*_limit`
+  to pick a different default for the remainder.
 - The network (`-net`) and common (`-common`) namespaces always carry their own zero-limit
   quota and are not configurable through `namespace_quotas`.
 
