@@ -1,0 +1,239 @@
+name: keyvault-release
+
+# Release the keyvault operator from a keyvault/vX.Y.Z tag on the operators
+# branch:
+#
+#   ghcr.io/<owner>/keyvault-operator:X.Y.Z
+#
+# This is the release channel. The Flux base on the controlplane branch
+# (flux/platform/keyvault-operator/base) follows these semver tags; merges to
+# operators publish dev-<timestamp>-<sha> tags for environments that opt into
+# the dev channel ("Image channels" in flux/DEPLOY.md). `latest` moves to a
+# version only if it is the highest stable one released so far.
+#
+# The run ends with a DRAFT GitHub release listing the image and its digest.
+# The tag is the release decision: the image is public as soon as it is
+# pushed. Publish the draft once the notes are edited.
+#
+# Published versions are immutable. A run that fails part-way is finished by
+# re-running it: an image it already pushed from this commit is reused, and
+# one with this version from any other commit stops the run.
+#
+# <owner> is the repository owner, so a fork rehearses the whole release
+# against its own ghcr.io namespace.
+
+on:
+  push:
+    tags:
+      - 'keyvault/v*'
+
+permissions: {}
+
+concurrency:
+  group: keyvault-release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  prepare:
+    name: Check the tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      owner: ${{ steps.version.outputs.owner }}
+      latest: ${{ steps.version.outputs.latest }}
+      previous: ${{ steps.version.outputs.previous }}
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag and work out what moves
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+
+          version="${TAG#keyvault/v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || fail "Tag $TAG is not keyvault/vX.Y.Z"
+
+          git branch -r --contains "$GITHUB_SHA" | grep -qx '  origin/operators' \
+            || fail "$TAG is not on the operators branch"
+
+          if gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName --jq '.[].tagName' | grep -qxF "$TAG"; then
+            fail "A release for $TAG already exists, possibly as a draft. Bump the version instead of re-releasing it."
+          fi
+
+          # Is $1 older than or equal to $2, by version order?
+          at_most() { [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" == "$1" ]]; }
+
+          # Stable releases other than this one, newest first.
+          stable=$(git tag -l 'keyvault/v*' | sed 's|^keyvault/v||' \
+            | { grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true; } | { grep -vxF "$version" || true; } | sort -rV)
+
+          # latest moves only to a stable version at least as high as every
+          # other stable release, so a patch to an older line never moves it.
+          latest=false
+          if [[ "$version" != *-* ]]; then
+            latest=true
+            highest=$(head -1 <<< "$stable")
+            if [[ -n "$highest" ]] && ! at_most "$highest" "$version"; then
+              latest=false
+            fi
+          fi
+
+          # The newest stable release older than this one, for the notes.
+          previous=""
+          while read -r v; do
+            if [[ -n "$v" ]] && at_most "$v" "$version"; then
+              previous="keyvault/v$v"
+              break
+            fi
+          done <<< "$stable"
+
+          {
+            echo "version=$version"
+            echo "owner=$(echo "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')"
+            echo "latest=$latest"
+            echo "previous=$previous"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing $version (latest: $latest, previous: ${previous:-none})"
+
+  test:
+    name: Operator tests
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: keyvault/go.mod
+          cache-dependency-path: keyvault/go.sum
+
+      - name: Unit tests
+        run: cd keyvault && make test
+
+  publish:
+    name: Publish the image and draft the release
+    needs: [prepare, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # create the draft release
+      packages: write   # push to ghcr.io
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: ${{ github.ref_name }}
+      IMAGE: ghcr.io/${{ needs.prepare.outputs.owner }}/keyvault-operator
+      LATEST: ${{ needs.prepare.outputs.latest }}
+      PREVIOUS: ${{ needs.prepare.outputs.previous }}
+      # What ghcr.io answers for a version that is not published. Any other
+      # failure stops the job rather than risk pushing over a published version.
+      NOT_PUBLISHED: 'manifest unknown|not found|name unknown|denied'
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to ghcr.io
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Refuse to overwrite a published version
+        id: existing
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          if docker manifest inspect "$IMAGE:$VERSION" > "$RUNNER_TEMP/inspect.log" 2>&1; then
+            docker pull -q "$IMAGE:$VERSION"
+            revision=$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE:$VERSION")
+            [[ "$revision" == "$GITHUB_SHA" ]] || fail "$IMAGE:$VERSION exists from another commit. Bump the version instead of re-releasing it."
+            echo "Reusing $IMAGE:$VERSION, pushed from this commit."
+            echo "reuse=true" >> "$GITHUB_OUTPUT"
+          elif ! grep -qiE "$NOT_PUBLISHED" "$RUNNER_TEMP/inspect.log"; then
+            cat "$RUNNER_TEMP/inspect.log"; fail "Cannot tell whether $IMAGE:$VERSION exists"
+          fi
+
+      - name: Build and push
+        if: steps.existing.outputs.reuse != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./keyvault
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.IMAGE }}:${{ env.VERSION }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.title=keyvault-operator
+
+      - name: Record the digest and move latest
+        id: image
+        run: |
+          ref="$IMAGE:$VERSION"
+          digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -r .digest)
+          [[ "$digest" == sha256:* ]] || { echo "::error::No digest for $ref"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          if [[ "$LATEST" == true ]]; then
+            docker buildx imagetools create --tag "$IMAGE:latest" "$ref@$digest"
+          fi
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          mkdir -p dist
+          {
+            echo "## Image"
+            echo
+            echo "| Image | Digest |"
+            echo "|---|---|"
+            echo "| \`$IMAGE:$VERSION\` | \`$DIGEST\` |"
+            echo
+            if [[ "$LATEST" == true ]]; then
+              echo "\`latest\` now points at $VERSION."
+            else
+              echo "\`latest\` was not moved: $VERSION is a pre-release or older than the newest release."
+            fi
+          } > dist/release-notes.md
+
+          args=(--draft --verify-tag --title "Keyvault operator $VERSION" --notes-file dist/release-notes.md --generate-notes)
+          [[ -n "$PREVIOUS" ]] && args+=(--notes-start-tag "$PREVIOUS")
+          [[ "$VERSION" == *-* ]] && args+=(--prerelease)
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${args[@]}"
+
+      - name: Summary
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          {
+            echo "### Keyvault operator $VERSION: draft release created"
+            echo
+            echo "- \`$IMAGE:$VERSION\` (\`$DIGEST\`)"
+            echo
+            echo "Edit the notes, then publish the draft."
+          } >> "$GITHUB_STEP_SUMMARY"
