@@ -16,8 +16,12 @@ locals {
   #      gets the project limit outright and nothing has to be apportioned.
   #
   # Anything else (several namespaces, no map) keeps the historical fallback of
-  # default = namespace_*_limit or the project limit, so existing callers are
-  # unaffected. Set namespace_*_limit explicitly to override any of this.
+  # default = namespace_*_limit or the project limit, so multi-namespace callers
+  # are unaffected. A single-namespace caller that already sets cpu_limit does
+  # see a one-time plan: the namespace gains an explicit quota it never had and
+  # the project default drops to zero. The effective ceiling is identical --
+  # Rancher had already stamped the default onto that one namespace -- but the
+  # plan is not empty. Set namespace_*_limit explicitly to override any of this.
   single_namespace_project = var.cpu_limit != null && length(var.namespace_quotas) == 0 && length(local.namespaces) == 1
 
   effective_namespace_quotas = length(var.namespace_quotas) > 0 ? var.namespace_quotas : (
@@ -140,17 +144,21 @@ resource "rancher2_namespace" "this" {
   project_id       = rancher2_project.this.id
   wait_for_cluster = false
 
-  # Per-namespace quota is opt-in via var.namespace_quotas and emitted only for
-  # namespaces explicitly listed there. Namespaces absent from the map get no
-  # resource_quota block at all: the project-level quota remains the aggregate
-  # ceiling, and Rancher is never handed a zero-limit ResourceQuota that would
-  # block VM creation in a namespace created through the API.
+  # Per-namespace quota, from var.namespace_quotas or derived for a
+  # single-namespace project. Emitted only for namespaces that have an entry;
+  # the rest get no resource_quota block here and fall to the project's
+  # namespace default, which is zero whenever any namespace quota is in effect.
+  #
+  # So an unlisted namespace is capped at zero. That is what holds the network
+  # namespaces listed in var.namespaces at zero, and it is why partial adoption
+  # has to be deliberate: a workload namespace left out of the map cannot
+  # schedule anything.
   #
   # Use this when one namespace would otherwise be able to consume the whole
   # project quota, e.g. a project whose namespaces differ by an order of
   # magnitude in size.
   dynamic "resource_quota" {
-    for_each = lookup(local.effective_namespace_quotas, each.value, null) != null ? [local.effective_namespace_quotas[each.value]] : []
+    for_each = try([local.effective_namespace_quotas[each.value]], [])
     content {
       limit {
         limits_cpu       = resource_quota.value.cpu_limit
