@@ -85,6 +85,51 @@ variable "namespace_memory_limit" {
   }
 }
 
+variable "namespace_quotas" {
+  type = map(object({
+    cpu_limit     = string
+    memory_limit  = string
+    storage_limit = string
+  }))
+  description = <<-EOT
+    Per-namespace resource quota overrides, keyed by namespace name. Opt-in and
+    empty by default.
+
+    Without this, every namespace in the project inherits the single
+    namespace_*_limit default (which itself falls back to the project limit), so
+    one namespace can consume the entire project quota. Use this map to size each
+    namespace independently — e.g. a shared project where one namespace runs the
+    bulk of the workload and another runs a single small VM.
+
+    A namespace that is NOT listed here keeps the existing behaviour: no explicit
+    per-namespace ResourceQuota is created and only the project aggregate and the
+    Rancher namespace default apply. Nothing is ever implicitly set to zero.
+
+    Keys must be namespaces this module creates (var.namespaces plus the project
+    namespace when create_default_namespace is true). The network and common
+    namespaces are managed separately with their own zero-limit quota and cannot
+    be overridden here.
+
+    Example:
+      namespace_quotas = {
+        "cloud-dp" = { cpu_limit = "282", memory_limit = "669Gi", storage_limit = "2260Gi" }
+        "cloud-cp" = { cpu_limit = "58",  memory_limit = "141Gi", storage_limit = "1580Gi" }
+      }
+  EOT
+  default     = {}
+
+  validation {
+    condition = alltrue([
+      for q in values(var.namespace_quotas) : alltrue([
+        trimspace(q.cpu_limit) != "",
+        trimspace(q.memory_limit) != "",
+        trimspace(q.storage_limit) != "",
+      ])
+    ])
+    error_message = "Each namespace_quotas entry must set non-empty cpu_limit, memory_limit, and storage_limit."
+  }
+}
+
 variable "namespace_storage_limit" {
   type        = string
   description = "Per-namespace default storage limit. Defaults to storage_limit."

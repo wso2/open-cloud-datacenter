@@ -113,6 +113,7 @@ group_role_bindings = [
 | `namespace_cpu_limit` | Per-namespace default CPU limit. Defaults to `cpu_limit` | `string` | `null` | no |
 | `namespace_memory_limit` | Per-namespace default memory limit. Defaults to `memory_limit` | `string` | `null` | no |
 | `namespace_storage_limit` | Per-namespace default storage limit. Defaults to `storage_limit` | `string` | `null` | no |
+| `namespace_quotas` | Per-namespace quota overrides keyed by namespace name. Opt-in; namespaces not listed are unchanged | `map(object({cpu_limit, memory_limit, storage_limit}))` | `{}` | no |
 | `group_role_bindings` | List of `{ group_principal_id, role_template_id }` pairs | `list(object)` | `[]` | no |
 
 ### Resource Quota Notes
@@ -125,6 +126,31 @@ group_role_bindings = [
   to the same value is correct.
 - When multiple namespaces are expected, set `namespace_*` limits to a fraction of the
   project total (e.g. project `cpu_limit = "16"`, `namespace_cpu_limit = "8"` for two namespaces).
+- `namespace_*` is a **single default shared by every namespace** in the project. When the
+  namespaces differ substantially in size, that default has to be large enough for the biggest
+  one — which lets any other namespace grow to the same size, bounded only by the project
+  aggregate. Use `namespace_quotas` to size each namespace independently:
+
+  ```hcl
+  namespaces = ["cloud-cp", "cloud-dp", "identity-platform"]
+
+  cpu_limit     = "400"
+  memory_limit  = "980Gi"
+  storage_limit = "4500Gi"
+
+  namespace_quotas = {
+    "cloud-dp"          = { cpu_limit = "282", memory_limit = "669Gi", storage_limit = "2260Gi" }
+    "cloud-cp"          = { cpu_limit = "58", memory_limit = "141Gi", storage_limit = "1580Gi" }
+    "identity-platform" = { cpu_limit = "2", memory_limit = "2Gi", storage_limit = "12Gi" }
+  }
+  ```
+
+  `namespace_quotas` requires a project-level `cpu_limit`, and every key must be a namespace
+  this module creates. A namespace left out of the map gets no explicit per-namespace quota —
+  it is never implicitly set to zero, so existing tenants are unaffected by adopting this
+  variable elsewhere in the project.
+- The network (`-net`) and common (`-common`) namespaces always carry their own zero-limit
+  quota and are not configurable through `namespace_quotas`.
 
 ### Group Principal ID Format
 
