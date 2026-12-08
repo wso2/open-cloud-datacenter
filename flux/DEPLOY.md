@@ -163,7 +163,7 @@ OCD publishes every image on two channels:
 
 | Channel | Built from | Tags | Base policy |
 |---|---|---|---|
-| Release | a `controlplane/vX.Y.Z` tag (dc-api, cloud-ui, dc-api-webhook, dc-agent); a `keyvault/vX.Y.Z` tag on the `operators` branch (keyvault-operator) | `X.Y.Z`; `latest` moves to the highest stable release | **Followed.** `semver: >=0.1.0`, stable versions only |
+| Release | a `controlplane/vX.Y.Z` tag (dc-api, cloud-ui, dc-api-webhook, dc-agent); a `keyvault/vX.Y.Z` tag on the `operators` branch, via `keyvault-release.yaml` there (keyvault-operator) | `X.Y.Z`; `latest` moves to the highest stable release | **Followed.** `semver: >=0.1.0`, stable versions only |
 | Dev | every merge to `controlplane` (or `operators` for keyvault-operator) | `dev-<YYYYMMDD>-<HHMMSS>-<sha>` and `<sha>` | Not followed |
 
 The base's ImagePolicies follow the release channel, so an environment built
