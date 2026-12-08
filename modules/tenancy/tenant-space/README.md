@@ -110,10 +110,10 @@ group_role_bindings = [
 | `cpu_limit` | Total CPU limit for the project (e.g. `"8"`, `"500m"`) | `string` | — | yes |
 | `memory_limit` | Total memory limit for the project (e.g. `"16Gi"`) | `string` | — | yes |
 | `storage_limit` | Total persistent storage limit (e.g. `"200Gi"`) | `string` | — | yes |
-| `namespace_cpu_limit` | Per-namespace default CPU limit. Defaults to `cpu_limit` | `string` | `null` | no |
-| `namespace_memory_limit` | Per-namespace default memory limit. Defaults to `memory_limit` | `string` | `null` | no |
-| `namespace_storage_limit` | Per-namespace default storage limit. Defaults to `storage_limit` | `string` | `null` | no |
-| `namespace_quotas` | Per-namespace quota overrides keyed by namespace name. Opt-in; namespaces not listed are unchanged | `map(object({cpu_limit, memory_limit, storage_limit}))` | `{}` | no |
+| `namespace_cpu_limit` | Per-namespace default CPU limit. Defaults to `cpu_limit`, or to `0` when a namespace quota is in effect | `string` | `null` | no |
+| `namespace_memory_limit` | Per-namespace default memory limit. Defaults to `memory_limit`, or to `0Mi` when a namespace quota is in effect | `string` | `null` | no |
+| `namespace_storage_limit` | Per-namespace default storage limit. Defaults to `storage_limit`, or to `0Gi` when a namespace quota is in effect | `string` | `null` | no |
+| `namespace_quotas` | Per-namespace quotas keyed by namespace name. Setting it zeroes the namespace default, so an unlisted namespace with no quota yet is capped at zero; one that already has a quota keeps it. See Resource Quota Notes | `map(object({cpu_limit, memory_limit, storage_limit}))` | `{}` | no |
 | `group_role_bindings` | List of `{ group_principal_id, role_template_id }` pairs | `list(object)` | `[]` | no |
 
 ### Resource Quota Notes
@@ -161,11 +161,13 @@ group_role_bindings = [
   `namespace_*_limit` explicitly to override that.
 
   `namespace_quotas` requires a project-level `cpu_limit`, and every key must be a namespace
-  this module creates. A namespace left out of the map gets no quota of its own and therefore
-  falls to the zeroed namespace default — it is capped at zero. That is how the network
-  namespaces passed in `namespaces` are held at zero, but it means partial adoption is a
-  deliberate choice: list every namespace that needs an allowance, or set `namespace_*_limit`
-  to pick a different default for the remainder.
+  this module creates. A namespace left out of the map is not managed here. If it has no quota
+  yet it falls to the zeroed default and is capped at zero — that is how the network namespaces
+  passed in `namespaces` are held down. If it already carries a quota stamped from an earlier
+  non-zero default it keeps that quota, because Rancher does not re-stamp existing namespaces
+  and no block is emitted to overwrite it; that allowance survives as drift the module will not
+  correct. List every namespace that needs an allowance, or set `namespace_*_limit` to pick a
+  different default for the remainder.
 - The network (`-net`) and common (`-common`) namespaces always carry their own zero-limit
   quota and are not configurable through `namespace_quotas`.
 
