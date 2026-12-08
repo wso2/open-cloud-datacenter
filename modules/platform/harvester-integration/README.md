@@ -76,7 +76,12 @@ module "harvester_integration" {
 
 ## Notes
 
-- **CoreDNS.** When `patch_coredns = true`, the Corefile gets a `hosts` block so Harvester nodes
+- **CoreDNS.** `patch_coredns = true` requires `manage_coredns = true`, and both `rancher_lb_ip`
+  and `rancher_hostname` to be set. Either combination is rejected by a precondition on
+  `rancher2_cluster.harvester_hci` and **fails the plan** — not a warning, because the apply
+  would otherwise succeed having written no hosts entry, and the nodes that needed it would
+  then fail to register against that very cluster.
+- When `patch_coredns = true`, the Corefile gets a `hosts` block so Harvester nodes
   can resolve `rancher_hostname` (an internal name not in public DNS). This must happen before the
   registration manifest is applied — the module handles the ordering via `depends_on`.
 - The Corefile is written with `kubernetes_config_map_v1_data` and `force = true`, seizing the field
