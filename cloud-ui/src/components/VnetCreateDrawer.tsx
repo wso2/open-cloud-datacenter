@@ -277,10 +277,14 @@ export default function VnetCreateDrawer({ open, onClose, onCreated }: VnetCreat
                       value={cidr}
                       onChange={(e) => setCidr(idx, e.target.value)}
                       placeholder="10.10.0.0/16"
-                      aria-label={`Address space CIDR ${idx + 1}`}
                       error={Boolean(cidr) && !v.ok}
                       helperText={cidr && !v.ok ? v.reason : undefined}
-                      slotProps={{ htmlInput: { style: { fontFamily: 'monospace' } } }}
+                      slotProps={{
+                        htmlInput: {
+                          'aria-label': `Address space CIDR ${idx + 1}`,
+                          style: { fontFamily: 'monospace' },
+                        },
+                      }}
                     />
                     {cidrInputs.length > 1 && (
                       <Button variant="text" onClick={() => removeCidr(idx)}>
