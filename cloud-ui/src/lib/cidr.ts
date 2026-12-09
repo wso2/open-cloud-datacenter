@@ -124,8 +124,8 @@ export function cidrsOverlap(a: ParsedCidr, b: ParsedCidr): boolean {
  * also enforce it client-side so the wizard fails fast instead of waiting
  * for the API call to come back 400.
  *
- * F12 will replace this with `GET /v1/regions/{name}` — until then, this
- * list must be kept in sync manually if the backend seed changes.
+ * Until dc-api serves regions (`GET /v1/regions/{name}`), keep this list in
+ * sync by hand when the backend seed changes.
  */
 export interface ReservedCidr {
   cidr: string;

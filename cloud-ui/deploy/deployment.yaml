@@ -1,3 +1,7 @@
+# Example manifests for running cloud-ui with kubectl apply. Replace the
+# image tag with a release, and the hostname and TLS secret in ingress.yaml
+# with your own. For a GitOps deployment, use the Flux base in
+# flux/platform/cloud-ui instead.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -20,11 +24,9 @@ spec:
         runAsNonRoot: true
         runAsUser: 101
         runAsGroup: 101
-      imagePullSecrets:
-        - name: ghcr-pull-secret
       containers:
         - name: cloud-ui
-          image: ghcr.io/hiranadikari/cloud-ui:latest
+          image: ghcr.io/wso2/cloud-ui:0.1.0
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080
