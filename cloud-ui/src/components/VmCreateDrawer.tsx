@@ -483,7 +483,7 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
                   />
                   <PermissionTooltip
                     when={!canCreateVnet}
-                    reason="You need write access on this tenant to create VNets"
+                    reason="You need write access in this project to create VNets"
                   >
                     <CreateNewLink onClick={() => setCreateVnetOpen(true)} disabled={!canCreateVnet} />
                   </PermissionTooltip>
@@ -511,7 +511,7 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
                   />
                   <PermissionTooltip
                     when={!canCreateSubnet}
-                    reason="You need write access on this tenant to create subnets"
+                    reason="You need write access in this project to create subnets"
                   >
                     <CreateNewLink onClick={() => setCreateSubnetOpen(true)} disabled={!canCreateSubnet || !vnetId || selectedVnet?.status !== 'ACTIVE'} />
                   </PermissionTooltip>

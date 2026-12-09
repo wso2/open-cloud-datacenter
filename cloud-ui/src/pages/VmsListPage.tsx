@@ -126,7 +126,7 @@ export default function VmsListPage() {
   const count = vms.length;
 
   const createButton = (
-    <PermissionTooltip when={!canWrite} reason="You need write access on this tenant to create VMs">
+    <PermissionTooltip when={!canWrite} reason="You need write access in this project to create VMs">
       <Button
         variant="contained"
         startIcon={<Plus size={18} />}

@@ -1,27 +1,14 @@
 import {
-  Body1,
+  Box,
   Button,
-  Card,
+  ListingTable,
   MenuItem,
-  Subtitle1,
-  Table,
-  TableBody,
-  TableCell,
-  TableHeader,
-  TableHeaderCell,
-  TableRow,
-  Title2,
-  Toast,
-  ToastTitle,
-  Toaster,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import {
-  Add20Regular,
-  ArrowClockwise20Regular,
-  PersonShield24Regular,
-} from '@fluentui/react-icons';
+  PageContent,
+  PageTitle,
+  Stack,
+  Typography,
+} from '@wso2/oxygen-ui';
+import { Plus, RefreshCw, ShieldUser } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -30,12 +17,12 @@ import { useActiveProject } from '../hooks/useActiveProject';
 import { useConfirmDialog } from '../components/useConfirmDialog';
 import BastionCreateDrawer, { type BastionCreateResult } from '../components/BastionCreateDrawer';
 import { EmptyState, ErrorState, LoadingState } from '../components/list/PageStates';
-import { RowActionsMenu } from '../components/list/RowActionsMenu';
-import { useListPageStyles } from '../components/list/useListPageStyles';
+import { RowActions } from '../components/list/RowActions';
 import SecretRevealBanner, { type Secret } from '../components/SecretRevealBanner';
 import StatusPill from '../components/StatusPill';
 import { useCan } from '../api/useCan';
 import { PermissionTooltip } from '../components/PermissionTooltip';
+import { useToast } from '../components/toast/useToast';
 import { listErrorMessage } from '../lib/apiError';
 import { fmtDate } from '../lib/date';
 
@@ -53,12 +40,10 @@ interface Bastion {
 }
 
 export default function BastionsListPage() {
-  const styles = useListPageStyles();
   const api = useApi();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
   const { can } = useCan(tenantId, ['compute/bastions/write'], projectId);
@@ -86,18 +71,10 @@ export default function BastionsListPage() {
       }
     },
     onSuccess: () => {
-      dispatchToast(
-        <Toast><ToastTitle>Delete requested — bastion will transition to DELETING</ToastTitle></Toast>,
-        { intent: 'success' }
-      );
+      toast.success('Delete requested — bastion will transition to DELETING');
       queryClient.invalidateQueries({ queryKey: ['bastions', tenantId, projectId] });
     },
-    onError: (e: Error) => {
-      dispatchToast(
-        <Toast><ToastTitle>Delete failed: {e.message}</ToastTitle></Toast>,
-        { intent: 'error' }
-      );
-    },
+    onError: (e: Error) => toast.error(`Delete failed: ${e.message}`),
   });
 
   const onDelete = async (b: Bastion) => {
@@ -151,132 +128,142 @@ export default function BastionsListPage() {
   const items = bastionsQuery.data ?? [];
   const count = items.length;
 
+  const createButton = (
+    <PermissionTooltip when={!canWrite} reason="You need write access in this project to create bastions">
+      <Button
+        variant="contained"
+        startIcon={<Plus size={18} />}
+        onClick={() => setDrawerOpen(true)}
+        disabled={!canWrite}
+      >
+        Create bastion
+      </Button>
+    </PermissionTooltip>
+  );
+
   return (
-    <div className={styles.root}>
-      <Toaster toasterId={toasterId} />
-      <div className={styles.header}>
-        <Title2>Bastions</Title2>
-        <Subtitle1 className={styles.subtitle}>
+    <PageContent>
+      <PageTitle>
+        <PageTitle.Header>Bastions</PageTitle.Header>
+        <PageTitle.SubHeader>
           {bastionsQuery.isLoading
             ? 'Loading…'
-            : `${count} bastion${count === 1 ? '' : 's'} in this tenant`}
-        </Subtitle1>
-        <Body1 className={styles.subtitle}>
+            : `${count} bastion${count === 1 ? '' : 's'} in this project`}
+        </PageTitle.SubHeader>
+        <PageTitle.SubHeader>
           A bastion is a small SSH jump-host VM that gives you a reachable entry point into
           a VPC. SSH to the bastion, then ProxyJump to VMs on the private subnet.
-        </Body1>
-      </div>
-
-      <div className={styles.cmdBar}>
-        <PermissionTooltip when={!canWrite} reason="You need write access on this tenant to create bastions">
+        </PageTitle.SubHeader>
+        <PageTitle.Actions>
           <Button
-            appearance="primary"
-            icon={<Add20Regular />}
-            onClick={() => setDrawerOpen(true)}
-            disabledFocusable={!canWrite}
+            variant="outlined"
+            startIcon={<RefreshCw size={18} />}
+            onClick={() => bastionsQuery.refetch()}
+            disabled={bastionsQuery.isFetching}
           >
-            Create bastion
+            Refresh
           </Button>
-        </PermissionTooltip>
-        <Button
-          appearance="subtle"
-          icon={<ArrowClockwise20Regular />}
-          onClick={() => bastionsQuery.refetch()}
-          disabled={bastionsQuery.isFetching}
-        >
-          Refresh
-        </Button>
-      </div>
+          {createButton}
+        </PageTitle.Actions>
+      </PageTitle>
 
-      {createdSecrets && (
-        <SecretRevealBanner
-          title={createdSecrets.title}
-          description="These are shown only once and cannot be recovered. Save them now."
-          secrets={createdSecrets.secrets}
-          onDismiss={() => setCreatedSecrets(null)}
-          onCopy={() => {}}
-        />
-      )}
+      <Stack spacing={3} sx={{ mt: 3 }}>
+        {createdSecrets && (
+          <SecretRevealBanner
+            title={createdSecrets.title}
+            description="These are shown only once and cannot be recovered. Save them now."
+            secrets={createdSecrets.secrets}
+            onDismiss={() => setCreatedSecrets(null)}
+            onCopy={(label) => toast.success(`${label} copied`)}
+          />
+        )}
 
-      <BastionCreateDrawer
-        open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
-        onCreated={onCreated}
-      />
+        {bastionsQuery.isLoading && <LoadingState label="Loading bastions…" />}
 
-      {bastionsQuery.isLoading && <LoadingState label="Loading bastions…" />}
+        {bastionsQuery.isError && !bastionsQuery.isLoading && (
+          <ErrorState message={listErrorMessage(bastionsQuery.error, 'bastions')} />
+        )}
 
-      {bastionsQuery.isError && !bastionsQuery.isLoading && (
-        <ErrorState
-          message={listErrorMessage(bastionsQuery.error, 'bastions')}
-        />
-      )}
+        {!bastionsQuery.isLoading && !bastionsQuery.isError && count === 0 && (
+          <EmptyState
+            icon={<ShieldUser />}
+            title="No bastions in this project yet"
+            description="A bastion is a small jump-host VM with a reachable IP. SSH to the bastion, then ProxyJump to VMs on the private subnet."
+            action={createButton}
+          />
+        )}
 
-      {!bastionsQuery.isLoading && !bastionsQuery.isError && count === 0 && (
-        <EmptyState
-          icon={<PersonShield24Regular />}
-          title={`No bastions in ${tenantId ?? 'this tenant'} yet`}
-          description="A bastion is a small jump-host VM with a reachable IP. SSH to the bastion, then ProxyJump to VMs on the private subnet."
-          action={
-            <PermissionTooltip when={!canWrite} reason="You need write access on this tenant to create bastions">
-              <Button
-                appearance="primary"
-                icon={<Add20Regular />}
-                onClick={() => setDrawerOpen(true)}
-                disabledFocusable={!canWrite}
-              >
-                Create bastion
-              </Button>
-            </PermissionTooltip>
-          }
-        />
-      )}
+        {!bastionsQuery.isLoading && !bastionsQuery.isError && count > 0 && (
+          <ListingTable.Container disablePaper>
+            <ListingTable variant="card" density="standard" aria-label="Bastions">
+              <ListingTable.Head>
+                <ListingTable.Row>
+                  <ListingTable.Cell>Name</ListingTable.Cell>
+                  <ListingTable.Cell>Status</ListingTable.Cell>
+                  <ListingTable.Cell>SSH endpoint</ListingTable.Cell>
+                  <ListingTable.Cell>Private IP</ListingTable.Cell>
+                  <ListingTable.Cell>Created</ListingTable.Cell>
+                  <ListingTable.Cell align="right">Actions</ListingTable.Cell>
+                </ListingTable.Row>
+              </ListingTable.Head>
+              <ListingTable.Body>
+                {items.map((b) => (
+                  <ListingTable.Row
+                    key={b.id}
+                    variant="card"
+                    hover
+                    sx={{ cursor: 'pointer' }}
+                    onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/bastions/${b.id}`)}
+                  >
+                    <ListingTable.Cell>
+                      <ListingTable.CellIcon
+                        icon={
+                          <Box sx={{ display: 'flex', color: 'text.secondary' }}>
+                            <ShieldUser size={20} />
+                          </Box>
+                        }
+                        primary={b.name}
+                        secondary={b.id}
+                      />
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <StatusPill status={b.status} />
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
+                        {b.mgmt_ip ?? '—'}
+                      </Typography>
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
+                        {b.internal_ip ?? '—'}
+                      </Typography>
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Typography variant="body2" color="text.secondary">
+                        {fmtDate(b.created_at)}
+                      </Typography>
+                    </ListingTable.Cell>
+                    <ListingTable.Cell align="right">
+                      <RowActions label={`Actions for ${b.name}`}>
+                        <MenuItem
+                          onClick={() => void onDelete(b)}
+                          disabled={!canWrite || deleteMutation.isPending || b.status === 'DELETING'}
+                          sx={{ color: 'error.main' }}
+                        >
+                          Delete
+                        </MenuItem>
+                      </RowActions>
+                    </ListingTable.Cell>
+                  </ListingTable.Row>
+                ))}
+              </ListingTable.Body>
+            </ListingTable>
+          </ListingTable.Container>
+        )}
+      </Stack>
 
-      {!bastionsQuery.isLoading && !bastionsQuery.isError && count > 0 && (
-        <Card className={styles.tableCard}>
-          <Table size="small" aria-label="Bastions">
-            <TableHeader>
-              <TableRow>
-                <TableHeaderCell>Name</TableHeaderCell>
-                <TableHeaderCell>Status</TableHeaderCell>
-                <TableHeaderCell>SSH endpoint</TableHeaderCell>
-                <TableHeaderCell>Private IP</TableHeaderCell>
-                <TableHeaderCell>Created</TableHeaderCell>
-                <TableHeaderCell style={{ width: 40 }}></TableHeaderCell>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((b) => (
-                <TableRow
-                  key={b.id}
-                  className={styles.rowClickable}
-                  onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/bastions/${b.id}`)}>
-                  <TableCell>
-                    <span className={styles.nameLink}>{b.name}</span>
-                    <div className={styles.tableMutedCell}>{b.id}</div>
-                  </TableCell>
-                  <TableCell>
-                    <StatusPill status={b.status} />
-                  </TableCell>
-                  <TableCell className={styles.tableMonoCell}>{b.mgmt_ip ?? '—'}</TableCell>
-                  <TableCell className={styles.tableMonoCell}>{b.internal_ip ?? '—'}</TableCell>
-                  <TableCell className={styles.tableMutedCell}>{fmtDate(b.created_at)}</TableCell>
-                  <TableCell>
-                    <RowActionsMenu>
-                      <MenuItem
-                        onClick={() => onDelete(b)}
-                        disabled={!canWrite || deleteMutation.isPending || b.status === 'DELETING'}
-                      >
-                        Delete
-                      </MenuItem>
-                    </RowActionsMenu>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Card>
-      )}
-    </div>
+      <BastionCreateDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} onCreated={onCreated} />
+    </PageContent>
   );
 }

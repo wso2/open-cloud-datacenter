@@ -1,46 +1,20 @@
 import {
-  Body1,
+  Box,
   Button,
-  Card,
+  Chip,
   Dialog,
   DialogActions,
-  DialogBody,
   DialogContent,
-  DialogSurface,
   DialogTitle,
-  DialogTrigger,
-  Dropdown,
-  Field,
-  Input,
-  Menu,
+  ListingTable,
   MenuItem,
-  MenuList,
-  MenuPopover,
-  MenuTrigger,
-  Option,
-  Subtitle1,
-  Table,
-  TableBody,
-  TableCell,
-  TableHeader,
-  TableHeaderCell,
-  TableRow,
-  Textarea,
-  Title2,
-  Toast,
-  ToastTitle,
-  Toaster,
-  makeStyles,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import {
-  Add20Regular,
-  ArrowClockwise20Regular,
-  Box24Regular,
-  MoreHorizontal20Regular,
-} from '@fluentui/react-icons';
+  PageContent,
+  PageTitle,
+  Stack,
+  TextField,
+  Typography,
+} from '@wso2/oxygen-ui';
+import { Box as BoxIcon, Plus, RefreshCw } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -48,30 +22,14 @@ import { useApi } from '../api/useApi';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { useConfirmDialog } from '../components/useConfirmDialog';
 import { EmptyState, ErrorState, LoadingState } from '../components/list/PageStates';
-import { useListPageStyles } from '../components/list/useListPageStyles';
+import { RowActions } from '../components/list/RowActions';
+import { SelectField } from '../components/form/SelectField';
 import SecretRevealBanner, { type Secret } from '../components/SecretRevealBanner';
 import { useCan } from '../api/useCan';
 import { PermissionTooltip } from '../components/PermissionTooltip';
+import { useToast } from '../components/toast/useToast';
 import { listErrorMessage } from '../lib/apiError';
 import { fmtDate } from '../lib/date';
-
-const usePageStyles = makeStyles({
-  rolePill: {
-    display: 'inline-block',
-    padding: `2px ${tokens.spacingHorizontalS}`,
-    borderRadius: tokens.borderRadiusCircular,
-    fontSize: tokens.fontSizeBase200,
-    fontWeight: tokens.fontWeightMedium,
-    textTransform: 'capitalize',
-    backgroundColor: tokens.colorNeutralBackground3,
-    color: tokens.colorNeutralForeground2,
-  },
-  dialogForm: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-  },
-});
 
 interface ServiceAccount {
   id: string;
@@ -86,13 +44,18 @@ interface CreateSAResponse extends ServiceAccount {
   token: string;
 }
 
+type Role = 'owner' | 'member' | 'viewer';
+
+const ROLE_OPTIONS: { value: Role; label: string }[] = [
+  { value: 'owner', label: 'Owner — full control' },
+  { value: 'member', label: 'Member — create + manage resources' },
+  { value: 'viewer', label: 'Viewer — read-only' },
+];
+
 export default function ServiceAccountsPage() {
-  const styles = useListPageStyles();
-  const pageStyles = usePageStyles();
   const api = useApi();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
   const { can } = useCan(tenantId, ['authorization/serviceAccounts/write'], projectId);
@@ -101,7 +64,7 @@ export default function ServiceAccountsPage() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState('');
-  const [role, setRole] = useState<'owner' | 'member' | 'viewer'>('member');
+  const [role, setRole] = useState<Role>('member');
   const [description, setDescription] = useState('');
   const [createdSecrets, setCreatedSecrets] = useState<{
     title: string;
@@ -162,9 +125,7 @@ export default function ServiceAccountsPage() {
       setRole('member');
       setDescription('');
     },
-    onError: (e: Error) => {
-      dispatchToast(<Toast><ToastTitle>Create failed: {e.message}</ToastTitle></Toast>, { intent: 'error' });
-    },
+    onError: (e: Error) => toast.error(`Create failed: ${e.message}`),
   });
 
   const deleteMutation = useMutation({
@@ -175,12 +136,10 @@ export default function ServiceAccountsPage() {
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
     },
     onSuccess: () => {
-      dispatchToast(<Toast><ToastTitle>Service account deleted</ToastTitle></Toast>, { intent: 'success' });
+      toast.success('Service account deleted');
       queryClient.invalidateQueries({ queryKey: ['service-accounts', tenantId, projectId] });
     },
-    onError: (e: Error) => {
-      dispatchToast(<Toast><ToastTitle>Delete failed: {e.message}</ToastTitle></Toast>, { intent: 'error' });
-    },
+    onError: (e: Error) => toast.error(`Delete failed: ${e.message}`),
   });
 
   const onDelete = async (sa: ServiceAccount) => {
@@ -199,191 +158,198 @@ export default function ServiceAccountsPage() {
   const count = sas.length;
 
   return (
-    <div className={styles.root}>
-      <Toaster toasterId={toasterId} />
-
-      <div className={styles.header}>
-        <Title2>Service accounts</Title2>
-        <Subtitle1 className={styles.subtitle}>
+    <PageContent>
+      <PageTitle>
+        <PageTitle.Header>Service accounts</PageTitle.Header>
+        <PageTitle.SubHeader>
           Tokens for automation (CI, scripts, terraform-provider). Each token authenticates as
           its own principal in tenant <strong>{tenantId}</strong>.
-        </Subtitle1>
-      </div>
-
-      <div className={styles.cmdBar}>
-        <PermissionTooltip when={!canWrite} reason="You need write access on this tenant to create service accounts">
+        </PageTitle.SubHeader>
+        <PageTitle.Actions>
           <Button
-            appearance="primary"
-            icon={<Add20Regular />}
-            onClick={() => setCreateOpen(true)}
-            disabledFocusable={!isOwner || !canWrite}
+            variant="outlined"
+            startIcon={<RefreshCw size={18} />}
+            onClick={() => sasQuery.refetch()}
+            disabled={sasQuery.isFetching}
           >
-            Create service account
+            Refresh
           </Button>
-        </PermissionTooltip>
-        <Button
-          appearance="subtle"
-          icon={<ArrowClockwise20Regular />}
-          onClick={() => sasQuery.refetch()}
-          disabled={sasQuery.isFetching}
-        >
-          Refresh
-        </Button>
-      </div>
+          <PermissionTooltip when={!canWrite} reason="You need write access in this project to create service accounts">
+            <Button
+              variant="contained"
+              startIcon={<Plus size={18} />}
+              onClick={() => setCreateOpen(true)}
+              disabled={!isOwner || !canWrite}
+            >
+              Create service account
+            </Button>
+          </PermissionTooltip>
+        </PageTitle.Actions>
+      </PageTitle>
 
-      {createdSecrets && (
-        <SecretRevealBanner
-          title={createdSecrets.title}
-          description="Save this token now — it cannot be retrieved later. Delete and recreate the service account if you lose it."
-          secrets={createdSecrets.secrets}
-          onDismiss={() => setCreatedSecrets(null)}
-          onCopy={() => {}}
-        />
-      )}
+      <Stack spacing={3} sx={{ mt: 3 }}>
+        {createdSecrets && (
+          <SecretRevealBanner
+            title={createdSecrets.title}
+            description="Save this token now — it cannot be retrieved later. Delete and recreate the service account if you lose it."
+            secrets={createdSecrets.secrets}
+            onDismiss={() => setCreatedSecrets(null)}
+            onCopy={(label) => toast.success(`${label} copied`)}
+          />
+        )}
 
-      {sasQuery.isLoading && <LoadingState label="Loading service accounts…" />}
+        {sasQuery.isLoading && <LoadingState label="Loading service accounts…" />}
 
-      {sasQuery.isError && !sasQuery.isLoading && (
-        <ErrorState
-          message={listErrorMessage(sasQuery.error, 'service accounts')}
-        />
-      )}
+        {sasQuery.isError && !sasQuery.isLoading && (
+          <ErrorState message={listErrorMessage(sasQuery.error, 'service accounts')} />
+        )}
 
-      {!sasQuery.isLoading && !sasQuery.isError && count === 0 && (
-        <EmptyState
-          icon={<Box24Regular />}
-          title={`No service accounts in ${tenantId ?? 'this tenant'} yet`}
-          description="Service accounts are non-human principals for automation — one per CI pipeline, Terraform workspace, or script that calls dc-api."
-          action={
-            isOwner ? (
-              <PermissionTooltip when={!canWrite} reason="You need write access on this tenant to create service accounts">
-                <Button
-                  appearance="primary"
-                  icon={<Add20Regular />}
-                  onClick={() => setCreateOpen(true)}
-                  disabledFocusable={!canWrite}
-                >
-                  Create service account
-                </Button>
-              </PermissionTooltip>
-            ) : undefined
-          }
-          hint={
-            !isOwner
-              ? 'Owner role required to create service accounts. Contact the tenant owner.'
-              : undefined
-          }
-        />
-      )}
-
-      {!sasQuery.isLoading && !sasQuery.isError && count > 0 && (
-        <Card className={styles.tableCard}>
-          <Table size="small" aria-label="Service accounts">
-            <TableHeader>
-              <TableRow>
-                <TableHeaderCell>Name</TableHeaderCell>
-                <TableHeaderCell>Role</TableHeaderCell>
-                <TableHeaderCell>Description</TableHeaderCell>
-                <TableHeaderCell>Created</TableHeaderCell>
-                <TableHeaderCell>Last used</TableHeaderCell>
-                <TableHeaderCell style={{ width: 40 }}></TableHeaderCell>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {sas.map((sa) => (
-                <TableRow key={sa.id}>
-                  <TableCell>
-                    <Body1 style={{ fontWeight: 600 }}>{sa.name}</Body1>
-                    <div className={styles.tableMutedCell}>{sa.id}</div>
-                  </TableCell>
-                  <TableCell><span className={pageStyles.rolePill}>{sa.role}</span></TableCell>
-                  <TableCell className={styles.tableMutedCell}>{sa.description ?? '—'}</TableCell>
-                  <TableCell className={styles.tableMutedCell}>{fmtDate(sa.created_at)}</TableCell>
-                  <TableCell className={styles.tableMutedCell}>
-                    {sa.last_used ? fmtDate(sa.last_used) : 'Never'}
-                  </TableCell>
-                  <TableCell>
-                    {isOwner && (
-                      <Menu>
-                        <MenuTrigger disableButtonEnhancement>
-                          <Button appearance="subtle" icon={<MoreHorizontal20Regular />} aria-label="Actions" />
-                        </MenuTrigger>
-                        <MenuPopover>
-                          <MenuList>
-                            <MenuItem onClick={() => onDelete(sa)} disabled={!canWrite || deleteMutation.isPending}>
-                              Delete
-                            </MenuItem>
-                          </MenuList>
-                        </MenuPopover>
-                      </Menu>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Card>
-      )}
-
-      <Dialog open={createOpen} onOpenChange={(_, d) => setCreateOpen(d.open)}>
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>Create service account</DialogTitle>
-            <DialogContent>
-              <div className={pageStyles.dialogForm}>
-                <Field
-                  label="Name"
-                  required
-                  hint="Lowercase, alphanumeric + hyphens. Unique within the tenant."
-                  validationState={name && !nameValid ? 'error' : 'none'}
-                  validationMessage={
-                    name && !nameValid ? 'Must match [a-z0-9][a-z0-9-]*[a-z0-9].' : undefined
-                  }
-                >
-                  <Input
-                    value={name}
-                    onChange={(_, d) => setName(d.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
-                    placeholder="e.g. ci-deploy"
-                  />
-                </Field>
-                <Field label="Role" required>
-                  <Dropdown
-                    value={role}
-                    selectedOptions={[role]}
-                    onOptionSelect={(_, d) =>
-                      setRole((d.optionValue as 'owner' | 'member' | 'viewer') ?? 'member')
-                    }
+        {!sasQuery.isLoading && !sasQuery.isError && count === 0 && (
+          <EmptyState
+            icon={<BoxIcon />}
+            title="No service accounts in this project yet"
+            description="Service accounts are non-human principals for automation — one per CI pipeline, Terraform workspace, or script that calls dc-api."
+            action={
+              isOwner ? (
+                <PermissionTooltip when={!canWrite} reason="You need write access in this project to create service accounts">
+                  <Button
+                    variant="contained"
+                    startIcon={<Plus size={18} />}
+                    onClick={() => setCreateOpen(true)}
+                    disabled={!canWrite}
                   >
-                    <Option value="owner" text="Owner">Owner — full control</Option>
-                    <Option value="member" text="Member">Member — create + manage resources</Option>
-                    <Option value="viewer" text="Viewer">Viewer — read-only</Option>
-                  </Dropdown>
-                </Field>
-                <Field label="Description" hint="Optional. What this account is used for.">
-                  <Textarea
-                    value={description}
-                    onChange={(_, d) => setDescription(d.value)}
-                    placeholder="GitHub Actions deploy pipeline"
-                    rows={2}
-                  />
-                </Field>
-              </div>
-            </DialogContent>
-            <DialogActions>
-              <DialogTrigger disableButtonEnhancement>
-                <Button appearance="subtle" disabled={createMutation.isPending}>Cancel</Button>
-              </DialogTrigger>
-              <Button
-                appearance="primary"
-                onClick={() => createMutation.mutate()}
-                disabled={!nameValid || createMutation.isPending}
-              >
-                {createMutation.isPending ? 'Creating…' : 'Create'}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
+                    Create service account
+                  </Button>
+                </PermissionTooltip>
+              ) : undefined
+            }
+            hint={
+              !isOwner
+                ? 'Owner role required to create service accounts. Contact the tenant owner.'
+                : undefined
+            }
+          />
+        )}
+
+        {!sasQuery.isLoading && !sasQuery.isError && count > 0 && (
+          <ListingTable.Container disablePaper>
+            <ListingTable variant="card" density="standard" aria-label="Service accounts">
+              <ListingTable.Head>
+                <ListingTable.Row>
+                  <ListingTable.Cell>Name</ListingTable.Cell>
+                  <ListingTable.Cell>Role</ListingTable.Cell>
+                  <ListingTable.Cell>Description</ListingTable.Cell>
+                  <ListingTable.Cell>Created</ListingTable.Cell>
+                  <ListingTable.Cell>Last used</ListingTable.Cell>
+                  <ListingTable.Cell align="right">Actions</ListingTable.Cell>
+                </ListingTable.Row>
+              </ListingTable.Head>
+              <ListingTable.Body>
+                {sas.map((sa) => (
+                  <ListingTable.Row key={sa.id} variant="card">
+                    <ListingTable.Cell>
+                      <ListingTable.CellIcon
+                        icon={
+                          <Box sx={{ display: 'flex', color: 'text.secondary' }}>
+                            <BoxIcon size={20} />
+                          </Box>
+                        }
+                        primary={sa.name}
+                        secondary={sa.id}
+                      />
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Chip size="small" label={sa.role} sx={{ textTransform: 'capitalize' }} />
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Typography variant="body2" color="text.secondary">
+                        {sa.description ?? '—'}
+                      </Typography>
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Typography variant="body2" color="text.secondary">
+                        {fmtDate(sa.created_at)}
+                      </Typography>
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Typography variant="body2" color="text.secondary">
+                        {sa.last_used ? fmtDate(sa.last_used) : 'Never'}
+                      </Typography>
+                    </ListingTable.Cell>
+                    <ListingTable.Cell align="right">
+                      {isOwner && (
+                        <RowActions label={`Actions for ${sa.name}`}>
+                          <MenuItem
+                            onClick={() => void onDelete(sa)}
+                            disabled={!canWrite || deleteMutation.isPending}
+                            sx={{ color: 'error.main' }}
+                          >
+                            Delete
+                          </MenuItem>
+                        </RowActions>
+                      )}
+                    </ListingTable.Cell>
+                  </ListingTable.Row>
+                ))}
+              </ListingTable.Body>
+            </ListingTable>
+          </ListingTable.Container>
+        )}
+      </Stack>
+
+      <Dialog open={createOpen} onClose={() => setCreateOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>Create service account</DialogTitle>
+        <DialogContent>
+          <Stack spacing={3}>
+            <TextField
+              label="Name"
+              labelPlacement="top"
+              required
+              fullWidth
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+              placeholder="e.g. ci-deploy"
+              error={Boolean(name) && !nameValid}
+              helperText={
+                name && !nameValid
+                  ? 'Must match [a-z0-9][a-z0-9-]*[a-z0-9].'
+                  : 'Lowercase, alphanumeric + hyphens. Unique within the tenant.'
+              }
+            />
+            <SelectField
+              label="Role"
+              required
+              value={role}
+              options={ROLE_OPTIONS}
+              onChange={(v) => setRole(v as Role)}
+            />
+            <TextField
+              label="Description"
+              labelPlacement="top"
+              fullWidth
+              multiline
+              minRows={2}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="GitHub Actions deploy pipeline"
+              helperText="Optional. What this account is used for."
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button variant="outlined" onClick={() => setCreateOpen(false)} disabled={createMutation.isPending}>
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            onClick={() => createMutation.mutate()}
+            disabled={!nameValid || createMutation.isPending}
+          >
+            {createMutation.isPending ? 'Creating…' : 'Create'}
+          </Button>
+        </DialogActions>
       </Dialog>
-    </div>
+    </PageContent>
   );
 }

@@ -87,7 +87,7 @@ export function buildRouter() {
                 { path: 'members', element: <MembersPage /> },
                 { path: 'iam', element: <MembersPage /> },
                 { path: 'images', element: <ImagesPage /> },
-                { path: 'keys', element: <PlaceholderPage title="SSH keys" subtitle="Coming in a later chunk" /> },
+                { path: 'keys', element: <PlaceholderPage title="SSH keys" subtitle="Not available yet" /> },
 
                 // Project-scoped pages
                 {

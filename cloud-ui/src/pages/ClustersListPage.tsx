@@ -1,28 +1,15 @@
 import {
+  Alert,
+  Box,
   Button,
-  Card,
+  ListingTable,
   MenuItem,
-  Subtitle1,
-  Table,
-  TableBody,
-  TableCell,
-  TableHeader,
-  TableHeaderCell,
-  TableRow,
-  Title2,
-  Toast,
-  ToastTitle,
-  Toaster,
-  makeStyles,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import {
-  Add20Regular,
-  ArrowClockwise20Regular,
-  CloudCube24Regular,
-} from '@fluentui/react-icons';
+  PageContent,
+  PageTitle,
+  Stack,
+  Typography,
+} from '@wso2/oxygen-ui';
+import { Container, Plus, RefreshCw } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -33,24 +20,13 @@ import ClusterCreateDrawer, {
   type ClusterCreateResult,
 } from '../components/ClusterCreateDrawer';
 import { EmptyState, ErrorState, LoadingState } from '../components/list/PageStates';
-import { RowActionsMenu } from '../components/list/RowActionsMenu';
-import { useListPageStyles } from '../components/list/useListPageStyles';
+import { RowActions } from '../components/list/RowActions';
 import StatusPill from '../components/StatusPill';
 import { useCan } from '../api/useCan';
 import { PermissionTooltip } from '../components/PermissionTooltip';
+import { useToast } from '../components/toast/useToast';
 import { listErrorMessage } from '../lib/apiError';
 import { fmtDate } from '../lib/date';
-
-const usePageStyles = makeStyles({
-  notice: {
-    backgroundColor: tokens.colorBrandBackground2,
-    color: tokens.colorBrandForeground1,
-    border: `1px solid ${tokens.colorBrandStroke2}`,
-    borderRadius: tokens.borderRadiusMedium,
-    padding: tokens.spacingHorizontalL,
-    fontSize: tokens.fontSizeBase200,
-  },
-});
 
 interface NodePool {
   name: string;
@@ -85,13 +61,10 @@ function workerSummary(workerPoolCount: number, totalNodeCount: number, sysCount
 }
 
 export default function ClustersListPage() {
-  const styles = useListPageStyles();
-  const pageStyles = usePageStyles();
   const api = useApi();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
   const { can } = useCan(tenantId, ['compute/clusters/write'], projectId);
@@ -119,20 +92,10 @@ export default function ClustersListPage() {
       }
     },
     onSuccess: () => {
-      dispatchToast(
-        <Toast>
-          <ToastTitle>Delete requested — cluster will transition to DELETING</ToastTitle>
-        </Toast>,
-        { intent: 'success' },
-      );
+      toast.success('Delete requested — cluster will transition to DELETING');
       queryClient.invalidateQueries({ queryKey: ['clusters', tenantId, projectId] });
     },
-    onError: (e: Error) => {
-      dispatchToast(
-        <Toast><ToastTitle>Delete failed: {e.message}</ToastTitle></Toast>,
-        { intent: 'error' },
-      );
-    },
+    onError: (e: Error) => toast.error(`Delete failed: ${e.message}`),
   });
 
   const onDelete = async (c: Cluster) => {
@@ -170,156 +133,161 @@ export default function ClustersListPage() {
   const clusters = clustersQuery.data ?? [];
   const count = clusters.length;
 
+  const createButton = (
+    <PermissionTooltip when={!canWrite} reason="You need write access in this project to create clusters">
+      <Button
+        variant="contained"
+        startIcon={<Plus size={18} />}
+        onClick={() => setDrawerOpen(true)}
+        disabled={!canWrite}
+      >
+        Create cluster
+      </Button>
+    </PermissionTooltip>
+  );
+
   return (
-    <div className={styles.root}>
-      <Toaster toasterId={toasterId} />
-      <div className={styles.header}>
-        <Title2>Clusters</Title2>
-        <Subtitle1 className={styles.subtitle}>
+    <PageContent>
+      <PageTitle>
+        <PageTitle.Header>Clusters</PageTitle.Header>
+        <PageTitle.SubHeader>
           {clustersQuery.isLoading
             ? 'Loading…'
             : `${count} Kubernetes cluster${count === 1 ? '' : 's'} in this project`}
-        </Subtitle1>
-      </div>
-
-      <div className={styles.cmdBar}>
-        <PermissionTooltip when={!canWrite} reason="You need write access on this tenant to create clusters">
+        </PageTitle.SubHeader>
+        <PageTitle.Actions>
           <Button
-            appearance="primary"
-            icon={<Add20Regular />}
-            onClick={() => setDrawerOpen(true)}
-            disabledFocusable={!canWrite}
+            variant="outlined"
+            startIcon={<RefreshCw size={18} />}
+            onClick={() => clustersQuery.refetch()}
+            disabled={clustersQuery.isFetching}
           >
-            Create cluster
+            Refresh
           </Button>
-        </PermissionTooltip>
-        <Button
-          appearance="subtle"
-          icon={<ArrowClockwise20Regular />}
-          onClick={() => clustersQuery.refetch()}
-          disabled={clustersQuery.isFetching}
-        >
-          Refresh
-        </Button>
-      </div>
+          {createButton}
+        </PageTitle.Actions>
+      </PageTitle>
 
-      {created && (
-        <div className={pageStyles.notice}>
-          Cluster <strong>{created.clusterName}</strong> is provisioning. Once it&apos;s Active,
-          add worker pools and download the kubeconfig from the cluster&apos;s detail page.{' '}
-          <Button
-            appearance="transparent"
-            size="small"
-            onClick={() =>
-              navigate(
-                `/tenants/${tenantId}/projects/${projectId}/clusters/${created.clusterId}`,
-              )
-            }
-          >
-            View cluster
-          </Button>{' '}
-          <Button appearance="transparent" size="small" onClick={() => setCreated(null)}>
-            Dismiss
-          </Button>
-        </div>
-      )}
-
-      <ClusterCreateDrawer
-        open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
-        onCreated={(r) => setCreated(r)}
-      />
-
-      {clustersQuery.isLoading && <LoadingState label="Loading clusters…" />}
-
-      {clustersQuery.isError && !clustersQuery.isLoading && (
-        <ErrorState
-          message={listErrorMessage(clustersQuery.error, 'clusters')}
-        />
-      )}
-
-      {!clustersQuery.isLoading && !clustersQuery.isError && count === 0 && (
-        <EmptyState
-          icon={<CloudCube24Regular />}
-          title={`No Kubernetes clusters in ${projectId ?? 'this project'} yet`}
-          description="Provision a fully managed RKE2 cluster. Configure the system pool at creation time — worker pools can be added once the cluster is Active."
-          action={
-            <PermissionTooltip when={!canWrite} reason="You need write access on this tenant to create clusters">
-              <Button
-                appearance="primary"
-                icon={<Add20Regular />}
-                onClick={() => setDrawerOpen(true)}
-                disabledFocusable={!canWrite}
-              >
-                Create cluster
-              </Button>
-            </PermissionTooltip>
-          }
-        />
-      )}
-
-      {!clustersQuery.isLoading && !clustersQuery.isError && count > 0 && (
-        <Card className={styles.tableCard}>
-          <Table size="small" aria-label="Clusters">
-            <TableHeader>
-              <TableRow>
-                <TableHeaderCell>Name</TableHeaderCell>
-                <TableHeaderCell>Status</TableHeaderCell>
-                <TableHeaderCell>System pool</TableHeaderCell>
-                <TableHeaderCell>Workers</TableHeaderCell>
-                <TableHeaderCell>Total nodes</TableHeaderCell>
-                <TableHeaderCell>Created</TableHeaderCell>
-                <TableHeaderCell style={{ width: 40 }}></TableHeaderCell>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {clusters.map((c) => (
-                <TableRow
-                  key={c.id}
-                  className={styles.rowClickable}
+      <Stack spacing={3} sx={{ mt: 3 }}>
+        {created && (
+          <Alert
+            severity="info"
+            action={
+              <Stack direction="row" spacing={1}>
+                <Button
+                  color="inherit"
+                  size="small"
                   onClick={() =>
                     navigate(
-                      `/tenants/${tenantId}/projects/${projectId}/clusters/${c.id}`,
+                      `/tenants/${tenantId}/projects/${projectId}/clusters/${created.clusterId}`,
                     )
                   }
                 >
-                  <TableCell>
-                    <span className={styles.nameLink}>{c.name}</span>
-                    <div className={styles.tableMutedCell}>{c.id}</div>
-                  </TableCell>
-                  <TableCell>
-                    <StatusPill status={c.status} />
-                  </TableCell>
-                  <TableCell className={styles.tableMutedCell}>
-                    {systemPoolSummary(c.system_pool)}
-                  </TableCell>
-                  <TableCell className={styles.tableMutedCell}>
-                    {workerSummary(c.worker_pool_count, c.total_node_count, c.system_pool?.count ?? 0)}
-                  </TableCell>
-                  <TableCell className={styles.tableMutedCell}>
-                    {c.total_node_count}
-                  </TableCell>
-                  <TableCell className={styles.tableMutedCell}>
-                    {fmtDate(c.created_at)}
-                  </TableCell>
-                  <TableCell>
-                    <RowActionsMenu>
-                      <MenuItem
-                        onClick={() => onDelete(c)}
-                        disabled={
-                          !canWrite || deleteMutation.isPending || c.status === 'DELETING'
+                  View cluster
+                </Button>
+                <Button color="inherit" size="small" onClick={() => setCreated(null)}>
+                  Dismiss
+                </Button>
+              </Stack>
+            }
+          >
+            Cluster <strong>{created.clusterName}</strong> is provisioning. Once it&apos;s Active,
+            add worker pools and download the kubeconfig from the cluster&apos;s detail page.
+          </Alert>
+        )}
+
+        {clustersQuery.isLoading && <LoadingState label="Loading clusters…" />}
+
+        {clustersQuery.isError && !clustersQuery.isLoading && (
+          <ErrorState message={listErrorMessage(clustersQuery.error, 'clusters')} />
+        )}
+
+        {!clustersQuery.isLoading && !clustersQuery.isError && count === 0 && (
+          <EmptyState
+            icon={<Container />}
+            title={`No Kubernetes clusters in ${projectId ?? 'this project'} yet`}
+            description="Provision a fully managed RKE2 cluster. Configure the system pool at creation time — worker pools can be added once the cluster is Active."
+            action={createButton}
+          />
+        )}
+
+        {!clustersQuery.isLoading && !clustersQuery.isError && count > 0 && (
+          <ListingTable.Container disablePaper>
+            <ListingTable variant="card" density="standard" aria-label="Clusters">
+              <ListingTable.Head>
+                <ListingTable.Row>
+                  <ListingTable.Cell>Name</ListingTable.Cell>
+                  <ListingTable.Cell>Status</ListingTable.Cell>
+                  <ListingTable.Cell>System pool</ListingTable.Cell>
+                  <ListingTable.Cell>Workers</ListingTable.Cell>
+                  <ListingTable.Cell>Total nodes</ListingTable.Cell>
+                  <ListingTable.Cell>Created</ListingTable.Cell>
+                  <ListingTable.Cell align="right">Actions</ListingTable.Cell>
+                </ListingTable.Row>
+              </ListingTable.Head>
+              <ListingTable.Body>
+                {clusters.map((c) => (
+                  <ListingTable.Row
+                    key={c.id}
+                    variant="card"
+                    hover
+                    sx={{ cursor: 'pointer' }}
+                    onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/clusters/${c.id}`)}
+                  >
+                    <ListingTable.Cell>
+                      <ListingTable.CellIcon
+                        icon={
+                          <Box sx={{ display: 'flex', color: 'text.secondary' }}>
+                            <Container size={20} />
+                          </Box>
                         }
-                      >
-                        Delete
-                      </MenuItem>
-                    </RowActionsMenu>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Card>
-      )}
-    </div>
+                        primary={c.name}
+                        secondary={c.id}
+                      />
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <StatusPill status={c.status} />
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Typography variant="body2" color="text.secondary">
+                        {systemPoolSummary(c.system_pool)}
+                      </Typography>
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Typography variant="body2" color="text.secondary">
+                        {workerSummary(c.worker_pool_count, c.total_node_count, c.system_pool?.count ?? 0)}
+                      </Typography>
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Typography variant="body2" color="text.secondary">
+                        {c.total_node_count}
+                      </Typography>
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Typography variant="body2" color="text.secondary">
+                        {fmtDate(c.created_at)}
+                      </Typography>
+                    </ListingTable.Cell>
+                    <ListingTable.Cell align="right">
+                      <RowActions label={`Actions for ${c.name}`}>
+                        <MenuItem
+                          onClick={() => void onDelete(c)}
+                          disabled={!canWrite || deleteMutation.isPending || c.status === 'DELETING'}
+                          sx={{ color: 'error.main' }}
+                        >
+                          Delete
+                        </MenuItem>
+                      </RowActions>
+                    </ListingTable.Cell>
+                  </ListingTable.Row>
+                ))}
+              </ListingTable.Body>
+            </ListingTable>
+          </ListingTable.Container>
+        )}
+      </Stack>
+
+      <ClusterCreateDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} onCreated={(r) => setCreated(r)} />
+    </PageContent>
   );
 }

@@ -1,45 +1,28 @@
 import {
+  Box,
   Button,
-  Card,
-  Menu,
+  Link,
+  ListingTable,
   MenuItem,
-  MenuList,
-  MenuPopover,
-  MenuTrigger,
-  Subtitle1,
-  Table,
-  TableBody,
-  TableCell,
-  TableHeader,
-  TableHeaderCell,
-  TableRow,
-  Title2,
-  Toast,
-  ToastTitle,
-  Toaster,
-  makeStyles,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import {
-  Add20Regular,
-  ArrowClockwise20Regular,
-  Database24Regular,
-  MoreHorizontal20Regular,
-} from '@fluentui/react-icons';
+  PageContent,
+  PageTitle,
+  Stack,
+  Typography,
+} from '@wso2/oxygen-ui';
+import { Database as DatabaseIcon, Plus, RefreshCw } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import { useApi } from '../api/useApi';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { useConfirmDialog } from '../components/useConfirmDialog';
 import DatabaseCreateDrawer, { type DatabaseCreated } from '../components/DatabaseCreateDrawer';
 import StatusPill from '../components/StatusPill';
 import { EmptyState, ErrorState, LoadingState } from '../components/list/PageStates';
-import { useListPageStyles } from '../components/list/useListPageStyles';
+import { RowActions } from '../components/list/RowActions';
 import { useCan } from '../api/useCan';
 import { PermissionTooltip } from '../components/PermissionTooltip';
+import { useToast } from '../components/toast/useToast';
 import { listErrorMessage } from '../lib/apiError';
 import { fmtDate } from '../lib/date';
 
@@ -57,22 +40,10 @@ interface Database {
   created_at: string;
 }
 
-const usePageStyles = makeStyles({
-  nameLink: {
-    color: tokens.colorBrandForeground1,
-    textDecoration: 'none',
-    fontWeight: 600,
-    '&:hover': { textDecoration: 'underline' },
-  },
-});
-
 export default function DatabasesListPage() {
-  const styles = useListPageStyles();
-  const pageStyles = usePageStyles();
   const api = useApi();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
   const { can } = useCan(tenantId, ['database/servers/write'], projectId);
@@ -111,18 +82,10 @@ export default function DatabasesListPage() {
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
     },
     onSuccess: () => {
-      dispatchToast(
-        <Toast><ToastTitle>Database deletion started</ToastTitle></Toast>,
-        { intent: 'success' },
-      );
+      toast.success('Database deletion started');
       queryClient.invalidateQueries({ queryKey: ['databases', tenantId, projectId] });
     },
-    onError: (e: Error) => {
-      dispatchToast(
-        <Toast><ToastTitle>Delete failed: {e.message}</ToastTitle></Toast>,
-        { intent: 'error' },
-      );
-    },
+    onError: (e: Error) => toast.error(`Delete failed: ${e.message}`),
   });
 
   const onDelete = async (db: Database) => {
@@ -138,148 +101,146 @@ export default function DatabasesListPage() {
   };
 
   const onCreated = (db: DatabaseCreated) => {
-    dispatchToast(
-      <Toast>
-        <ToastTitle>Database "{db.name}" created — provisioning in background…</ToastTitle>
-      </Toast>,
-      { intent: 'success' },
-    );
+    toast.success(`Database "${db.name}" created — provisioning in background…`);
     navigate(`${db.id}`);
   };
 
   const dbs = dbsQuery.data ?? [];
   const count = dbs.length;
 
+  const createButton = (
+    <PermissionTooltip when={!canWrite} reason="You need write access in this project to create databases">
+      <Button
+        variant="contained"
+        startIcon={<Plus size={18} />}
+        onClick={() => setCreateOpen(true)}
+        disabled={!canWrite}
+      >
+        Create database
+      </Button>
+    </PermissionTooltip>
+  );
+
   return (
-    <div className={styles.root}>
-      <Toaster toasterId={toasterId} />
-
-      <div className={styles.header}>
-        <Title2>Databases</Title2>
-        <Subtitle1 className={styles.subtitle}>
+    <PageContent>
+      <PageTitle>
+        <PageTitle.Header>Databases</PageTitle.Header>
+        <PageTitle.SubHeader>
           Managed PostgreSQL databases. Each database runs as a dedicated VM provisioned by the dbaas controller.
-        </Subtitle1>
-      </div>
-
-      <div className={styles.cmdBar}>
-        <PermissionTooltip when={!canWrite} reason="You need write access on this tenant to create databases">
+        </PageTitle.SubHeader>
+        <PageTitle.Actions>
           <Button
-            appearance="primary"
-            icon={<Add20Regular />}
-            onClick={() => setCreateOpen(true)}
-            disabledFocusable={!canWrite}
+            variant="outlined"
+            startIcon={<RefreshCw size={18} />}
+            onClick={() => dbsQuery.refetch()}
+            disabled={dbsQuery.isFetching}
           >
-            Create database
+            Refresh
           </Button>
-        </PermissionTooltip>
-        <Button
-          appearance="subtle"
-          icon={<ArrowClockwise20Regular />}
-          onClick={() => dbsQuery.refetch()}
-          disabled={dbsQuery.isFetching}
-        >
-          Refresh
-        </Button>
-      </div>
+          {createButton}
+        </PageTitle.Actions>
+      </PageTitle>
 
-      {dbsQuery.isLoading && <LoadingState label="Loading databases…" />}
+      <Stack spacing={3} sx={{ mt: 3 }}>
+        {dbsQuery.isLoading && <LoadingState label="Loading databases…" />}
 
-      {dbsQuery.isError && !dbsQuery.isLoading && (
-        <ErrorState
-          message={listErrorMessage(dbsQuery.error, 'databases')}
-        />
-      )}
+        {dbsQuery.isError && !dbsQuery.isLoading && (
+          <ErrorState message={listErrorMessage(dbsQuery.error, 'databases')} />
+        )}
 
-      {!dbsQuery.isLoading && !dbsQuery.isError && count === 0 && (
-        <EmptyState
-          icon={<Database24Regular />}
-          title="No databases in this project yet"
-          description="A managed database gives your workloads a dedicated PostgreSQL instance. Credentials are provisioned by the controller and shown once on first retrieval."
-          action={
-            <PermissionTooltip when={!canWrite} reason="You need write access on this tenant to create databases">
-              <Button
-                appearance="primary"
-                icon={<Add20Regular />}
-                onClick={() => setCreateOpen(true)}
-                disabledFocusable={!canWrite}
-              >
-                Create database
-              </Button>
-            </PermissionTooltip>
-          }
-        />
-      )}
+        {!dbsQuery.isLoading && !dbsQuery.isError && count === 0 && (
+          <EmptyState
+            icon={<DatabaseIcon />}
+            title="No databases in this project yet"
+            description="A managed database gives your workloads a dedicated PostgreSQL instance. Credentials are provisioned by the controller and shown once on first retrieval."
+            action={createButton}
+          />
+        )}
 
-      {!dbsQuery.isLoading && !dbsQuery.isError && count > 0 && (
-        <Card className={styles.tableCard}>
-          <Table size="small" aria-label="Databases">
-            <TableHeader>
-              <TableRow>
-                <TableHeaderCell>Name</TableHeaderCell>
-                <TableHeaderCell>Status</TableHeaderCell>
-                <TableHeaderCell>Engine</TableHeaderCell>
-                <TableHeaderCell>Instance class</TableHeaderCell>
-                <TableHeaderCell>Storage</TableHeaderCell>
-                <TableHeaderCell>Endpoint</TableHeaderCell>
-                <TableHeaderCell>Created</TableHeaderCell>
-                <TableHeaderCell style={{ width: 40 }}></TableHeaderCell>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {dbs.map((db) => (
-                <TableRow key={db.id}>
-                  <TableCell>
-                    <Link to={`${db.id}`} className={pageStyles.nameLink}>
-                      {db.name}
-                    </Link>
-                    <div className={styles.tableMutedCell}>{db.id}</div>
-                  </TableCell>
-                  <TableCell><StatusPill status={db.status} /></TableCell>
-                  <TableCell className={styles.tableMutedCell}>
-                    {db.engine}{db.engine_version ? ` ${db.engine_version}` : ''}
-                  </TableCell>
-                  <TableCell className={styles.tableMutedCell}>{db.instance_class}</TableCell>
-                  <TableCell className={styles.tableMutedCell}>{db.allocated_storage_gb} GB</TableCell>
-                  <TableCell className={styles.tableMutedCell}>
-                    {db.endpoint_address && db.endpoint_port
-                      ? `${db.endpoint_address}:${db.endpoint_port}`
-                      : '—'}
-                  </TableCell>
-                  <TableCell className={styles.tableMutedCell}>{fmtDate(db.created_at)}</TableCell>
-                  <TableCell>
-                    <Menu>
-                      <MenuTrigger disableButtonEnhancement>
-                        <Button
-                          appearance="subtle"
-                          icon={<MoreHorizontal20Regular />}
-                          aria-label="Actions"
-                        />
-                      </MenuTrigger>
-                      <MenuPopover>
-                        <MenuList>
-                          <MenuItem onClick={() => navigate(`${db.id}`)}>Open</MenuItem>
-                          <MenuItem
-                            onClick={() => onDelete(db)}
-                            disabled={!canWrite || deleteMutation.isPending || db.status === 'DELETING'}
-                          >
-                            Delete
-                          </MenuItem>
-                        </MenuList>
-                      </MenuPopover>
-                    </Menu>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Card>
-      )}
+        {!dbsQuery.isLoading && !dbsQuery.isError && count > 0 && (
+          <ListingTable.Container disablePaper>
+            <ListingTable variant="card" density="standard" aria-label="Databases">
+              <ListingTable.Head>
+                <ListingTable.Row>
+                  <ListingTable.Cell>Name</ListingTable.Cell>
+                  <ListingTable.Cell>Status</ListingTable.Cell>
+                  <ListingTable.Cell>Engine</ListingTable.Cell>
+                  <ListingTable.Cell>Instance class</ListingTable.Cell>
+                  <ListingTable.Cell>Storage</ListingTable.Cell>
+                  <ListingTable.Cell>Endpoint</ListingTable.Cell>
+                  <ListingTable.Cell>Created</ListingTable.Cell>
+                  <ListingTable.Cell align="right">Actions</ListingTable.Cell>
+                </ListingTable.Row>
+              </ListingTable.Head>
+              <ListingTable.Body>
+                {dbs.map((db) => (
+                  <ListingTable.Row key={db.id} variant="card">
+                    <ListingTable.Cell>
+                      <ListingTable.CellIcon
+                        icon={
+                          <Box sx={{ display: 'flex', color: 'text.secondary' }}>
+                            <DatabaseIcon size={20} />
+                          </Box>
+                        }
+                        primary={
+                          <Link component={RouterLink} to={`${db.id}`} underline="hover" sx={{ fontWeight: 600 }}>
+                            {db.name}
+                          </Link>
+                        }
+                        secondary={db.id}
+                      />
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <StatusPill status={db.status} />
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Typography variant="body2" color="text.secondary">
+                        {db.engine}{db.engine_version ? ` ${db.engine_version}` : ''}
+                      </Typography>
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Typography variant="body2" color="text.secondary">
+                        {db.instance_class}
+                      </Typography>
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Typography variant="body2" color="text.secondary">
+                        {db.allocated_storage_gb} GB
+                      </Typography>
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Typography variant="body2" color="text.secondary">
+                        {db.endpoint_address && db.endpoint_port
+                          ? `${db.endpoint_address}:${db.endpoint_port}`
+                          : '—'}
+                      </Typography>
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Typography variant="body2" color="text.secondary">
+                        {fmtDate(db.created_at)}
+                      </Typography>
+                    </ListingTable.Cell>
+                    <ListingTable.Cell align="right">
+                      <RowActions label={`Actions for ${db.name}`}>
+                        <MenuItem onClick={() => navigate(`${db.id}`)}>Open</MenuItem>
+                        <MenuItem
+                          onClick={() => void onDelete(db)}
+                          disabled={!canWrite || deleteMutation.isPending || db.status === 'DELETING'}
+                          sx={{ color: 'error.main' }}
+                        >
+                          Delete
+                        </MenuItem>
+                      </RowActions>
+                    </ListingTable.Cell>
+                  </ListingTable.Row>
+                ))}
+              </ListingTable.Body>
+            </ListingTable>
+          </ListingTable.Container>
+        )}
+      </Stack>
 
-      <DatabaseCreateDrawer
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        onCreated={onCreated}
-      />
-    </div>
+      <DatabaseCreateDrawer open={createOpen} onClose={() => setCreateOpen(false)} onCreated={onCreated} />
+    </PageContent>
   );
 }

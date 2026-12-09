@@ -1,83 +1,49 @@
 import {
   Button,
-  Card,
-  Subtitle1,
-  Table,
-  TableBody,
-  TableCell,
-  TableHeader,
-  TableHeaderCell,
-  TableRow,
-  Title2,
-  makeStyles,
-  tokens,
-} from '@fluentui/react-components';
-import { ArrowClockwise20Regular, History24Regular } from '@fluentui/react-icons';
+  Link,
+  ListingTable,
+  PageContent,
+  PageTitle,
+  Stack,
+  Typography,
+} from '@wso2/oxygen-ui';
+import { History, RefreshCw } from '@wso2/oxygen-ui-icons-react';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ACTIVITY_RESOURCE_ROUTES, useActivityQuery, type ActivityEvent } from '../api/activity';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { EmptyState, ErrorState, LoadingState } from '../components/list/PageStates';
-import { useListPageStyles } from '../components/list/useListPageStyles';
 import { listErrorMessage } from '../lib/apiError';
 import { fmtDate } from '../lib/date';
 
 const PAGE_SIZE = 20;
 
-const useStyles = makeStyles({
-  actionCreate: {
-    color: tokens.colorPaletteGreenForeground1,
-    fontWeight: tokens.fontWeightSemibold,
-  },
-  actionDelete: {
-    color: tokens.colorPaletteRedForeground1,
-    fontWeight: tokens.fontWeightSemibold,
-  },
-  actionStatus: {
-    color: tokens.colorPaletteDarkOrangeForeground1,
-    fontWeight: tokens.fontWeightSemibold,
-  },
-  actionNeutral: { fontWeight: tokens.fontWeightSemibold },
-  resourceLink: {
-    color: tokens.colorBrandForeground1,
-    fontWeight: tokens.fontWeightSemibold,
-    cursor: 'pointer',
-    ':hover': { textDecorationLine: 'underline' },
-  },
-  pagination: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: tokens.spacingHorizontalS,
-  },
-  paginationInfo: {
-    color: tokens.colorNeutralForeground3,
-    fontSize: tokens.fontSizeBase200,
-    marginLeft: tokens.spacingHorizontalS,
-  },
-});
+const actionColor = (action: string): string | undefined => {
+  switch (action) {
+    case 'CREATE':
+      return 'success.main';
+    case 'DELETE':
+      return 'error.main';
+    case 'STATUS_CHANGE':
+      return 'warning.main';
+    default:
+      return undefined;
+  }
+};
 
 /**
- * Colored action label. A top-level component (not an inline render
- * callback) so the styles hook runs at component scope — StatusPill is
- * deliberately NOT reused here: its variants map ResourceStatus values,
- * not activity actions.
+ * Colored action label. StatusPill is deliberately NOT reused here: its
+ * variants map ResourceStatus values, not activity actions.
  */
 function ActionText({ action }: { action: string }) {
-  const styles = useStyles();
-  const cls =
-    action === 'CREATE'
-      ? styles.actionCreate
-      : action === 'DELETE'
-        ? styles.actionDelete
-        : action === 'STATUS_CHANGE'
-          ? styles.actionStatus
-          : styles.actionNeutral;
-  return <span className={cls}>{action}</span>;
+  return (
+    <Typography variant="body2" component="span" sx={{ fontWeight: 600, color: actionColor(action) }}>
+      {action}
+    </Typography>
+  );
 }
 
 export default function ActivityPage() {
-  const styles = useListPageStyles();
-  const local = useStyles();
   const navigate = useNavigate();
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
@@ -91,116 +57,136 @@ export default function ActivityPage() {
   const showingTo = Math.min(offset + items.length, total);
 
   return (
-    <div className={styles.root}>
-      <div className={styles.header}>
-        <Title2>Activity</Title2>
-        <Subtitle1 className={styles.subtitle}>
+    <PageContent>
+      <PageTitle>
+        <PageTitle.Header>Activity</PageTitle.Header>
+        <PageTitle.SubHeader>
           {activityQuery.isLoading
             ? 'Loading…'
             : `${total} event${total === 1 ? '' : 's'} in this project`}
-        </Subtitle1>
-      </div>
+        </PageTitle.SubHeader>
+        <PageTitle.Actions>
+          <Button
+            variant="outlined"
+            startIcon={<RefreshCw size={18} />}
+            onClick={() => activityQuery.refetch()}
+            disabled={activityQuery.isFetching}
+          >
+            Refresh
+          </Button>
+        </PageTitle.Actions>
+      </PageTitle>
 
-      <div className={styles.cmdBar}>
-        <Button
-          appearance="subtle"
-          icon={<ArrowClockwise20Regular />}
-          onClick={() => activityQuery.refetch()}
-          disabled={activityQuery.isFetching}
-        >
-          Refresh
-        </Button>
-      </div>
+      <Stack spacing={3} sx={{ mt: 3 }}>
+        {activityQuery.isLoading && <LoadingState label="Loading activity…" />}
 
-      {activityQuery.isLoading && <LoadingState label="Loading activity…" />}
+        {activityQuery.isError && !activityQuery.isLoading && (
+          <ErrorState message={listErrorMessage(activityQuery.error, 'activity')} />
+        )}
 
-      {activityQuery.isError && !activityQuery.isLoading && (
-        <ErrorState message={listErrorMessage(activityQuery.error, 'activity')} />
-      )}
+        {!activityQuery.isLoading && !activityQuery.isError && items.length === 0 && (
+          <EmptyState
+            icon={<History />}
+            title="No activity yet"
+            description="Events appear here as resources in this project are created, change status, or are deleted."
+          />
+        )}
 
-      {!activityQuery.isLoading && !activityQuery.isError && items.length === 0 && (
-        <EmptyState
-          icon={<History24Regular />}
-          title="No activity yet"
-          description="Events appear here as resources in this project are created, change status, or are deleted."
-        />
-      )}
+        {!activityQuery.isLoading && !activityQuery.isError && items.length > 0 && (
+          <>
+            <ListingTable.Container disablePaper>
+              <ListingTable variant="card" density="standard" aria-label="Project activity">
+                <ListingTable.Head>
+                  <ListingTable.Row>
+                    <ListingTable.Cell>Time</ListingTable.Cell>
+                    <ListingTable.Cell>Action</ListingTable.Cell>
+                    <ListingTable.Cell>Resource</ListingTable.Cell>
+                    <ListingTable.Cell>Actor</ListingTable.Cell>
+                    <ListingTable.Cell>Status change</ListingTable.Cell>
+                    <ListingTable.Cell>Message</ListingTable.Cell>
+                  </ListingTable.Row>
+                </ListingTable.Head>
+                <ListingTable.Body>
+                  {items.map((ev) => {
+                    const route = ACTIVITY_RESOURCE_ROUTES[ev.resource_type];
+                    return (
+                      <ListingTable.Row key={ev.id} variant="card">
+                        <ListingTable.Cell>
+                          <Typography variant="body2" color="text.secondary">
+                            {fmtDate(ev.created_at)}
+                          </Typography>
+                        </ListingTable.Cell>
+                        <ListingTable.Cell>
+                          <ActionText action={ev.action} />
+                        </ListingTable.Cell>
+                        <ListingTable.Cell>
+                          {route && ev.resource_id ? (
+                            <Link
+                              component="button"
+                              variant="body2"
+                              underline="hover"
+                              sx={{ fontWeight: 600 }}
+                              onClick={() => navigate(`../${route}/${ev.resource_id}`)}
+                            >
+                              {ev.resource_name}
+                            </Link>
+                          ) : (
+                            <>
+                              <Typography variant="body2">{ev.resource_name}</Typography>
+                              <Typography variant="caption" component="div" color="text.secondary">
+                                {ev.resource_type}
+                              </Typography>
+                            </>
+                          )}
+                        </ListingTable.Cell>
+                        <ListingTable.Cell>
+                          <Typography variant="body2" color="text.secondary">
+                            {ev.actor_id}
+                          </Typography>
+                        </ListingTable.Cell>
+                        <ListingTable.Cell>
+                          <Typography variant="body2">
+                            {ev.from_status && ev.to_status
+                              ? `${ev.from_status} → ${ev.to_status}`
+                              : '—'}
+                          </Typography>
+                        </ListingTable.Cell>
+                        <ListingTable.Cell>
+                          <Typography variant="body2" color="text.secondary">
+                            {ev.message ?? '—'}
+                          </Typography>
+                        </ListingTable.Cell>
+                      </ListingTable.Row>
+                    );
+                  })}
+                </ListingTable.Body>
+              </ListingTable>
+            </ListingTable.Container>
 
-      {!activityQuery.isLoading && !activityQuery.isError && items.length > 0 && (
-        <>
-          <Card className={styles.tableCard}>
-            <Table size="small" aria-label="Project activity">
-              <TableHeader>
-                <TableRow>
-                  <TableHeaderCell>Time</TableHeaderCell>
-                  <TableHeaderCell>Action</TableHeaderCell>
-                  <TableHeaderCell>Resource</TableHeaderCell>
-                  <TableHeaderCell>Actor</TableHeaderCell>
-                  <TableHeaderCell>Status change</TableHeaderCell>
-                  <TableHeaderCell>Message</TableHeaderCell>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {items.map((ev) => {
-                  const route = ACTIVITY_RESOURCE_ROUTES[ev.resource_type];
-                  return (
-                    <TableRow key={ev.id}>
-                      <TableCell className={styles.tableMutedCell}>
-                        {fmtDate(ev.created_at)}
-                      </TableCell>
-                      <TableCell>
-                        <ActionText action={ev.action} />
-                      </TableCell>
-                      <TableCell>
-                        {route && ev.resource_id ? (
-                          <span
-                            className={local.resourceLink}
-                            onClick={() => navigate(`../${route}/${ev.resource_id}`)}
-                          >
-                            {ev.resource_name}
-                          </span>
-                        ) : (
-                          <>
-                            <span>{ev.resource_name}</span>
-                            <div className={styles.tableMutedCell}>{ev.resource_type}</div>
-                          </>
-                        )}
-                      </TableCell>
-                      <TableCell className={styles.tableMutedCell}>{ev.actor_id}</TableCell>
-                      <TableCell>
-                        {ev.from_status && ev.to_status
-                          ? `${ev.from_status} → ${ev.to_status}`
-                          : '—'}
-                      </TableCell>
-                      <TableCell className={styles.tableMutedCell}>{ev.message ?? '—'}</TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </Card>
-
-          <div className={local.pagination}>
-            <Button
-              size="small"
-              disabled={offset === 0}
-              onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
-            >
-              Previous
-            </Button>
-            <Button
-              size="small"
-              disabled={offset + PAGE_SIZE >= total}
-              onClick={() => setOffset(offset + PAGE_SIZE)}
-            >
-              Next
-            </Button>
-            <span className={local.paginationInfo}>
-              Showing {showingFrom}–{showingTo} of {total}
-            </span>
-          </div>
-        </>
-      )}
-    </div>
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={offset === 0}
+                onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+              >
+                Previous
+              </Button>
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={offset + PAGE_SIZE >= total}
+                onClick={() => setOffset(offset + PAGE_SIZE)}
+              >
+                Next
+              </Button>
+              <Typography variant="body2" color="text.secondary" sx={{ pl: 1 }}>
+                Showing {showingFrom}–{showingTo} of {total}
+              </Typography>
+            </Stack>
+          </>
+        )}
+      </Stack>
+    </PageContent>
   );
 }

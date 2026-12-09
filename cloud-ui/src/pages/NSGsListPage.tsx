@@ -1,39 +1,19 @@
 import {
-  Body1,
+  Box,
   Button,
-  Card,
   Dialog,
   DialogActions,
-  DialogBody,
   DialogContent,
-  DialogSurface,
   DialogTitle,
-  DialogTrigger,
-  Field,
-  Input,
+  ListingTable,
   MenuItem,
-  Subtitle1,
-  Table,
-  TableBody,
-  TableCell,
-  TableHeader,
-  TableHeaderCell,
-  TableRow,
-  Textarea,
-  Title2,
-  Toast,
-  ToastTitle,
-  Toaster,
-  makeStyles,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import {
-  Add20Regular,
-  ArrowClockwise20Regular,
-  ShieldKeyhole24Regular,
-} from '@fluentui/react-icons';
+  PageContent,
+  PageTitle,
+  Stack,
+  TextField,
+  Typography,
+} from '@wso2/oxygen-ui';
+import { Plus, RefreshCw, ShieldCheck } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -41,21 +21,13 @@ import { useApi } from '../api/useApi';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { useConfirmDialog } from '../components/useConfirmDialog';
 import { EmptyState, ErrorState, LoadingState } from '../components/list/PageStates';
-import { RowActionsMenu } from '../components/list/RowActionsMenu';
-import { useListPageStyles } from '../components/list/useListPageStyles';
+import { RowActions } from '../components/list/RowActions';
 import StatusPill from '../components/StatusPill';
 import { useCan } from '../api/useCan';
 import { PermissionTooltip } from '../components/PermissionTooltip';
+import { useToast } from '../components/toast/useToast';
 import { listErrorMessage } from '../lib/apiError';
 import { fmtDate } from '../lib/date';
-
-const usePageStyles = makeStyles({
-  dialogForm: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-  },
-});
 
 interface NSG {
   id: string;
@@ -68,13 +40,10 @@ interface NSG {
 }
 
 export default function NSGsListPage() {
-  const styles = useListPageStyles();
-  const pageStyles = usePageStyles();
   const api = useApi();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
   const { can } = useCan(tenantId, ['network/nsgs/write'], projectId);
@@ -115,16 +84,14 @@ export default function NSGsListPage() {
       return data as { id: string };
     },
     onSuccess: (resp) => {
-      dispatchToast(<Toast><ToastTitle>Security group created</ToastTitle></Toast>, { intent: 'success' });
+      toast.success('Security group created');
       queryClient.invalidateQueries({ queryKey: ['nsgs', tenantId, projectId] });
       setCreateOpen(false);
       setName('');
       setDescription('');
       if (resp?.id) navigate(`/tenants/${tenantId}/projects/${projectId}/nsgs/${resp.id}`);
     },
-    onError: (e: Error) => {
-      dispatchToast(<Toast><ToastTitle>Create failed: {e.message}</ToastTitle></Toast>, { intent: 'error' });
-    },
+    onError: (e: Error) => toast.error(`Create failed: ${e.message}`),
   });
 
   const deleteMutation = useMutation({
@@ -143,18 +110,10 @@ export default function NSGsListPage() {
       }
     },
     onSuccess: () => {
-      dispatchToast(
-        <Toast><ToastTitle>Delete requested</ToastTitle></Toast>,
-        { intent: 'success' }
-      );
+      toast.success('Delete requested');
       queryClient.invalidateQueries({ queryKey: ['nsgs', tenantId, projectId] });
     },
-    onError: (e: Error) => {
-      dispatchToast(
-        <Toast><ToastTitle>Delete failed: {e.message}</ToastTitle></Toast>,
-        { intent: 'error' }
-      );
-    },
+    onError: (e: Error) => toast.error(`Delete failed: ${e.message}`),
   });
 
   const onDelete = async (n: NSG) => {
@@ -171,164 +130,168 @@ export default function NSGsListPage() {
   const nsgs = nsgsQuery.data ?? [];
   const count = nsgs.length;
 
-  return (
-    <div className={styles.root}>
-      <Toaster toasterId={toasterId} />
+  const createButton = (
+    <PermissionTooltip when={!canWrite} reason="You need write access in this project to create security groups">
+      <Button
+        variant="contained"
+        startIcon={<Plus size={18} />}
+        onClick={() => setCreateOpen(true)}
+        disabled={!canWrite}
+      >
+        Create security group
+      </Button>
+    </PermissionTooltip>
+  );
 
-      <div className={styles.header}>
-        <Title2>Security groups</Title2>
-        <Subtitle1 className={styles.subtitle}>
+  return (
+    <PageContent>
+      <PageTitle>
+        <PageTitle.Header>Security groups</PageTitle.Header>
+        <PageTitle.SubHeader>
           {nsgsQuery.isLoading
             ? 'Loading…'
-            : `${count} security group${count === 1 ? '' : 's'} in this tenant`}
-        </Subtitle1>
-      </div>
-
-      <div className={styles.cmdBar}>
-        <PermissionTooltip when={!canWrite} reason="You need write access on this tenant to create security groups">
+            : `${count} security group${count === 1 ? '' : 's'} in this project`}
+        </PageTitle.SubHeader>
+        <PageTitle.Actions>
           <Button
-            appearance="primary"
-            icon={<Add20Regular />}
-            onClick={() => setCreateOpen(true)}
-            disabledFocusable={!canWrite}
+            variant="outlined"
+            startIcon={<RefreshCw size={18} />}
+            onClick={() => nsgsQuery.refetch()}
+            disabled={nsgsQuery.isFetching}
           >
-            Create security group
+            Refresh
           </Button>
-        </PermissionTooltip>
-        <Button
-          appearance="subtle"
-          icon={<ArrowClockwise20Regular />}
-          onClick={() => nsgsQuery.refetch()}
-          disabled={nsgsQuery.isFetching}
-        >
-          Refresh
-        </Button>
-      </div>
+          {createButton}
+        </PageTitle.Actions>
+      </PageTitle>
 
-      {nsgsQuery.isLoading && <LoadingState label="Loading security groups…" />}
+      <Stack spacing={3} sx={{ mt: 3 }}>
+        {nsgsQuery.isLoading && <LoadingState label="Loading security groups…" />}
 
-      {nsgsQuery.isError && !nsgsQuery.isLoading && (
-        <ErrorState
-          message={listErrorMessage(nsgsQuery.error, 'security groups')}
-        />
-      )}
+        {nsgsQuery.isError && !nsgsQuery.isLoading && (
+          <ErrorState message={listErrorMessage(nsgsQuery.error, 'security groups')} />
+        )}
 
-      {!nsgsQuery.isLoading && !nsgsQuery.isError && count === 0 && (
-        <EmptyState
-          icon={<ShieldKeyhole24Regular />}
-          title={`No security groups in ${tenantId ?? 'this tenant'} yet`}
-          description="A security group holds inbound and outbound firewall rules. Create one, define rules, then attach it to a subnet."
-          action={
-            <PermissionTooltip when={!canWrite} reason="You need write access on this tenant to create security groups">
-              <Button
-                appearance="primary"
-                icon={<Add20Regular />}
-                onClick={() => setCreateOpen(true)}
-                disabledFocusable={!canWrite}
-              >
-                Create security group
-              </Button>
-            </PermissionTooltip>
-          }
-        />
-      )}
+        {!nsgsQuery.isLoading && !nsgsQuery.isError && count === 0 && (
+          <EmptyState
+            icon={<ShieldCheck />}
+            title="No security groups in this project yet"
+            description="A security group holds inbound and outbound firewall rules. Create one, define rules, then attach it to a subnet."
+            action={createButton}
+          />
+        )}
 
-      {!nsgsQuery.isLoading && !nsgsQuery.isError && count > 0 && (
-        <Card className={styles.tableCard}>
-          <Table size="small" aria-label="Security groups">
-            <TableHeader>
-              <TableRow>
-                <TableHeaderCell>Name</TableHeaderCell>
-                <TableHeaderCell>Status</TableHeaderCell>
-                <TableHeaderCell>Rules</TableHeaderCell>
-                <TableHeaderCell>Attachments</TableHeaderCell>
-                <TableHeaderCell>Created</TableHeaderCell>
-                <TableHeaderCell style={{ width: 40 }}></TableHeaderCell>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {nsgs.map((n) => (
-                <TableRow
-                  key={n.id}
-                  className={styles.rowClickable}
-                  onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/nsgs/${n.id}`)}
-                >
-                  <TableCell>
-                    <span className={styles.nameLink}>{n.name}</span>
-                    <div className={styles.tableMutedCell}>{n.id}</div>
-                  </TableCell>
-                  <TableCell><StatusPill status={n.status} /></TableCell>
-                  <TableCell>{n.rules?.length ?? 0}</TableCell>
-                  <TableCell>{n.attachments?.length ?? 0}</TableCell>
-                  <TableCell className={styles.tableMutedCell}>{fmtDate(n.created_at)}</TableCell>
-                  <TableCell>
-                    <RowActionsMenu>
-                      <MenuItem
-                        onClick={() => onDelete(n)}
-                        disabled={!canWrite || deleteMutation.isPending || n.status === 'DELETING'}
-                      >
-                        Delete
-                      </MenuItem>
-                    </RowActionsMenu>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Card>
-      )}
+        {!nsgsQuery.isLoading && !nsgsQuery.isError && count > 0 && (
+          <ListingTable.Container disablePaper>
+            <ListingTable variant="card" density="standard" aria-label="Security groups">
+              <ListingTable.Head>
+                <ListingTable.Row>
+                  <ListingTable.Cell>Name</ListingTable.Cell>
+                  <ListingTable.Cell>Status</ListingTable.Cell>
+                  <ListingTable.Cell>Rules</ListingTable.Cell>
+                  <ListingTable.Cell>Attachments</ListingTable.Cell>
+                  <ListingTable.Cell>Created</ListingTable.Cell>
+                  <ListingTable.Cell align="right">Actions</ListingTable.Cell>
+                </ListingTable.Row>
+              </ListingTable.Head>
+              <ListingTable.Body>
+                {nsgs.map((n) => (
+                  <ListingTable.Row
+                    key={n.id}
+                    variant="card"
+                    hover
+                    sx={{ cursor: 'pointer' }}
+                    onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/nsgs/${n.id}`)}
+                  >
+                    <ListingTable.Cell>
+                      <ListingTable.CellIcon
+                        icon={
+                          <Box sx={{ display: 'flex', color: 'text.secondary' }}>
+                            <ShieldCheck size={20} />
+                          </Box>
+                        }
+                        primary={n.name}
+                        secondary={n.id}
+                      />
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <StatusPill status={n.status} />
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>{n.rules?.length ?? 0}</ListingTable.Cell>
+                    <ListingTable.Cell>{n.attachments?.length ?? 0}</ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Typography variant="body2" color="text.secondary">
+                        {fmtDate(n.created_at)}
+                      </Typography>
+                    </ListingTable.Cell>
+                    <ListingTable.Cell align="right">
+                      <RowActions label={`Actions for ${n.name}`}>
+                        <MenuItem
+                          onClick={() => void onDelete(n)}
+                          disabled={!canWrite || deleteMutation.isPending || n.status === 'DELETING'}
+                          sx={{ color: 'error.main' }}
+                        >
+                          Delete
+                        </MenuItem>
+                      </RowActions>
+                    </ListingTable.Cell>
+                  </ListingTable.Row>
+                ))}
+              </ListingTable.Body>
+            </ListingTable>
+          </ListingTable.Container>
+        )}
+      </Stack>
 
-      <Dialog open={createOpen} onOpenChange={(_, d) => setCreateOpen(d.open)}>
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>Create security group</DialogTitle>
-            <DialogContent>
-              <div className={pageStyles.dialogForm}>
-                <Field
-                  label="Name"
-                  required
-                  hint="Lowercase letters, numbers, hyphens. Unique within the tenant."
-                  validationState={name && !nameValid ? 'error' : 'none'}
-                  validationMessage={
-                    name && !nameValid
-                      ? 'Must start with a letter; only lowercase letters, numbers, hyphens.'
-                      : undefined
-                  }
-                >
-                  <Input
-                    value={name}
-                    onChange={(_, d) => setName(d.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
-                    placeholder="e.g. web-sg"
-                  />
-                </Field>
-                <Field label="Description" hint="Optional, max 256 chars.">
-                  <Textarea
-                    value={description}
-                    onChange={(_, d) => setDescription(d.value)}
-                    placeholder="Allow HTTPS in, deny everything else"
-                    rows={2}
-                  />
-                </Field>
-                <Body1 style={{ color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 }}>
-                  Rules and subnet attachments are added from the security group&apos;s detail page.
-                </Body1>
-              </div>
-            </DialogContent>
-            <DialogActions>
-              <DialogTrigger disableButtonEnhancement>
-                <Button appearance="subtle" disabled={createMutation.isPending}>Cancel</Button>
-              </DialogTrigger>
-              <Button
-                appearance="primary"
-                onClick={() => createMutation.mutate()}
-                disabled={!nameValid || createMutation.isPending}
-              >
-                {createMutation.isPending ? 'Creating…' : 'Create'}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
+      <Dialog open={createOpen} onClose={() => setCreateOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>Create security group</DialogTitle>
+        <DialogContent>
+          <Stack spacing={3}>
+            <TextField
+              label="Name"
+              labelPlacement="top"
+              required
+              fullWidth
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+              placeholder="e.g. web-sg"
+              error={Boolean(name) && !nameValid}
+              helperText={
+                name && !nameValid
+                  ? 'Must start with a letter; only lowercase letters, numbers, hyphens.'
+                  : 'Lowercase letters, numbers, hyphens. Unique within the tenant.'
+              }
+            />
+            <TextField
+              label="Description"
+              labelPlacement="top"
+              fullWidth
+              multiline
+              minRows={2}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Allow HTTPS in, deny everything else"
+              helperText="Optional, max 256 chars."
+            />
+            <Typography variant="body2" color="text.secondary">
+              Rules and subnet attachments are added from the security group&apos;s detail page.
+            </Typography>
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button variant="outlined" onClick={() => setCreateOpen(false)} disabled={createMutation.isPending}>
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            onClick={() => createMutation.mutate()}
+            disabled={!nameValid || createMutation.isPending}
+          >
+            {createMutation.isPending ? 'Creating…' : 'Create'}
+          </Button>
+        </DialogActions>
       </Dialog>
-    </div>
+    </PageContent>
   );
 }
