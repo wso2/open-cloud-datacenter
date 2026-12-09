@@ -57,7 +57,7 @@ export function buildRouter({ isDark, onToggleDark }: BuildRouterArgs) {
         <PlaceholderPage
           title="Private DNS"
           subtitle="Available once a DNS resolver is wired into the data plane"
-          description="Private DNS zones are accepted by the API today but no resolver consumes them — no VM looks at the stored ConfigMaps. Re-enabled in the UI when the DNS resolver path lands (tracked as F13 in FOLLOWUPS.md)."
+          description="Private DNS zones are accepted by the API today but no resolver consumes them — no VM looks at the stored ConfigMaps. This page returns once VMs resolve names through them."
         />
       ),
     },
