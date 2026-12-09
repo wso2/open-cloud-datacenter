@@ -1,50 +1,39 @@
 import {
-  Body1,
-  Body2,
-  Breadcrumb,
-  BreadcrumbButton,
-  BreadcrumbDivider,
-  BreadcrumbItem,
+  Alert,
+  AlertTitle,
+  Box,
   Button,
   Card,
-  Dropdown,
-  Field,
-  Input,
-  Option,
-  Spinner,
-  Subtitle1,
+  CardContent,
+  IconButton,
+  MenuItem,
+  PageContent,
+  PageTitle,
+  Stack,
   Tab,
-  TabList,
   Table,
   TableBody,
   TableCell,
-  TableHeader,
-  TableHeaderCell,
+  TableHead,
   TableRow,
-  Title2,
-  Toast,
-  ToastTitle,
-  Toaster,
-  Tooltip,
-  makeStyles,
-  shorthands,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import {
-  Add20Regular,
-  ArrowClockwise20Regular,
-  Delete20Regular,
-} from '@fluentui/react-icons';
-import { useState } from 'react';
+  Tabs,
+  TextField,
+  Typography,
+} from '@wso2/oxygen-ui';
+import { Plus, RefreshCw, Trash2 } from '@wso2/oxygen-ui-icons-react';
+import { Fragment, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import { useApi } from '../api/useApi';
 import { detailErrorMessage } from '../lib/apiError';
+import { fmtDate } from '../lib/date';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { useConfirmDialog } from '../components/useConfirmDialog';
+import { ErrorState, LoadingState } from '../components/list/PageStates';
+import { PropertyGrid } from '../components/detail/PropertyGrid';
+import { SelectField } from '../components/form/SelectField';
 import StatusPill from '../components/StatusPill';
+import { useToast } from '../components/toast/useToast';
 
 type Direction = 'inbound' | 'outbound';
 type Protocol = 'tcp' | 'udp' | 'icmp' | '*';
@@ -96,97 +85,37 @@ interface Subnet {
   status: string;
 }
 
-const useStyles = makeStyles({
-  root: {
-    padding: tokens.spacingHorizontalXXL,
-    maxWidth: '1400px',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-  },
-  header: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS },
-  titleRow: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalM },
-  subRow: { color: tokens.colorNeutralForeground3 },
-  cmdBar: {
-    display: 'flex',
-    gap: tokens.spacingHorizontalS,
-    paddingTop: tokens.spacingVerticalS,
-    paddingBottom: tokens.spacingVerticalS,
-    ...shorthands.borderTop('1px', 'solid', tokens.colorNeutralStroke2),
-    ...shorthands.borderBottom('1px', 'solid', tokens.colorNeutralStroke2),
-  },
-  cmdSpacer: { flex: 1 },
-  card: { padding: tokens.spacingHorizontalXXL },
-  cardHeader: {
-    fontWeight: tokens.fontWeightSemibold,
-    marginBottom: tokens.spacingVerticalM,
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  mono: { fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase200 },
-  ruleEditor: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM },
-  ruleRow: {
-    display: 'grid',
-    gridTemplateColumns: '1.5fr 80px 1fr 1.5fr 1fr 1.5fr 1fr 100px auto',
-    gap: tokens.spacingHorizontalXS,
-    alignItems: 'flex-end',
-  },
-  ruleHeader: {
-    fontSize: tokens.fontSizeBase100,
-    fontWeight: tokens.fontWeightSemibold,
-    color: tokens.colorNeutralForeground3,
-    textTransform: 'uppercase',
-  },
-  actionPillAllow: {
-    display: 'inline-block',
-    padding: `2px ${tokens.spacingHorizontalS}`,
-    borderRadius: tokens.borderRadiusCircular,
-    fontSize: tokens.fontSizeBase200,
-    fontWeight: tokens.fontWeightMedium,
-    backgroundColor: tokens.colorPaletteGreenBackground1,
-    color: tokens.colorPaletteGreenForeground2,
-  },
-  actionPillDeny: {
-    display: 'inline-block',
-    padding: `2px ${tokens.spacingHorizontalS}`,
-    borderRadius: tokens.borderRadiusCircular,
-    fontSize: tokens.fontSizeBase200,
-    fontWeight: tokens.fontWeightMedium,
-    backgroundColor: tokens.colorPaletteRedBackground1,
-    color: tokens.colorPaletteRedForeground1,
-  },
-  emptyBox: {
-    padding: tokens.spacingHorizontalL,
-    color: tokens.colorNeutralForeground3,
-    border: `1px dashed ${tokens.colorNeutralStroke2}`,
-    borderRadius: tokens.borderRadiusMedium,
-    fontSize: tokens.fontSizeBase200,
-  },
-  errorMsg: {
-    color: tokens.colorPaletteRedForeground1,
-    fontSize: tokens.fontSizeBase200,
-  },
-  notFound: { padding: tokens.spacingHorizontalXXXL, textAlign: 'center' },
-  attachRow: { display: 'flex', gap: tokens.spacingHorizontalS, alignItems: 'flex-end' },
-});
+type NSGTab = 'inbound' | 'outbound' | 'attachments';
 
-function fmtDate(iso: string): string {
-  const d = new Date(iso);
-  return isNaN(d.getTime()) ? iso : d.toLocaleString();
+/** The dashed box shown when a section has nothing in it yet. */
+const emptyBoxSx = {
+  p: 2,
+  border: 1,
+  borderStyle: 'dashed',
+  borderColor: 'divider',
+  borderRadius: 1,
+  color: 'text.secondary',
+} as const;
+
+/** Section heading inside a card. */
+function CardHeading({ children }: { children: string }) {
+  return (
+    <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+      {children}
+    </Typography>
+  );
 }
 
 export default function NSGDetailPage() {
-  const styles = useStyles();
   const api = useApi();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId, nsgId } = useParams<{ tenantId: string; nsgId: string }>();
   const { projectId } = useActiveProject();
   const confirmDialog = useConfirmDialog();
-  const [tab, setTab] = useState<'inbound' | 'outbound' | 'attachments'>('inbound');
+  const [tab, setTab] = useState<NSGTab>('inbound');
+  const listPath = `/tenants/${tenantId}/projects/${projectId}/nsgs`;
 
   const nsgQuery = useQuery({
     queryKey: ['nsg', tenantId, projectId, nsgId],
@@ -212,107 +141,98 @@ export default function NSGDetailPage() {
       params: { path: { tenant_id: tenantId!, project_id: projectId!, sg_id: nsgId! } },
     });
     if (error) {
-      dispatchToast(<Toast><ToastTitle>Delete failed: {String(error)}</ToastTitle></Toast>, { intent: 'error' });
+      toast.error(`Delete failed: ${String(error)}`);
     } else {
-      dispatchToast(<Toast><ToastTitle>Deleted</ToastTitle></Toast>, { intent: 'success' });
+      toast.success('Deleted');
       queryClient.invalidateQueries({ queryKey: ['nsgs', tenantId, projectId] });
-      navigate(`/tenants/${tenantId}/projects/${projectId}/nsgs`);
+      navigate(listPath);
     }
   };
 
-  if (!nsgId) return <div className={styles.root}>No NSG ID in URL</div>;
+  const backButton = (
+    <PageTitle.BackButton component={<RouterLink to={listPath} />}>Back to security groups</PageTitle.BackButton>
+  );
+
+  if (!nsgId) {
+    return (
+      <PageContent>
+        <ErrorState message="No NSG ID in URL" />
+      </PageContent>
+    );
+  }
   if (nsgQuery.isLoading) {
     return (
-      <div className={styles.root}>
-        <Card><div style={{ padding: tokens.spacingHorizontalXXL, textAlign: 'center' }}>
-          <Spinner label="Loading security group…" />
-        </div></Card>
-      </div>
+      <PageContent>
+        <LoadingState label="Loading security group…" />
+      </PageContent>
     );
   }
   if (nsgQuery.isError) {
     return (
-      <div className={styles.root}>
-        <Card>
-          <div className={styles.notFound}>
-            <Subtitle1>Security group not found</Subtitle1>
-            <Body1 style={{ color: tokens.colorNeutralForeground3, marginTop: tokens.spacingVerticalS }}>
-              {detailErrorMessage(nsgQuery.error, 'security group')}
-            </Body1>
-            <Button appearance="primary" style={{ marginTop: tokens.spacingVerticalL }} onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/nsgs`)}>
-              Back to security groups
-            </Button>
-          </div>
-        </Card>
-      </div>
+      <PageContent>
+        <PageTitle>
+          {backButton}
+          <PageTitle.Header>Security group</PageTitle.Header>
+        </PageTitle>
+        <Alert severity="error">
+          <AlertTitle>Security group not found</AlertTitle>
+          {detailErrorMessage(nsgQuery.error, 'security group')}
+        </Alert>
+      </PageContent>
     );
   }
 
   const nsg = nsgQuery.data!;
 
   return (
-    <div className={styles.root}>
-      <Toaster toasterId={toasterId} />
-
-      <Breadcrumb>
-        <BreadcrumbItem>
-          <BreadcrumbButton onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/nsgs`)}>
-            Security groups
-          </BreadcrumbButton>
-        </BreadcrumbItem>
-        <BreadcrumbDivider />
-        <BreadcrumbItem><BreadcrumbButton current>{nsg.name}</BreadcrumbButton></BreadcrumbItem>
-      </Breadcrumb>
-
-      <div className={styles.header}>
-        <div className={styles.titleRow}>
-          <Title2>{nsg.name}</Title2>
+    <PageContent>
+      <PageTitle>
+        {backButton}
+        <PageTitle.Header>{nsg.name}</PageTitle.Header>
+        <PageTitle.SubHeader>
           <StatusPill status={nsg.status} />
-        </div>
-        <div className={styles.subRow}>
-          <span className={styles.mono}>{nsg.id}</span>
-          {' · '}
-          {nsg.description ?? 'no description'}
-          {' · created '}
-          {fmtDate(nsg.created_at)}
-        </div>
-      </div>
-
-      <div className={styles.cmdBar}>
-        <Tooltip content="Refetch security group" relationship="label">
-          <Button appearance="subtle" icon={<ArrowClockwise20Regular />} onClick={() => nsgQuery.refetch()}>
+        </PageTitle.SubHeader>
+        <PageTitle.Actions>
+          <Button variant="outlined" startIcon={<RefreshCw size={18} />} onClick={() => nsgQuery.refetch()}>
             Refresh
           </Button>
-        </Tooltip>
-        <div className={styles.cmdSpacer} />
-        <Button appearance="subtle" icon={<Delete20Regular />} onClick={onDelete} style={{ color: tokens.colorPaletteRedForeground1 }}>
-          Delete
-        </Button>
-      </div>
+          <Button variant="outlined" color="error" startIcon={<Trash2 size={18} />} onClick={onDelete}>
+            Delete
+          </Button>
+        </PageTitle.Actions>
+      </PageTitle>
 
-      <TabList selectedValue={tab} onTabSelect={(_, d) => setTab(d.value as typeof tab)}>
-        <Tab value="inbound">Inbound rules</Tab>
-        <Tab value="outbound">Outbound rules</Tab>
-        <Tab value="attachments">Attachments</Tab>
-      </TabList>
+      <Stack spacing={3}>
+        <PropertyGrid
+          items={[
+            { label: 'ID', value: nsg.id, mono: true },
+            { label: 'Description', value: nsg.description ?? '—' },
+            { label: 'Created', value: fmtDate(nsg.created_at) },
+          ]}
+        />
 
-      {(tab === 'inbound' || tab === 'outbound') && (
-        <RulesTab nsg={nsg} direction={tab as Direction} tenantId={tenantId!} projectId={projectId!} />
-      )}
+        <Tabs value={tab} onChange={(_e, value: NSGTab) => setTab(value)} variant="scrollable">
+          <Tab value="inbound" label="Inbound rules" />
+          <Tab value="outbound" label="Outbound rules" />
+          <Tab value="attachments" label="Attachments" />
+        </Tabs>
 
-      {tab === 'attachments' && <AttachmentsTab nsg={nsg} tenantId={tenantId!} projectId={projectId!} />}
-    </div>
+        {(tab === 'inbound' || tab === 'outbound') && (
+          <RulesTab nsg={nsg} direction={tab as Direction} tenantId={tenantId!} projectId={projectId!} />
+        )}
+
+        {tab === 'attachments' && <AttachmentsTab nsg={nsg} tenantId={tenantId!} projectId={projectId!} />}
+      </Stack>
+    </PageContent>
   );
 }
 
 // ─── Rules editor (per-direction view of the full rule list) ──────────────────
 
 function RulesTab({ nsg, direction, tenantId, projectId }: { nsg: NSG; direction: Direction; tenantId: string; projectId: string }) {
-  const styles = useStyles();
   const api = useApi();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster-rules');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
 
   // Edit state holds the FULL rule set (PUT replaces all). Filter only for
   // display. The rules-source-of-truth is the server; useEffect would risk
@@ -391,129 +311,181 @@ function RulesTab({ nsg, direction, tenantId, projectId }: { nsg: NSG; direction
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
     },
     onSuccess: () => {
-      dispatchToast(<Toast><ToastTitle>Rules saved</ToastTitle></Toast>, { intent: 'success' });
+      toast.success('Rules saved');
       queryClient.invalidateQueries({ queryKey: ['nsg', nsg.id] });
     },
-    onError: (e: Error) => {
-      dispatchToast(<Toast><ToastTitle>Save failed: {e.message}</ToastTitle></Toast>, { intent: 'error' });
-    },
+    onError: (e: Error) => toast.error(`Save failed: ${e.message}`),
   });
 
+  const heading = direction === 'inbound' ? 'Inbound rules' : 'Outbound rules';
+
   return (
-    <Card className={styles.card}>
-      <Toaster toasterId={toasterId} />
-      <div className={styles.cardHeader}>
-        <span>{direction === 'inbound' ? 'Inbound rules' : 'Outbound rules'}</span>
-        <div style={{ display: 'flex', gap: tokens.spacingHorizontalS }}>
-          <Button appearance="subtle" icon={<Add20Regular />} onClick={addRule}>
-            Add rule
-          </Button>
-          <Button
-            appearance="primary"
-            onClick={() => saveMutation.mutate()}
-            disabled={!allValid || saveMutation.isPending}
-          >
-            {saveMutation.isPending ? 'Saving…' : 'Save'}
-          </Button>
-        </div>
-      </div>
+    <Card>
+      <CardContent>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
+          <CardHeading>{heading}</CardHeading>
+          <Stack direction="row" spacing={1}>
+            <Button variant="text" startIcon={<Plus size={18} />} onClick={addRule}>
+              Add rule
+            </Button>
+            <Button
+              variant="contained"
+              onClick={() => saveMutation.mutate()}
+              disabled={!allValid || saveMutation.isPending}
+            >
+              {saveMutation.isPending ? 'Saving…' : 'Save'}
+            </Button>
+          </Stack>
+        </Stack>
 
-      {visible.length === 0 ? (
-        <div className={styles.emptyBox}>
-          No {direction} rules yet. Default behaviour applies — typically allow all egress,
-          deny all ingress that&apos;s not explicitly allowed elsewhere.
-        </div>
-      ) : (
-        <div className={styles.ruleEditor}>
-          <div className={styles.ruleRow}>
-            <span className={styles.ruleHeader}>Name</span>
-            <span className={styles.ruleHeader}>Priority</span>
-            <span className={styles.ruleHeader}>Protocol</span>
-            <span className={styles.ruleHeader}>Source</span>
-            <span className={styles.ruleHeader}>Src port</span>
-            <span className={styles.ruleHeader}>Destination</span>
-            <span className={styles.ruleHeader}>Dst port</span>
-            <span className={styles.ruleHeader}>Action</span>
-            <span></span>
-          </div>
-          {visible.map(({ rule, idx }, vIdx) => (
-            <div key={idx}>
-              <div className={styles.ruleRow}>
-                <Input
-                  size="small"
-                  value={rule.name}
-                  onChange={(_, d) =>
-                    updateRule(idx, { name: d.value.toLowerCase().replace(/[^a-z0-9-]/g, '') })
-                  }
-                />
-                <Input
-                  size="small"
-                  type="number"
-                  value={String(rule.priority)}
-                  onChange={(_, d) => updateRule(idx, { priority: Number(d.value) || 100 })}
-                />
-                <Dropdown
-                  size="small"
-                  value={rule.protocol}
-                  selectedOptions={[rule.protocol]}
-                  onOptionSelect={(_, d) => updateRule(idx, { protocol: (d.optionValue as Protocol) ?? 'tcp' })}
-                >
-                  <Option value="tcp" text="tcp">tcp</Option>
-                  <Option value="udp" text="udp">udp</Option>
-                  <Option value="icmp" text="icmp">icmp</Option>
-                  <Option value="*" text="any">any (*)</Option>
-                </Dropdown>
-                <Input
-                  size="small"
-                  value={rule.source_address_prefix}
-                  onChange={(_, d) => updateRule(idx, { source_address_prefix: d.value })}
-                  placeholder="* / CIDR / VnetLocal"
-                />
-                <Input
-                  size="small"
-                  value={rule.source_port_range}
-                  onChange={(_, d) => updateRule(idx, { source_port_range: d.value })}
-                  placeholder="* / 443 / 1024-65535"
-                />
-                <Input
-                  size="small"
-                  value={rule.destination_address_prefix}
-                  onChange={(_, d) => updateRule(idx, { destination_address_prefix: d.value })}
-                  placeholder="* / CIDR / VnetLocal"
-                />
-                <Input
-                  size="small"
-                  value={rule.destination_port_range}
-                  onChange={(_, d) => updateRule(idx, { destination_port_range: d.value })}
-                  placeholder="* / 443 / 1024-65535"
-                />
-                <Dropdown
-                  size="small"
-                  value={rule.action}
-                  selectedOptions={[rule.action]}
-                  onOptionSelect={(_, d) => updateRule(idx, { action: (d.optionValue as Action) ?? 'allow' })}
-                >
-                  <Option value="allow" text="allow">allow</Option>
-                  <Option value="deny" text="deny">deny</Option>
-                </Dropdown>
-                <Button
-                  appearance="subtle"
-                  icon={<Delete20Regular />}
-                  aria-label="Remove rule"
-                  onClick={() => removeRule(idx)}
-                />
-              </div>
-              {errors[vIdx] && <div className={styles.errorMsg}>{errors[vIdx]}</div>}
-            </div>
-          ))}
-        </div>
-      )}
+        {visible.length === 0 ? (
+          <Box sx={emptyBoxSx}>
+            <Typography variant="body2">
+              No {direction} rules yet. Default behaviour applies — typically allow all egress,
+              deny all ingress that&apos;s not explicitly allowed elsewhere.
+            </Typography>
+          </Box>
+        ) : (
+          <Box sx={{ overflowX: 'auto' }}>
+            <Table
+              size="small"
+              aria-label={heading}
+              sx={{ tableLayout: 'fixed', minWidth: 960, '& th, & td': { px: 0.5 } }}
+            >
+              <TableHead>
+                <TableRow>
+                  <TableCell sx={{ width: '16%' }}>Name</TableCell>
+                  <TableCell sx={{ width: 96 }}>Priority</TableCell>
+                  <TableCell sx={{ width: '11%' }}>Protocol</TableCell>
+                  <TableCell sx={{ width: '16%' }}>Source</TableCell>
+                  <TableCell sx={{ width: '11%' }}>Src port</TableCell>
+                  <TableCell sx={{ width: '16%' }}>Destination</TableCell>
+                  <TableCell sx={{ width: '11%' }}>Dst port</TableCell>
+                  <TableCell sx={{ width: 104 }}>Action</TableCell>
+                  <TableCell sx={{ width: 48 }} />
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {visible.map(({ rule, idx }, vIdx) => (
+                  <Fragment key={idx}>
+                    <TableRow sx={errors[vIdx] ? { '& td': { borderBottom: 'none' } } : undefined}>
+                      <TableCell>
+                        <TextField
+                          size="small"
+                          fullWidth
+                          value={rule.name}
+                          onChange={(e) =>
+                            updateRule(idx, { name: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '') })
+                          }
+                          slotProps={{ htmlInput: { 'aria-label': 'Name' } }}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <TextField
+                          size="small"
+                          fullWidth
+                          type="number"
+                          value={String(rule.priority)}
+                          onChange={(e) => updateRule(idx, { priority: Number(e.target.value) || 100 })}
+                          slotProps={{ htmlInput: { 'aria-label': 'Priority' } }}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <TextField
+                          select
+                          size="small"
+                          fullWidth
+                          value={rule.protocol}
+                          onChange={(e) => updateRule(idx, { protocol: (e.target.value as Protocol) ?? 'tcp' })}
+                          slotProps={{ select: { SelectDisplayProps: { 'aria-label': 'Protocol' } } }}
+                        >
+                          <MenuItem value="tcp">tcp</MenuItem>
+                          <MenuItem value="udp">udp</MenuItem>
+                          <MenuItem value="icmp">icmp</MenuItem>
+                          <MenuItem value="*">any (*)</MenuItem>
+                        </TextField>
+                      </TableCell>
+                      <TableCell>
+                        <TextField
+                          size="small"
+                          fullWidth
+                          value={rule.source_address_prefix}
+                          onChange={(e) => updateRule(idx, { source_address_prefix: e.target.value })}
+                          placeholder="* / CIDR / VnetLocal"
+                          slotProps={{ htmlInput: { 'aria-label': 'Source' } }}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <TextField
+                          size="small"
+                          fullWidth
+                          value={rule.source_port_range}
+                          onChange={(e) => updateRule(idx, { source_port_range: e.target.value })}
+                          placeholder="* / 443 / 1024-65535"
+                          slotProps={{ htmlInput: { 'aria-label': 'Source port' } }}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <TextField
+                          size="small"
+                          fullWidth
+                          value={rule.destination_address_prefix}
+                          onChange={(e) => updateRule(idx, { destination_address_prefix: e.target.value })}
+                          placeholder="* / CIDR / VnetLocal"
+                          slotProps={{ htmlInput: { 'aria-label': 'Destination' } }}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <TextField
+                          size="small"
+                          fullWidth
+                          value={rule.destination_port_range}
+                          onChange={(e) => updateRule(idx, { destination_port_range: e.target.value })}
+                          placeholder="* / 443 / 1024-65535"
+                          slotProps={{ htmlInput: { 'aria-label': 'Destination port' } }}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <TextField
+                          select
+                          size="small"
+                          fullWidth
+                          value={rule.action}
+                          onChange={(e) => updateRule(idx, { action: (e.target.value as Action) ?? 'allow' })}
+                          slotProps={{ select: { SelectDisplayProps: { 'aria-label': 'Action' } } }}
+                        >
+                          <MenuItem value="allow">allow</MenuItem>
+                          <MenuItem value="deny">deny</MenuItem>
+                        </TextField>
+                      </TableCell>
+                      <TableCell>
+                        <IconButton size="small" aria-label="Remove rule" onClick={() => removeRule(idx)}>
+                          <Trash2 size={18} />
+                        </IconButton>
+                      </TableCell>
+                    </TableRow>
+                    {errors[vIdx] && (
+                      <TableRow>
+                        <TableCell colSpan={9} sx={{ pt: 0 }}>
+                          <Typography variant="caption" color="error">
+                            {errors[vIdx]}
+                          </Typography>
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </Fragment>
+                ))}
+              </TableBody>
+            </Table>
+          </Box>
+        )}
 
-      <Body2 style={{ display: 'block', marginTop: tokens.spacingVerticalL, color: tokens.colorNeutralForeground3 }}>
-        Lower priority numbers evaluate first. Use <code>*</code> for any. Use a CIDR
-        like <code>10.0.0.0/8</code> or the special value <code>VnetLocal</code> for
-        the parent VNet&apos;s address space.
-      </Body2>
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
+          Lower priority numbers evaluate first. Use <code>*</code> for any. Use a CIDR
+          like <code>10.0.0.0/8</code> or the special value <code>VnetLocal</code> for
+          the parent VNet&apos;s address space.
+        </Typography>
+      </CardContent>
     </Card>
   );
 }
@@ -521,11 +493,9 @@ function RulesTab({ nsg, direction, tenantId, projectId }: { nsg: NSG; direction
 // ─── Attachments tab ──────────────────────────────────────────────────────────
 
 function AttachmentsTab({ nsg, tenantId, projectId }: { nsg: NSG; tenantId: string; projectId: string }) {
-  const styles = useStyles();
   const api = useApi();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster-att');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const confirmDialog = useConfirmDialog();
 
   const [pickedVnetId, setPickedVnetId] = useState('');
@@ -557,7 +527,7 @@ function AttachmentsTab({ nsg, tenantId, projectId }: { nsg: NSG; tenantId: stri
 
   // Need ALL subnets across all VNets for the existing-attachments display.
   // Lazy: ask for them on demand (one VNet's subnets at a time isn't enough
-  // because attachments list contains subnet IDs from any VNet). For v1, just
+  // because attachments list contains subnet IDs from any VNet). For now, just
   // show the subnet UUID if we don't have it cached.
   const allSubnetsByVnet = useQuery({
     queryKey: ['all-subnets', tenantId, projectId],
@@ -586,14 +556,12 @@ function AttachmentsTab({ nsg, tenantId, projectId }: { nsg: NSG; tenantId: stri
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
     },
     onSuccess: () => {
-      dispatchToast(<Toast><ToastTitle>Subnet attached</ToastTitle></Toast>, { intent: 'success' });
+      toast.success('Subnet attached');
       queryClient.invalidateQueries({ queryKey: ['nsg', nsg.id] });
       setPickedVnetId('');
       setPickedSubnetId('');
     },
-    onError: (e: Error) => {
-      dispatchToast(<Toast><ToastTitle>Attach failed: {e.message}</ToastTitle></Toast>, { intent: 'error' });
-    },
+    onError: (e: Error) => toast.error(`Attach failed: ${e.message}`),
   });
 
   const detachMutation = useMutation({
@@ -604,12 +572,10 @@ function AttachmentsTab({ nsg, tenantId, projectId }: { nsg: NSG; tenantId: stri
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
     },
     onSuccess: () => {
-      dispatchToast(<Toast><ToastTitle>Detached</ToastTitle></Toast>, { intent: 'success' });
+      toast.success('Detached');
       queryClient.invalidateQueries({ queryKey: ['nsg', nsg.id] });
     },
-    onError: (e: Error) => {
-      dispatchToast(<Toast><ToastTitle>Detach failed: {e.message}</ToastTitle></Toast>, { intent: 'error' });
-    },
+    onError: (e: Error) => toast.error(`Detach failed: ${e.message}`),
   });
 
   // Filter candidate subnets to ACTIVE and not already attached.
@@ -619,109 +585,105 @@ function AttachmentsTab({ nsg, tenantId, projectId }: { nsg: NSG; tenantId: stri
   );
 
   return (
-    <Card className={styles.card}>
-      <Toaster toasterId={toasterId} />
-      <div className={styles.cardHeader}>Attachments</div>
+    <Card>
+      <CardContent>
+        <Box sx={{ mb: 2 }}>
+          <CardHeading>Attachments</CardHeading>
+        </Box>
 
-      {(nsg.attachments ?? []).length === 0 ? (
-        <div className={styles.emptyBox}>
-          Not attached to any subnet yet. Attach to a subnet to apply these rules to its
-          traffic.
-        </div>
-      ) : (
-        <Table size="small" aria-label="Attachments">
-          <TableHeader>
-            <TableRow>
-              <TableHeaderCell>VNet</TableHeaderCell>
-              <TableHeaderCell>Subnet</TableHeaderCell>
-              <TableHeaderCell>CIDR</TableHeaderCell>
-              <TableHeaderCell>Attached</TableHeaderCell>
-              <TableHeaderCell style={{ width: 40 }}></TableHeaderCell>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {(nsg.attachments ?? []).map((a) => {
-              const s = subnetById.get(a.target_id);
-              const v = s ? vnetById.get(s.vnet_id) : null;
-              return (
-                <TableRow key={a.id}>
-                  <TableCell>{v?.name ?? '—'}</TableCell>
-                  <TableCell>{s?.name ?? a.target_id}</TableCell>
-                  <TableCell className={styles.mono}>{s?.cidr ?? '—'}</TableCell>
-                  <TableCell style={{ color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 }}>
-                    {fmtDate(a.created_at)}
-                  </TableCell>
-                  <TableCell>
-                    <Button
-                      appearance="subtle"
-                      icon={<Delete20Regular />}
-                      aria-label="Detach"
-                      onClick={async () => {
-                        const ok = await confirmDialog({
-                          title: 'Detach subnet?',
-                          body: `Remove the association between "${s?.name ?? a.target_id}" and this security group. Rules will no longer apply to that subnet.`,
-                          confirmLabel: 'Detach',
-                          destructive: true,
-                        });
-                        if (ok) detachMutation.mutate(a.id);
-                      }}
-                      disabled={detachMutation.isPending}
-                    />
-                  </TableCell>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      )}
+        {(nsg.attachments ?? []).length === 0 ? (
+          <Box sx={emptyBoxSx}>
+            <Typography variant="body2">
+              Not attached to any subnet yet. Attach to a subnet to apply these rules to its
+              traffic.
+            </Typography>
+          </Box>
+        ) : (
+          <Table size="small" aria-label="Attachments">
+            <TableHead>
+              <TableRow>
+                <TableCell>VNet</TableCell>
+                <TableCell>Subnet</TableCell>
+                <TableCell>CIDR</TableCell>
+                <TableCell>Attached</TableCell>
+                <TableCell sx={{ width: 40 }} />
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {(nsg.attachments ?? []).map((a) => {
+                const s = subnetById.get(a.target_id);
+                const v = s ? vnetById.get(s.vnet_id) : null;
+                return (
+                  <TableRow key={a.id}>
+                    <TableCell>{v?.name ?? '—'}</TableCell>
+                    <TableCell>{s?.name ?? a.target_id}</TableCell>
+                    <TableCell sx={{ fontFamily: 'monospace' }}>{s?.cidr ?? '—'}</TableCell>
+                    <TableCell sx={{ color: 'text.secondary' }}>{fmtDate(a.created_at)}</TableCell>
+                    <TableCell>
+                      <IconButton
+                        size="small"
+                        aria-label="Detach"
+                        onClick={async () => {
+                          const ok = await confirmDialog({
+                            title: 'Detach subnet?',
+                            body: `Remove the association between "${s?.name ?? a.target_id}" and this security group. Rules will no longer apply to that subnet.`,
+                            confirmLabel: 'Detach',
+                            destructive: true,
+                          });
+                          if (ok) detachMutation.mutate(a.id);
+                        }}
+                        disabled={detachMutation.isPending}
+                      >
+                        <Trash2 size={18} />
+                      </IconButton>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        )}
 
-      <div className={styles.attachRow} style={{ marginTop: tokens.spacingVerticalL }}>
-        <Field label="VNet" style={{ flex: 1 }}>
-          <Dropdown
-            placeholder={vnetsQuery.isLoading ? 'Loading…' : 'Select a VNet'}
-            value={vnetById.get(pickedVnetId)?.name ?? ''}
-            selectedOptions={pickedVnetId ? [pickedVnetId] : []}
-            onOptionSelect={(_, d) => {
-              setPickedVnetId(d.optionValue ?? '');
-              setPickedSubnetId('');
-            }}
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-end', mt: 3 }}>
+          <Box sx={{ flex: 1 }}>
+            <SelectField
+              label="VNet"
+              value={pickedVnetId}
+              onChange={(value) => {
+                setPickedVnetId(value);
+                setPickedSubnetId('');
+              }}
+              placeholder={vnetsQuery.isLoading ? 'Loading…' : 'Select a VNet'}
+              options={(vnetsQuery.data ?? [])
+                .filter((v) => v.status === 'ACTIVE')
+                .map((v) => ({ value: v.id, label: v.name }))}
+            />
+          </Box>
+          <Box sx={{ flex: 1 }}>
+            <SelectField
+              label="Subnet"
+              value={pickedSubnetId}
+              onChange={setPickedSubnetId}
+              placeholder={
+                !pickedVnetId
+                  ? 'Pick a VNet first'
+                  : candidateSubnets.length === 0
+                  ? 'No eligible subnets'
+                  : 'Select a subnet'
+              }
+              options={candidateSubnets.map((s) => ({ value: s.id, label: `${s.name} (${s.cidr})` }))}
+              disabled={!pickedVnetId}
+            />
+          </Box>
+          <Button
+            variant="contained"
+            onClick={() => attachMutation.mutate()}
+            disabled={!pickedSubnetId || attachMutation.isPending}
           >
-            {(vnetsQuery.data ?? [])
-              .filter((v) => v.status === 'ACTIVE')
-              .map((v) => (
-                <Option key={v.id} value={v.id} text={v.name}>{v.name}</Option>
-              ))}
-          </Dropdown>
-        </Field>
-        <Field label="Subnet" style={{ flex: 1 }}>
-          <Dropdown
-            placeholder={
-              !pickedVnetId
-                ? 'Pick a VNet first'
-                : candidateSubnets.length === 0
-                ? 'No eligible subnets'
-                : 'Select a subnet'
-            }
-            value={candidateSubnets.find((s) => s.id === pickedSubnetId)?.name ?? ''}
-            selectedOptions={pickedSubnetId ? [pickedSubnetId] : []}
-            onOptionSelect={(_, d) => setPickedSubnetId(d.optionValue ?? '')}
-            disabled={!pickedVnetId}
-          >
-            {candidateSubnets.map((s) => (
-              <Option key={s.id} value={s.id} text={s.name}>
-                {s.name} ({s.cidr})
-              </Option>
-            ))}
-          </Dropdown>
-        </Field>
-        <Button
-          appearance="primary"
-          onClick={() => attachMutation.mutate()}
-          disabled={!pickedSubnetId || attachMutation.isPending}
-        >
-          {attachMutation.isPending ? 'Attaching…' : 'Attach'}
-        </Button>
-      </div>
+            {attachMutation.isPending ? 'Attaching…' : 'Attach'}
+          </Button>
+        </Stack>
+      </CardContent>
     </Card>
   );
 }

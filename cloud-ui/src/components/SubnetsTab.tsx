@@ -1,52 +1,17 @@
-import {
-  Body1,
-  Button,
-  Menu,
-  MenuItem,
-  MenuList,
-  MenuPopover,
-  MenuTrigger,
-  Spinner,
-  Table,
-  TableBody,
-  TableCell,
-  TableHeader,
-  TableHeaderCell,
-  TableRow,
-  Toast,
-  ToastTitle,
-  Toaster,
-  makeStyles,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import { Add20Regular, MoreHorizontal20Regular } from '@fluentui/react-icons';
+import { Box, Button, ListingTable, MenuItem, Stack, Typography } from '@wso2/oxygen-ui';
+import { Plus, Split } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useApi } from '../api/useApi';
 import { useActiveProject } from '../hooks/useActiveProject';
+import { fmtDate } from '../lib/date';
+import { EmptyState, ErrorState, LoadingState } from './list/PageStates';
+import { RowActions } from './list/RowActions';
 import { useConfirmDialog } from './useConfirmDialog';
 import StatusPill from './StatusPill';
 import SubnetCreateDrawer from './SubnetCreateDrawer';
-
-const useStyles = makeStyles({
-  root: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM },
-  toolbar: { display: 'flex', gap: tokens.spacingHorizontalS },
-  tableWrap: { padding: 0, overflow: 'hidden' },
-  monoCell: { fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase200 },
-  mutedCell: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 },
-  empty: {
-    padding: tokens.spacingHorizontalXXL,
-    textAlign: 'center',
-    color: tokens.colorNeutralForeground3,
-    border: `1px dashed ${tokens.colorNeutralStroke2}`,
-    borderRadius: tokens.borderRadiusMedium,
-  },
-  errorCard: { padding: tokens.spacingHorizontalL, color: tokens.colorPaletteRedForeground1 },
-  loadingCard: { padding: tokens.spacingHorizontalXXL, display: 'flex', justifyContent: 'center' },
-});
+import { useToast } from './toast/useToast';
 
 interface Subnet {
   id: string;
@@ -60,11 +25,6 @@ interface Subnet {
   created_at: string;
 }
 
-function fmtDate(iso: string): string {
-  const d = new Date(iso);
-  return isNaN(d.getTime()) ? iso : d.toLocaleString();
-}
-
 interface SubnetsTabProps {
   vnetId: string;
   /** Parent VNet's address_space — used to check the new subnet fits inside one of these. */
@@ -72,11 +32,9 @@ interface SubnetsTabProps {
 }
 
 export default function SubnetsTab({ vnetId, vnetAddressSpace }: SubnetsTabProps) {
-  const styles = useStyles();
   const api = useApi();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
   const confirmDialog = useConfirmDialog();
@@ -120,12 +78,10 @@ export default function SubnetsTab({ vnetId, vnetAddressSpace }: SubnetsTabProps
       }
     },
     onSuccess: () => {
-      dispatchToast(<Toast><ToastTitle>Delete requested</ToastTitle></Toast>, { intent: 'success' });
+      toast.success('Delete requested');
       queryClient.invalidateQueries({ queryKey: ['subnets', tenantId, projectId, vnetId] });
     },
-    onError: (e: Error) => {
-      dispatchToast(<Toast><ToastTitle>Delete failed: {e.message}</ToastTitle></Toast>, { intent: 'error' });
-    },
+    onError: (e: Error) => toast.error(`Delete failed: ${e.message}`),
   });
 
   const onDelete = async (s: Subnet) => {
@@ -140,90 +96,100 @@ export default function SubnetsTab({ vnetId, vnetAddressSpace }: SubnetsTabProps
   };
 
   return (
-    <div className={styles.root}>
-      <Toaster toasterId={toasterId} />
-
-      <div className={styles.toolbar}>
-        <Button appearance="primary" icon={<Add20Regular />} onClick={() => setCreateOpen(true)}>
+    <Stack spacing={2}>
+      <Stack direction="row" spacing={1}>
+        <Button variant="contained" startIcon={<Plus size={18} />} onClick={() => setCreateOpen(true)}>
           Create subnet
         </Button>
-      </div>
+      </Stack>
 
-      {subnetsQuery.isLoading && (
-        <div className={styles.loadingCard}>
-          <Spinner label="Loading subnets…" />
-        </div>
-      )}
+      {subnetsQuery.isLoading && <LoadingState label="Loading subnets…" />}
 
       {subnetsQuery.isError && !subnetsQuery.isLoading && (
-        <div className={styles.errorCard}>
-          Failed to load subnets: {(subnetsQuery.error as Error).message}
-        </div>
+        <ErrorState message={`Failed to load subnets: ${(subnetsQuery.error as Error).message}`} />
       )}
 
       {!subnetsQuery.isLoading && !subnetsQuery.isError && subnets.length === 0 && (
-        <div className={styles.empty}>
-          <Body1>No subnets yet. Create one above to start placing VMs into this VNet.</Body1>
-        </div>
+        <EmptyState
+          icon={<Split />}
+          title="No subnets yet"
+          description="Create one above to start placing VMs into this VNet."
+        />
       )}
 
       {subnets.length > 0 && (
-        <div className={styles.tableWrap}>
-          <Table size="small" aria-label="Subnets">
-            <TableHeader>
-              <TableRow>
-                <TableHeaderCell>Name</TableHeaderCell>
-                <TableHeaderCell>Status</TableHeaderCell>
-                <TableHeaderCell>CIDR</TableHeaderCell>
-                <TableHeaderCell>Gateway</TableHeaderCell>
-                <TableHeaderCell>Created</TableHeaderCell>
-                <TableHeaderCell style={{ width: 40 }}></TableHeaderCell>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
+        <ListingTable.Container disablePaper>
+          <ListingTable variant="card" density="standard" aria-label="Subnets">
+            <ListingTable.Head>
+              <ListingTable.Row>
+                <ListingTable.Cell>Name</ListingTable.Cell>
+                <ListingTable.Cell>Status</ListingTable.Cell>
+                <ListingTable.Cell>CIDR</ListingTable.Cell>
+                <ListingTable.Cell>Gateway</ListingTable.Cell>
+                <ListingTable.Cell>Created</ListingTable.Cell>
+                <ListingTable.Cell align="right">Actions</ListingTable.Cell>
+              </ListingTable.Row>
+            </ListingTable.Head>
+            <ListingTable.Body>
               {subnets.map((s) => (
-                <TableRow key={s.id}>
-                  <TableCell>
-                    <Body1 style={{ fontWeight: 600 }}>{s.name}</Body1>
-                    <div className={styles.mutedCell}>{s.id}</div>
-                  </TableCell>
-                  <TableCell>
+                <ListingTable.Row key={s.id} variant="card">
+                  <ListingTable.Cell>
+                    <ListingTable.CellIcon
+                      icon={
+                        <Box sx={{ display: 'flex', color: 'text.secondary' }}>
+                          <Split size={20} />
+                        </Box>
+                      }
+                      primary={s.name}
+                      secondary={s.id}
+                    />
+                  </ListingTable.Cell>
+                  <ListingTable.Cell>
                     <StatusPill status={s.status} />
-                  </TableCell>
-                  <TableCell className={styles.monoCell}>{s.cidr}</TableCell>
-                  <TableCell className={styles.monoCell}>{s.gateway ?? '—'}</TableCell>
-                  <TableCell className={styles.mutedCell}>{fmtDate(s.created_at)}</TableCell>
-                  <TableCell>
-                    <Menu>
-                      <MenuTrigger disableButtonEnhancement>
-                        <Button appearance="subtle" icon={<MoreHorizontal20Regular />} aria-label="Actions" />
-                      </MenuTrigger>
-                      <MenuPopover>
-                        <MenuList>
-                          <MenuItem onClick={() => onDelete(s)} disabled={deleteMutation.isPending}>
-                            Delete
-                          </MenuItem>
-                        </MenuList>
-                      </MenuPopover>
-                    </Menu>
-                  </TableCell>
-                </TableRow>
+                  </ListingTable.Cell>
+                  <ListingTable.Cell>
+                    <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
+                      {s.cidr}
+                    </Typography>
+                  </ListingTable.Cell>
+                  <ListingTable.Cell>
+                    <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
+                      {s.gateway ?? '—'}
+                    </Typography>
+                  </ListingTable.Cell>
+                  <ListingTable.Cell>
+                    <Typography variant="body2" color="text.secondary">
+                      {fmtDate(s.created_at)}
+                    </Typography>
+                  </ListingTable.Cell>
+                  <ListingTable.Cell align="right">
+                    <RowActions label={`Actions for ${s.name}`}>
+                      <MenuItem
+                        onClick={() => void onDelete(s)}
+                        disabled={deleteMutation.isPending}
+                        sx={{ color: 'error.main' }}
+                      >
+                        Delete
+                      </MenuItem>
+                    </RowActions>
+                  </ListingTable.Cell>
+                </ListingTable.Row>
               ))}
-            </TableBody>
-          </Table>
-        </div>
+            </ListingTable.Body>
+          </ListingTable>
+        </ListingTable.Container>
       )}
 
       <SubnetCreateDrawer
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         onCreated={() => {
-          dispatchToast(<Toast><ToastTitle>Subnet creating</ToastTitle></Toast>, { intent: 'success' });
+          toast.success('Subnet creating');
           setCreateOpen(false);
         }}
         vnetId={vnetId}
         vnetAddressSpace={vnetAddressSpace}
       />
-    </div>
+    </Stack>
   );
 }

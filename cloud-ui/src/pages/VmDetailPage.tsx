@@ -1,130 +1,33 @@
 import {
-  Body1,
-  Body2,
-  Breadcrumb,
-  BreadcrumbButton,
-  BreadcrumbDivider,
-  BreadcrumbItem,
+  Alert,
+  AlertTitle,
+  Box,
   Button,
   Card,
-  Spinner,
-  Subtitle1,
+  CardContent,
+  CodeBlock,
+  PageContent,
+  PageTitle,
+  Stack,
   Tab,
-  TabList,
-  Title2,
-  Toast,
-  ToastTitle,
+  Tabs,
   Tooltip,
-  Toaster,
-  makeStyles,
-  shorthands,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import {
-  ArrowClockwise20Regular,
-  Copy20Regular,
-  Delete20Regular,
-} from '@fluentui/react-icons';
+  Typography,
+} from '@wso2/oxygen-ui';
+import { Copy, RefreshCw, Trash2 } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { type ReactNode, useState } from 'react';
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import { useApi } from '../api/useApi';
 import { detailErrorMessage } from '../lib/apiError';
+import { fmtDate } from '../lib/date';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { useConfirmDialog } from '../components/useConfirmDialog';
+import { LoadingState } from '../components/list/PageStates';
+import { PropertyGrid } from '../components/detail/PropertyGrid';
 import StatusPill from '../components/StatusPill';
+import { useToast } from '../components/toast/useToast';
 import MembersPage from './MembersPage';
-
-const useStyles = makeStyles({
-  root: {
-    padding: tokens.spacingHorizontalXXL,
-    maxWidth: '1400px',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-  },
-  header: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS },
-  titleRow: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalM },
-  subRow: { color: tokens.colorNeutralForeground3 },
-  cmdBar: {
-    display: 'flex',
-    gap: tokens.spacingHorizontalS,
-    paddingTop: tokens.spacingVerticalS,
-    paddingBottom: tokens.spacingVerticalS,
-    ...shorthands.borderTop('1px', 'solid', tokens.colorNeutralStroke2),
-    ...shorthands.borderBottom('1px', 'solid', tokens.colorNeutralStroke2),
-  },
-  cmdSpacer: { flex: 1 },
-  twoCol: {
-    display: 'grid',
-    gridTemplateColumns: '2fr 1fr',
-    gap: tokens.spacingHorizontalL,
-    alignItems: 'start',
-  },
-  card: { padding: tokens.spacingHorizontalXXL },
-  cardHeader: {
-    fontWeight: tokens.fontWeightSemibold,
-    marginBottom: tokens.spacingVerticalM,
-  },
-  kvList: {
-    display: 'grid',
-    gridTemplateColumns: '180px 1fr',
-    rowGap: tokens.spacingVerticalS,
-    columnGap: tokens.spacingHorizontalL,
-    margin: 0,
-  },
-  kvKey: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 },
-  kvValue: { fontSize: tokens.fontSizeBase200 },
-  mono: { fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase200 },
-  rightStack: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalL },
-  codeBlock: {
-    fontFamily: tokens.fontFamilyMonospace,
-    fontSize: tokens.fontSizeBase200,
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    borderRadius: tokens.borderRadiusMedium,
-    padding: tokens.spacingHorizontalM,
-    whiteSpace: 'pre-wrap',
-    wordBreak: 'break-all',
-    position: 'relative',
-  },
-  copyBtn: {
-    position: 'absolute',
-    top: tokens.spacingVerticalXS,
-    right: tokens.spacingHorizontalXS,
-  },
-  timeline: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM },
-  timelineItem: {
-    display: 'grid',
-    gridTemplateColumns: 'auto 1fr auto',
-    gap: tokens.spacingHorizontalM,
-    alignItems: 'start',
-  },
-  timelineDot: {
-    width: '24px',
-    height: '24px',
-    borderRadius: tokens.borderRadiusCircular,
-    backgroundColor: tokens.colorBrandBackground2,
-    color: tokens.colorBrandForeground1,
-    display: 'grid',
-    placeItems: 'center',
-    fontSize: tokens.fontSizeBase200,
-  },
-  timelineTitle: { fontWeight: tokens.fontWeightSemibold },
-  timelineDesc: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 },
-  timelineTime: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 },
-  noteCard: {
-    padding: tokens.spacingHorizontalL,
-    backgroundColor: tokens.colorNeutralBackground2,
-    color: tokens.colorNeutralForeground3,
-    fontSize: tokens.fontSizeBase200,
-    border: `1px dashed ${tokens.colorNeutralStroke2}`,
-    borderRadius: tokens.borderRadiusMedium,
-  },
-  notFound: { padding: tokens.spacingHorizontalXXXL, textAlign: 'center' },
-});
 
 interface VirtualMachine {
   id: string;
@@ -138,22 +41,76 @@ interface VirtualMachine {
   created_at: string;
 }
 
-function fmtDate(iso: string): string {
-  const d = new Date(iso);
-  return isNaN(d.getTime()) ? iso : d.toLocaleString();
+type VmTab = 'overview' | 'activity' | 'configuration' | 'access';
+
+/** A card's title row, with an optional action (e.g. Copy) on the right. */
+function CardHeading({ title, action }: { title: string; action?: ReactNode }) {
+  return (
+    <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
+      <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+        {title}
+      </Typography>
+      {action}
+    </Stack>
+  );
+}
+
+/** A muted, dashed-border box for "not available yet" notes. */
+function Note({ children }: { children: ReactNode }) {
+  return (
+    <Typography
+      variant="body2"
+      color="text.secondary"
+      component="div"
+      sx={{ p: 2, bgcolor: 'action.hover', border: '1px dashed', borderColor: 'divider', borderRadius: 1 }}
+    >
+      {children}
+    </Typography>
+  );
+}
+
+function TimelineItem({ title, description, time }: { title: string; description: string; time: string }) {
+  return (
+    <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', gap: 1.5, alignItems: 'start' }}>
+      <Box
+        sx={(theme) => ({
+          width: 24,
+          height: 24,
+          borderRadius: '50%',
+          display: 'grid',
+          placeItems: 'center',
+          fontSize: 12,
+          color: 'primary.main',
+          bgcolor: theme.alpha((theme.vars ?? theme).palette.primary.main, 0.12),
+        })}
+      >
+        •
+      </Box>
+      <Box>
+        <Typography variant="body2" sx={{ fontWeight: 600 }}>
+          {title}
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          {description}
+        </Typography>
+      </Box>
+      <Typography variant="body2" color="text.secondary">
+        {time}
+      </Typography>
+    </Box>
+  );
 }
 
 export default function VmDetailPage() {
-  const styles = useStyles();
   const api = useApi();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId, vmId } = useParams<{ tenantId: string; vmId: string }>();
   const { projectId } = useActiveProject();
   const confirmDialog = useConfirmDialog();
-  const [tab, setTab] = useState<'overview' | 'activity' | 'configuration' | 'access'>('overview');
+  const [tab, setTab] = useState<VmTab>('overview');
+  const listPath = `/tenants/${tenantId}/projects/${projectId}/vms`;
 
   const vmQuery = useQuery({
     queryKey: ['vm', tenantId, vmId],
@@ -179,13 +136,11 @@ export default function VmDetailPage() {
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
     },
     onSuccess: () => {
-      dispatchToast(<Toast><ToastTitle>Delete requested — VM will transition to DELETING</ToastTitle></Toast>, { intent: 'success' });
+      toast.success('Delete requested — VM will transition to DELETING');
       queryClient.invalidateQueries({ queryKey: ['vms', tenantId, projectId] });
-      navigate(`/tenants/${tenantId}/projects/${projectId}/vms`);
+      navigate(listPath);
     },
-    onError: (e: Error) => {
-      dispatchToast(<Toast><ToastTitle>Delete failed: {e.message}</ToastTitle></Toast>, { intent: 'error' });
-    },
+    onError: (e: Error) => toast.error(`Delete failed: ${e.message}`),
   });
 
   const onDelete = async () => {
@@ -201,225 +156,176 @@ export default function VmDetailPage() {
 
   const onCopy = (text: string) => {
     void navigator.clipboard.writeText(text);
-    dispatchToast(<Toast><ToastTitle>Copied to clipboard</ToastTitle></Toast>, { intent: 'success' });
+    toast.success('Copied to clipboard');
   };
 
-  if (!vmId) return <div className={styles.root}>No VM ID in URL</div>;
+  const copyButton = (text: string) => (
+    <Button size="small" startIcon={<Copy size={16} />} onClick={() => onCopy(text)}>
+      Copy
+    </Button>
+  );
+
+  const backButton = <PageTitle.BackButton component={<RouterLink to={listPath} />}>Back to VMs</PageTitle.BackButton>;
+
+  if (!vmId) {
+    return (
+      <PageContent>
+        <Typography variant="body2">No VM ID in URL</Typography>
+      </PageContent>
+    );
+  }
 
   if (vmQuery.isLoading) {
     return (
-      <div className={styles.root}>
-        <Card><div style={{ padding: tokens.spacingHorizontalXXL, textAlign: 'center' }}>
-          <Spinner label="Loading VM…" />
-        </div></Card>
-      </div>
+      <PageContent>
+        <LoadingState label="Loading VM…" />
+      </PageContent>
     );
   }
 
-  if (vmQuery.isError) {
+  if (vmQuery.isError || !vmQuery.data) {
     return (
-      <div className={styles.root}>
-        <Card>
-          <div className={styles.notFound}>
-            <Subtitle1>VM not found</Subtitle1>
-            <Body1 style={{ color: tokens.colorNeutralForeground3, marginTop: tokens.spacingVerticalS }}>
-              {detailErrorMessage(vmQuery.error, 'VM')}
-            </Body1>
-            <Button
-              appearance="primary"
-              style={{ marginTop: tokens.spacingVerticalL }}
-              onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/vms`)}
-            >
-              Back to VMs
-            </Button>
-          </div>
-        </Card>
-      </div>
+      <PageContent>
+        <PageTitle>
+          {backButton}
+          <PageTitle.Header>Virtual machine</PageTitle.Header>
+        </PageTitle>
+        <Alert severity="error">
+          <AlertTitle>VM not found</AlertTitle>
+          {detailErrorMessage(vmQuery.error, 'VM')}
+        </Alert>
+      </PageContent>
     );
   }
 
-  const vm = vmQuery.data!;
+  const vm = vmQuery.data;
   const sshCommand = vm.ip_address ? `ssh -i ${vm.name}.pem ubuntu@${vm.ip_address}` : null;
-
-  const yamlSpec = `apiVersion: dc.wso2.com/v1
-kind: VirtualMachine
-metadata:
-  name: ${vm.name}
-  tenant: ${vm.tenant_id}
-spec:
-  size: ${vm.size ?? 'unknown'}
-status:
-  phase: ${vm.status}
-  ip: ${vm.ip_address ?? '<pending>'}
-  message: ${vm.message ?? ''}`;
+  // The VM exactly as the API returns it, not a hand-built manifest.
+  const vmJson = JSON.stringify(vm, null, 2);
 
   return (
-    <div className={styles.root}>
-      <Toaster toasterId={toasterId} />
-
-      <Breadcrumb>
-        <BreadcrumbItem>
-          <BreadcrumbButton onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/vms`)}>
-            Virtual machines
-          </BreadcrumbButton>
-        </BreadcrumbItem>
-        <BreadcrumbDivider />
-        <BreadcrumbItem>
-          <BreadcrumbButton current>{vm.name}</BreadcrumbButton>
-        </BreadcrumbItem>
-      </Breadcrumb>
-
-      <div className={styles.header}>
-        <div className={styles.titleRow}>
-          <Title2>{vm.name}</Title2>
-          <StatusPill status={vm.status} />
-        </div>
-        <div className={styles.subRow}>
-          <span className={styles.mono}>{vm.id}</span>
-          {' · created '}
-          {fmtDate(vm.created_at)}
-        </div>
-      </div>
-
-      <div className={styles.cmdBar}>
-        <Tooltip content="Refetch VM" relationship="label">
+    <PageContent>
+      <PageTitle>
+        {backButton}
+        <PageTitle.Header>{vm.name}</PageTitle.Header>
+        <PageTitle.SubHeader>
+          <Stack direction="row" component="span" spacing={1.5} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+            <StatusPill status={vm.status} />
+            <span>
+              <Box component="span" sx={{ fontFamily: 'monospace' }}>
+                {vm.id}
+              </Box>
+              {' · created '}
+              {fmtDate(vm.created_at)}
+            </span>
+          </Stack>
+        </PageTitle.SubHeader>
+        <PageTitle.Actions>
+          <Tooltip title="Refetch VM">
+            <span style={{ display: 'inline-flex' }}>
+              <Button
+                variant="outlined"
+                startIcon={<RefreshCw size={18} />}
+                onClick={() => vmQuery.refetch()}
+                disabled={vmQuery.isFetching}
+              >
+                Refresh
+              </Button>
+            </span>
+          </Tooltip>
           <Button
-            appearance="subtle"
-            icon={<ArrowClockwise20Regular />}
-            onClick={() => vmQuery.refetch()}
-            disabled={vmQuery.isFetching}
+            variant="outlined"
+            color="error"
+            startIcon={<Trash2 size={18} />}
+            onClick={onDelete}
+            disabled={deleteMutation.isPending || vm.status === 'DELETING'}
           >
-            Refresh
+            {vm.status === 'DELETING' ? 'Deleting…' : 'Delete'}
           </Button>
-        </Tooltip>
-        <div className={styles.cmdSpacer} />
-        <Button
-          appearance="subtle"
-          icon={<Delete20Regular />}
-          onClick={onDelete}
-          disabled={deleteMutation.isPending || vm.status === 'DELETING'}
-          style={{ color: tokens.colorPaletteRedForeground1 }}
-        >
-          {vm.status === 'DELETING' ? 'Deleting…' : 'Delete'}
-        </Button>
-      </div>
+        </PageTitle.Actions>
+      </PageTitle>
 
-      <TabList selectedValue={tab} onTabSelect={(_, d) => setTab(d.value as typeof tab)}>
-        <Tab value="overview">Overview</Tab>
-        <Tab value="activity">Activity</Tab>
-        <Tab value="configuration">Configuration</Tab>
-        <Tab value="access">Access control</Tab>
-      </TabList>
+      <Stack spacing={3}>
+        <Tabs value={tab} onChange={(_e, value: VmTab) => setTab(value)} variant="scrollable">
+          <Tab value="overview" label="Overview" />
+          <Tab value="activity" label="Activity" />
+          <Tab value="configuration" label="Configuration" />
+          <Tab value="access" label="Access control" />
+        </Tabs>
 
-      {tab === 'overview' && (
-        <div className={styles.twoCol}>
-          <Card className={styles.card}>
-            <div className={styles.cardHeader}>General</div>
-            <dl className={styles.kvList}>
-              <dt className={styles.kvKey}>Resource ID</dt>
-              <dd className={`${styles.kvValue} ${styles.mono}`}>{vm.id}</dd>
-              <dt className={styles.kvKey}>Tenant</dt>
-              <dd className={styles.kvValue}>{vm.tenant_id}</dd>
-              <dt className={styles.kvKey}>Status</dt>
-              <dd className={styles.kvValue}><StatusPill status={vm.status} /></dd>
-              <dt className={styles.kvKey}>Size</dt>
-              <dd className={styles.kvValue}>{vm.size ?? '—'}</dd>
-              <dt className={styles.kvKey}>IP address</dt>
-              <dd className={`${styles.kvValue} ${styles.mono}`}>{vm.ip_address ?? '— (pending)'}</dd>
-              <dt className={styles.kvKey}>Created</dt>
-              <dd className={styles.kvValue}>{fmtDate(vm.created_at)}</dd>
-              {vm.message && (
-                <>
-                  <dt className={styles.kvKey}>Message</dt>
-                  <dd className={styles.kvValue}>{vm.message}</dd>
-                </>
-              )}
-            </dl>
-          </Card>
-
-          <div className={styles.rightStack}>
-            <Card className={styles.card}>
-              <div className={styles.cardHeader}>SSH connection</div>
-              {sshCommand ? (
-                <>
-                  <Body2 style={{ color: tokens.colorNeutralForeground3, display: 'block', marginBottom: tokens.spacingVerticalS }}>
-                    Connect using the private key downloaded at creation time.
-                  </Body2>
-                  <div className={styles.codeBlock}>
-                    {sshCommand}
-                    <Button
-                      className={styles.copyBtn}
-                      appearance="subtle"
-                      size="small"
-                      icon={<Copy20Regular />}
-                      onClick={() => onCopy(sshCommand)}
-                      aria-label="Copy"
-                    />
-                  </div>
-                </>
-              ) : (
-                <div className={styles.noteCard}>
-                  IP address not yet assigned. Once the VM reaches Active and the
-                  qemu-guest-agent reports an IP, the SSH command appears here.
-                </div>
-              )}
-            </Card>
-          </div>
-        </div>
-      )}
-
-      {tab === 'activity' && (
-        <Card className={styles.card}>
-          <div className={styles.cardHeader}>Audit timeline</div>
-          <div className={styles.timeline}>
-            <div className={styles.timelineItem}>
-              <div className={styles.timelineDot}>•</div>
-              <div>
-                <div className={styles.timelineTitle}>Provisioning requested</div>
-                <div className={styles.timelineDesc}>Size: {vm.size ?? 'unknown'}</div>
-              </div>
-              <div className={styles.timelineTime}>{fmtDate(vm.created_at)}</div>
-            </div>
-            <div className={styles.timelineItem}>
-              <div className={styles.timelineDot}>•</div>
-              <div>
-                <div className={styles.timelineTitle}>Current status: {vm.status}</div>
-                <div className={styles.timelineDesc}>{vm.message ?? '—'}</div>
-              </div>
-              <div className={styles.timelineTime}>now</div>
-            </div>
-          </div>
-          <div className={styles.noteCard} style={{ marginTop: tokens.spacingVerticalL }}>
-            Full audit timeline (every state transition, who triggered it, when)
-            arrives once dc-api exposes <code>GET /v1/audit-events</code>. Tracked in
-            FOLLOWUPS.md.
-          </div>
-        </Card>
-      )}
-
-      {tab === 'configuration' && (
-        <Card className={styles.card}>
-          <div className={styles.cardHeader}>Spec (read-only)</div>
-          <div className={styles.codeBlock}>
-            {yamlSpec}
-            <Button
-              className={styles.copyBtn}
-              appearance="subtle"
-              size="small"
-              icon={<Copy20Regular />}
-              onClick={() => onCopy(yamlSpec)}
-              aria-label="Copy"
+        {tab === 'overview' && (
+          <>
+            <PropertyGrid
+              items={[
+                { label: 'Resource ID', value: vm.id, mono: true },
+                { label: 'Tenant', value: vm.tenant_id },
+                { label: 'Status', value: <StatusPill status={vm.status} /> },
+                { label: 'Size', value: vm.size ?? '—' },
+                { label: 'IP address', value: vm.ip_address ?? '— (pending)', mono: true },
+                { label: 'Created', value: fmtDate(vm.created_at) },
+                vm.message && { label: 'Message', value: vm.message },
+              ]}
             />
-          </div>
-        </Card>
-      )}
 
-      {tab === 'access' && (
-        <MembersPage
-          resourceBase={`/v1/tenants/${tenantId}/projects/${projectId}/virtual-machines/${vmId}`}
-          scopeLabel={vm.name}
-        />
-      )}
-    </div>
+            <Card>
+              <CardContent>
+                <CardHeading title="SSH connection" action={sshCommand && copyButton(sshCommand)} />
+                {sshCommand ? (
+                  <>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                      Connect using the private key downloaded at creation time.
+                    </Typography>
+                    <CodeBlock language="bash" code={sshCommand} />
+                  </>
+                ) : (
+                  <Note>
+                    IP address not yet assigned. Once the VM reaches Active and the qemu-guest-agent reports an IP, the
+                    SSH command appears here.
+                  </Note>
+                )}
+              </CardContent>
+            </Card>
+          </>
+        )}
+
+        {tab === 'activity' && (
+          <Card>
+            <CardContent>
+              <CardHeading title="Audit timeline" />
+              <Stack spacing={2}>
+                <TimelineItem
+                  title="Provisioning requested"
+                  description={`Size: ${vm.size ?? 'unknown'}`}
+                  time={fmtDate(vm.created_at)}
+                />
+                <TimelineItem title={`Current status: ${vm.status}`} description={vm.message ?? '—'} time="now" />
+              </Stack>
+              <Box sx={{ mt: 2 }}>
+                <Note>
+                  This tab shows only when the VM was requested and its current status. It does not yet show the
+                  VM's full history: every state change, who triggered it, and when.
+                </Note>
+              </Box>
+            </CardContent>
+          </Card>
+        )}
+
+        {tab === 'configuration' && (
+          <Card>
+            <CardContent>
+              <CardHeading title="JSON view" action={copyButton(vmJson)} />
+              <CodeBlock language="json" code={vmJson} />
+            </CardContent>
+          </Card>
+        )}
+
+        {tab === 'access' && (
+          <MembersPage
+            resourceBase={`/v1/tenants/${tenantId}/projects/${projectId}/virtual-machines/${vmId}`}
+            scopeLabel={vm.name}
+          />
+        )}
+      </Stack>
+    </PageContent>
   );
 }

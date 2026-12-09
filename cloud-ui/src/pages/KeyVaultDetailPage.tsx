@@ -1,39 +1,30 @@
 import {
-  Body1,
+  Alert,
+  AlertTitle,
+  Box,
   Button,
   Card,
-  MessageBar,
-  MessageBarBody,
-  MessageBarTitle,
-  Spinner,
-  Subtitle1,
+  CardContent,
+  PageContent,
+  PageTitle,
+  Stack,
   Tab,
-  TabList,
-  Title2,
-  Toast,
-  ToastTitle,
-  Toaster,
-  makeStyles,
-  shorthands,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import {
-  ArrowLeft20Regular,
-  Delete20Regular,
-  ArrowSync20Regular,
-  Key20Regular,
-} from '@fluentui/react-icons';
+  Tabs,
+  Typography,
+} from '@wso2/oxygen-ui';
+import { KeyRound, RotateCcwKey, Trash2 } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import { useApi } from '../api/useApi';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { useConfirmDialog } from '../components/useConfirmDialog';
 import KeyVaultSecretsTab from '../components/KeyVaultSecretsTab';
 import SecretRevealBanner, { type Secret } from '../components/SecretRevealBanner';
 import StatusPill from '../components/StatusPill';
+import { LoadingState } from '../components/list/PageStates';
+import { PropertyGrid } from '../components/detail/PropertyGrid';
+import { useToast } from '../components/toast/useToast';
 import { fmtDate } from '../lib/date';
 import { detailErrorMessage } from '../lib/apiError';
 import MembersPage from './MembersPage';
@@ -59,66 +50,15 @@ interface Credentials {
   backend_port: string;
 }
 
-const useStyles = makeStyles({
-  root: {
-    padding: tokens.spacingHorizontalXXL,
-    maxWidth: '900px',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-  },
-  header: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS },
-  backButton: { alignSelf: 'flex-start' },
-  cmdBar: {
-    display: 'flex',
-    gap: tokens.spacingHorizontalS,
-    paddingTop: tokens.spacingVerticalS,
-    paddingBottom: tokens.spacingVerticalS,
-    ...shorthands.borderTop('1px', 'solid', tokens.colorNeutralStroke2),
-    ...shorthands.borderBottom('1px', 'solid', tokens.colorNeutralStroke2),
-  },
-  card: { padding: tokens.spacingHorizontalXXL },
-  cardHeader: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalS,
-    paddingBottom: tokens.spacingVerticalM,
-  },
-  grid: {
-    display: 'grid',
-    gridTemplateColumns: '180px 1fr',
-    rowGap: tokens.spacingVerticalM,
-    columnGap: tokens.spacingHorizontalL,
-  },
-  label: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 },
-  value: { fontSize: tokens.fontSizeBase300 },
-  mono: {
-    fontFamily: tokens.fontFamilyMonospace,
-    fontSize: tokens.fontSizeBase200,
-    wordBreak: 'break-all',
-  },
-  loading: {
-    padding: tokens.spacingHorizontalXXL,
-    display: 'flex',
-    justifyContent: 'center',
-  },
-  credsAction: {
-    display: 'flex',
-    gap: tokens.spacingHorizontalM,
-    alignItems: 'center',
-  },
-});
-
 export default function KeyVaultDetailPage() {
-  const styles = useStyles();
   const api = useApi();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId, kvId } = useParams<{ tenantId: string; kvId: string }>();
   const { projectId } = useActiveProject();
   const confirmDialog = useConfirmDialog();
+  const listPath = `/tenants/${tenantId}/projects/${projectId}/keyvaults`;
 
   const [tab, setTab] = useState<'overview' | 'secrets' | 'access'>('overview');
   const [revealedSecrets, setRevealedSecrets] = useState<Secret[] | null>(null);
@@ -189,11 +129,7 @@ export default function KeyVaultDetailPage() {
         },
       ]);
     },
-    onError: (e: Error) => {
-      dispatchToast(<Toast><ToastTitle>{e.message}</ToastTitle></Toast>, {
-        intent: 'warning',
-      });
-    },
+    onError: (e: Error) => toast.show(e.message, 'warning'),
   });
 
   const rotateMutation = useMutation({
@@ -218,16 +154,9 @@ export default function KeyVaultDetailPage() {
         { label: 'Vault path', value: c.mount_path },
         { label: 'Vault endpoint', value: `${c.backend_address}:${c.backend_port}` },
       ]);
-      dispatchToast(
-        <Toast><ToastTitle>Credentials rotated — old credentials are now invalid</ToastTitle></Toast>,
-        { intent: 'success' },
-      );
+      toast.success('Credentials rotated — old credentials are now invalid');
     },
-    onError: (e: Error) => {
-      dispatchToast(<Toast><ToastTitle>Rotate failed: {e.message}</ToastTitle></Toast>, {
-        intent: 'error',
-      });
-    },
+    onError: (e: Error) => toast.error(`Rotate failed: ${e.message}`),
   });
 
   const deleteMutation = useMutation({
@@ -241,18 +170,11 @@ export default function KeyVaultDetailPage() {
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
     },
     onSuccess: () => {
-      dispatchToast(
-        <Toast><ToastTitle>Delete requested — vault transitioning to DELETING</ToastTitle></Toast>,
-        { intent: 'success' },
-      );
+      toast.success('Delete requested — vault transitioning to DELETING');
       queryClient.invalidateQueries({ queryKey: ['keyvaults', tenantId, projectId] });
-      navigate(`/tenants/${tenantId}/projects/${projectId}/keyvaults`);
+      navigate(listPath);
     },
-    onError: (e: Error) => {
-      dispatchToast(<Toast><ToastTitle>Delete failed: {e.message}</ToastTitle></Toast>, {
-        intent: 'error',
-      });
-    },
+    onError: (e: Error) => toast.error(`Delete failed: ${e.message}`),
   });
 
   const onDelete = async () => {
@@ -267,36 +189,30 @@ export default function KeyVaultDetailPage() {
     deleteMutation.mutate();
   };
 
+  const backButton = (
+    <PageTitle.BackButton component={<RouterLink to={listPath} />}>Back to key vaults</PageTitle.BackButton>
+  );
+
   if (kvQuery.isLoading) {
     return (
-      <div className={styles.root}>
-        <Toaster toasterId={toasterId} />
-        <div className={styles.loading}>
-          <Spinner label="Loading key vault…" />
-        </div>
-      </div>
+      <PageContent>
+        <LoadingState label="Loading key vault…" />
+      </PageContent>
     );
   }
 
   if (kvQuery.isError || !kvQuery.data) {
     return (
-      <div className={styles.root}>
-        <Toaster toasterId={toasterId} />
-        <Button
-          appearance="subtle"
-          icon={<ArrowLeft20Regular />}
-          onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/keyvaults`)}
-          className={styles.backButton}
-        >
-          Back to key vaults
-        </Button>
-        <MessageBar intent="error">
-          <MessageBarBody>
-            <MessageBarTitle>Failed to load key vault</MessageBarTitle>
-            {detailErrorMessage(kvQuery.error, 'key vault')}
-          </MessageBarBody>
-        </MessageBar>
-      </div>
+      <PageContent>
+        <PageTitle>
+          {backButton}
+          <PageTitle.Header>Key vault</PageTitle.Header>
+        </PageTitle>
+        <Alert severity="error">
+          <AlertTitle>Failed to load key vault</AlertTitle>
+          {detailErrorMessage(kvQuery.error, 'key vault')}
+        </Alert>
+      </PageContent>
     );
   }
 
@@ -305,159 +221,141 @@ export default function KeyVaultDetailPage() {
   const isActive = kv.status === 'ACTIVE';
 
   return (
-    <div className={styles.root}>
-      <Toaster toasterId={toasterId} />
+    <PageContent>
+      <PageTitle>
+        {backButton}
+        <PageTitle.Header>{kv.name}</PageTitle.Header>
+        <PageTitle.SubHeader>
+          <Stack component="span" direction="row" spacing={1.5} sx={{ alignItems: 'center', display: 'inline-flex' }}>
+            <StatusPill status={kv.status} />
+            {kv.message && <span>{kv.message}</span>}
+          </Stack>
+        </PageTitle.SubHeader>
+        <PageTitle.Actions>
+          <Button
+            variant="outlined"
+            color="error"
+            startIcon={<Trash2 size={18} />}
+            onClick={onDelete}
+            disabled={isDeleting}
+          >
+            Delete
+          </Button>
+        </PageTitle.Actions>
+      </PageTitle>
 
-      <Button
-        appearance="subtle"
-        icon={<ArrowLeft20Regular />}
-        onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/keyvaults`)}
-        className={styles.backButton}
-      >
-        Back to key vaults
-      </Button>
-
-      <div className={styles.header}>
-        <Title2>{kv.name}</Title2>
-        <Subtitle1 style={{ color: tokens.colorNeutralForeground3 }}>
-          <StatusPill status={kv.status} />
-          {kv.message && <span style={{ marginLeft: tokens.spacingHorizontalM }}>{kv.message}</span>}
-        </Subtitle1>
-      </div>
-
-      <div className={styles.cmdBar}>
-        <Button
-          appearance="subtle"
-          icon={<Delete20Regular />}
-          onClick={onDelete}
-          disabled={isDeleting}
-        >
-          Delete
-        </Button>
-      </div>
-
-      {kv.status === 'PENDING' && (
-        <MessageBar intent="info">
-          <MessageBarBody>
-            <MessageBarTitle>Provisioning</MessageBarTitle>
+      <Stack spacing={3}>
+        {kv.status === 'PENDING' && (
+          <Alert severity="info">
+            <AlertTitle>Provisioning</AlertTitle>
             The first vault in a tenant takes ~2–3 minutes to set up; subsequent vaults
             are ready in seconds. This page refreshes every 5s.
-          </MessageBarBody>
-        </MessageBar>
-      )}
+          </Alert>
+        )}
 
-      {kv.status === 'FAILED' && (
-        <MessageBar intent="error">
-          <MessageBarBody>
-            <MessageBarTitle>Provisioning failed</MessageBarTitle>
-            {kv.message ?? 'The KVI controller reported an error.'} Delete and recreate.
-          </MessageBarBody>
-        </MessageBar>
-      )}
+        {kv.status === 'FAILED' && (
+          <Alert severity="error">
+            <AlertTitle>Provisioning failed</AlertTitle>
+            {kv.message ?? 'The key vault controller reported an error.'} Delete and recreate.
+          </Alert>
+        )}
 
-      <TabList selectedValue={tab} onTabSelect={(_, d) => setTab(d.value as typeof tab)}>
-        <Tab value="overview">Overview</Tab>
-        <Tab value="secrets" disabled={!isActive}>Secrets</Tab>
-        <Tab value="access">Access control</Tab>
-      </TabList>
+        <Tabs value={tab} onChange={(_e, value: typeof tab) => setTab(value)} variant="scrollable">
+          <Tab value="overview" label="Overview" />
+          <Tab value="secrets" label="Secrets" disabled={!isActive} />
+          <Tab value="access" label="Access control" />
+        </Tabs>
 
-      {tab === 'secrets' && <KeyVaultSecretsTab vaultId={kv.id} />}
+        {tab === 'secrets' && <KeyVaultSecretsTab vaultId={kv.id} />}
 
-      {tab === 'access' && (
-        <MembersPage
-          resourceBase={`/v1/tenants/${tenantId}/projects/${projectId}/keyvaults/${kvId}`}
-          scopeLabel={kv.name}
-        />
-      )}
+        {tab === 'access' && (
+          <MembersPage
+            resourceBase={`/v1/tenants/${tenantId}/projects/${projectId}/keyvaults/${kvId}`}
+            scopeLabel={kv.name}
+          />
+        )}
 
-      {tab === 'overview' && (
-      <>
-      <Card className={styles.card}>
-        <div className={styles.cardHeader}>
-          <Subtitle1>Details</Subtitle1>
-        </div>
-        <div className={styles.grid}>
-          <div className={styles.label}>Vault ID</div>
-          <div className={`${styles.value} ${styles.mono}`}>{kv.id}</div>
-          <div className={styles.label}>Tenant / Project</div>
-          <div className={styles.value}>{tenantId} / {projectId}</div>
-          <div className={styles.label}>Soft-delete window</div>
-          <div className={styles.value}>{kv.soft_delete_days} days</div>
-          <div className={styles.label}>Created</div>
-          <div className={styles.value}>{fmtDate(kv.created_at)}</div>
-        </div>
-      </Card>
-
-      <Card className={styles.card}>
-        <div className={styles.cardHeader}>
-          <Subtitle1>Workload credentials</Subtitle1>
-          <Body1 style={{ color: tokens.colorNeutralForeground3 }}>
-            Credentials scoped to this vault. Workloads use them to read and write secrets
-            at runtime. <strong style={{ color: tokens.colorPaletteDarkOrangeForeground1, fontWeight: tokens.fontWeightBold }}>Shown once</strong> — they are not stored after retrieval.
-          </Body1>
-        </div>
-
-        {revealedSecrets && (
-          <div style={{ marginBottom: tokens.spacingVerticalL }}>
-            <SecretRevealBanner
-              title={`Credentials for ${kv.name}`}
-              description="Save these values now — they will not be shown again. If you lose them, click Rotate to mint a fresh set."
-              secrets={revealedSecrets}
-              onDismiss={() => setRevealedSecrets(null)}
-              onCopy={(label) =>
-                dispatchToast(
-                  <Toast><ToastTitle>Copied {label}</ToastTitle></Toast>,
-                  { intent: 'success' },
-                )
-              }
+        {tab === 'overview' && (
+          <>
+            <PropertyGrid
+              items={[
+                { label: 'Vault ID', value: kv.id, mono: true },
+                { label: 'Tenant / Project', value: `${tenantId} / ${projectId}` },
+                { label: 'Soft-delete window', value: `${kv.soft_delete_days} days` },
+                { label: 'Created', value: fmtDate(kv.created_at) },
+              ]}
             />
-          </div>
-        )}
 
-        {credsAlreadyTakenAt && !revealedSecrets && (
-          <MessageBar intent="warning" style={{ marginBottom: tokens.spacingVerticalM }}>
-            <MessageBarBody>
-              Credentials were already retrieved on {fmtDate(credsAlreadyTakenAt)}.
-              Rotate via the operator if you need fresh ones.
-            </MessageBarBody>
-          </MessageBar>
-        )}
+            <Card>
+              <CardContent>
+                <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 0.5 }}>
+                  Workload credentials
+                </Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                  Credentials scoped to this vault. Workloads use them to read and write secrets
+                  at runtime.{' '}
+                  <Box component="strong" sx={{ color: 'warning.main', fontWeight: 700 }}>
+                    Shown once
+                  </Box>{' '}
+                  — they are not stored after retrieval.
+                </Typography>
 
-        <div className={styles.credsAction}>
-          <Button
-            appearance="primary"
-            icon={<Key20Regular />}
-            onClick={() => credsMutation.mutate()}
-            disabled={!isActive || credsMutation.isPending || Boolean(credsAlreadyTakenAt)}
-          >
-            {credsMutation.isPending ? 'Retrieving…' : 'Retrieve credentials'}
-          </Button>
-          <Button
-            appearance="secondary"
-            icon={<ArrowSync20Regular />}
-            onClick={async () => {
-              const ok = await confirmDialog({
-                title: `Rotate credentials for "${kv.name}"?`,
-                body: 'Invalidates the current credentials and mints a fresh set. Old credentials stop working IMMEDIATELY — any workload still using them will fail to authenticate. The new credentials are shown ONCE.',
-                confirmLabel: 'Rotate',
-                destructive: true,
-              });
-              if (!ok) return;
-              rotateMutation.mutate();
-            }}
-            disabled={!isActive || rotateMutation.isPending}
-          >
-            {rotateMutation.isPending ? 'Rotating…' : 'Rotate credentials'}
-          </Button>
-          {!isActive && (
-            <Body1 style={{ color: tokens.colorNeutralForeground3 }}>
-              Available once the vault is Active.
-            </Body1>
-          )}
-        </div>
-      </Card>
-      </>
-      )}
-    </div>
+                {revealedSecrets && (
+                  <Box sx={{ mb: 2 }}>
+                    <SecretRevealBanner
+                      title={`Credentials for ${kv.name}`}
+                      description="Save these values now — they will not be shown again. If you lose them, click Rotate to mint a fresh set."
+                      secrets={revealedSecrets}
+                      onDismiss={() => setRevealedSecrets(null)}
+                      onCopy={(label) => toast.success(`Copied ${label}`)}
+                    />
+                  </Box>
+                )}
+
+                {credsAlreadyTakenAt && !revealedSecrets && (
+                  <Alert severity="warning" sx={{ mb: 1.5 }}>
+                    Credentials were already retrieved on {fmtDate(credsAlreadyTakenAt)}.
+                    Rotate via the operator if you need fresh ones.
+                  </Alert>
+                )}
+
+                <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+                  <Button
+                    variant="contained"
+                    startIcon={<KeyRound size={18} />}
+                    onClick={() => credsMutation.mutate()}
+                    disabled={!isActive || credsMutation.isPending || Boolean(credsAlreadyTakenAt)}
+                  >
+                    {credsMutation.isPending ? 'Retrieving…' : 'Retrieve credentials'}
+                  </Button>
+                  <Button
+                    variant="outlined"
+                    startIcon={<RotateCcwKey size={18} />}
+                    onClick={async () => {
+                      const ok = await confirmDialog({
+                        title: `Rotate credentials for "${kv.name}"?`,
+                        body: 'Invalidates the current credentials and mints a fresh set. Old credentials stop working IMMEDIATELY — any workload still using them will fail to authenticate. The new credentials are shown ONCE.',
+                        confirmLabel: 'Rotate',
+                        destructive: true,
+                      });
+                      if (!ok) return;
+                      rotateMutation.mutate();
+                    }}
+                    disabled={!isActive || rotateMutation.isPending}
+                  >
+                    {rotateMutation.isPending ? 'Rotating…' : 'Rotate credentials'}
+                  </Button>
+                  {!isActive && (
+                    <Typography variant="body2" color="text.secondary">
+                      Available once the vault is Active.
+                    </Typography>
+                  )}
+                </Stack>
+              </CardContent>
+            </Card>
+          </>
+        )}
+      </Stack>
+    </PageContent>
   );
 }

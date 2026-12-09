@@ -1,48 +1,24 @@
 import {
-  Body1,
-  Body2,
+  Box,
   Button,
   Card,
+  Chip,
   Dialog,
   DialogActions,
-  DialogBody,
   DialogContent,
-  DialogSurface,
   DialogTitle,
-  Field,
-  Input,
-  Menu,
+  FormLabel,
   MenuItem,
-  MenuList,
-  MenuPopover,
-  MenuTrigger,
+  Stack,
   Table,
   TableBody,
   TableCell,
-  TableHeader,
-  TableHeaderCell,
+  TableHead,
   TableRow,
-  Textarea,
-  Toast,
-  ToastTitle,
-  Toaster,
-  makeStyles,
-  shorthands,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import {
-  Add20Regular,
-  ArrowClockwise20Regular,
-  ArrowUndo20Regular,
-  Copy20Regular,
-  Delete20Regular,
-  Eye20Regular,
-  EyeOff20Regular,
-  Key24Regular,
-  MoreHorizontal20Regular,
-} from '@fluentui/react-icons';
+  TextField,
+  Typography,
+} from '@wso2/oxygen-ui';
+import { Copy, Eye, EyeOff, KeyRound, Plus, RefreshCw, Undo2 } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -50,7 +26,8 @@ import { useApi } from '../api/useApi';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { useConfirmDialog } from './useConfirmDialog';
 import { EmptyState, ErrorState, LoadingState } from './list/PageStates';
-import { useListPageStyles } from './list/useListPageStyles';
+import { RowActions } from './list/RowActions';
+import { useToast } from './toast/useToast';
 import { fmtDate } from '../lib/date';
 
 interface SecretSummary {
@@ -70,51 +47,6 @@ interface SecretValue {
   deleted_at?: string;
 }
 
-const useStyles = makeStyles({
-  tabCard: { padding: tokens.spacingHorizontalL, marginTop: tokens.spacingVerticalM },
-  monoName: { fontFamily: tokens.fontFamilyMonospace, fontWeight: 600 },
-  cmdBar: {
-    display: 'flex',
-    gap: tokens.spacingHorizontalS,
-    marginBottom: tokens.spacingVerticalM,
-  },
-  deletedPill: {
-    display: 'inline-block',
-    padding: `2px ${tokens.spacingHorizontalS}`,
-    borderRadius: tokens.borderRadiusCircular,
-    fontSize: tokens.fontSizeBase100,
-    fontWeight: tokens.fontWeightSemibold,
-    backgroundColor: tokens.colorPaletteYellowBackground1,
-    color: tokens.colorPaletteDarkOrangeForeground1,
-    marginLeft: tokens.spacingHorizontalS,
-  },
-  dialogForm: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-  },
-  valueBlock: {
-    fontFamily: tokens.fontFamilyMonospace,
-    fontSize: tokens.fontSizeBase200,
-    backgroundColor: tokens.colorNeutralBackground3,
-    ...shorthands.border('1px', 'solid', tokens.colorNeutralStroke2),
-    borderRadius: tokens.borderRadiusMedium,
-    padding: tokens.spacingHorizontalM,
-    whiteSpace: 'pre-wrap',
-    wordBreak: 'break-all',
-    maxHeight: '240px',
-    overflowY: 'auto',
-  },
-  metaTable: {
-    display: 'grid',
-    gridTemplateColumns: 'auto 1fr',
-    gap: tokens.spacingHorizontalM,
-    rowGap: tokens.spacingVerticalXS,
-  },
-  metaKey: { color: tokens.colorNeutralForeground3, fontFamily: tokens.fontFamilyMonospace },
-  metaValue: { fontFamily: tokens.fontFamilyMonospace },
-});
-
 interface Props {
   vaultId: string;
 }
@@ -122,12 +54,9 @@ interface Props {
 const SECRET_NAME_RE = /^[a-z0-9._-]{1,256}$/;
 
 export default function KeyVaultSecretsTab({ vaultId }: Props) {
-  const styles = useStyles();
-  const listStyles = useListPageStyles();
   const api = useApi();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
   const confirmDialog = useConfirmDialog();
@@ -184,18 +113,13 @@ export default function KeyVaultSecretsTab({ vaultId }: Props) {
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
     },
     onSuccess: (_data, vars) => {
-      dispatchToast(
-        <Toast><ToastTitle>Saved secret "{vars.name}"</ToastTitle></Toast>,
-        { intent: 'success' },
-      );
+      toast.success(`Saved secret "${vars.name}"`);
       queryClient.invalidateQueries({ queryKey: ['keyvault-secrets', tenantId, projectId, vaultId] });
       setAddOpen(false);
       setAddName('');
       setAddValue('');
     },
-    onError: (e: Error) => {
-      dispatchToast(<Toast><ToastTitle>Save failed: {e.message}</ToastTitle></Toast>, { intent: 'error' });
-    },
+    onError: (e: Error) => toast.error(`Save failed: ${e.message}`),
   });
 
   const revealMutation = useMutation({
@@ -230,7 +154,7 @@ export default function KeyVaultSecretsTab({ vaultId }: Props) {
     },
     onError: (e: Error) => {
       setRevealKey(null);
-      dispatchToast(<Toast><ToastTitle>{e.message}</ToastTitle></Toast>, { intent: 'warning' });
+      toast.show(e.message, 'warning');
     },
   });
 
@@ -243,12 +167,10 @@ export default function KeyVaultSecretsTab({ vaultId }: Props) {
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
     },
     onSuccess: () => {
-      dispatchToast(<Toast><ToastTitle>Secret soft-deleted</ToastTitle></Toast>, { intent: 'success' });
+      toast.success('Secret soft-deleted');
       queryClient.invalidateQueries({ queryKey: ['keyvault-secrets', tenantId, projectId, vaultId] });
     },
-    onError: (e: Error) => {
-      dispatchToast(<Toast><ToastTitle>Delete failed: {e.message}</ToastTitle></Toast>, { intent: 'error' });
-    },
+    onError: (e: Error) => toast.error(`Delete failed: ${e.message}`),
   });
 
   const restoreMutation = useMutation({
@@ -260,10 +182,7 @@ export default function KeyVaultSecretsTab({ vaultId }: Props) {
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
     },
     onSuccess: (_d, key) => {
-      dispatchToast(
-        <Toast><ToastTitle>Restored "{key}" — latest version is readable again</ToastTitle></Toast>,
-        { intent: 'success' },
-      );
+      toast.success(`Restored "${key}" — latest version is readable again`);
       queryClient.invalidateQueries({ queryKey: ['keyvault-secrets', tenantId, projectId, vaultId] });
       // If the user clicked Restore from inside the reveal dialog, refetch
       // the value so it shows up where the "soft-deleted" panel was.
@@ -272,9 +191,7 @@ export default function KeyVaultSecretsTab({ vaultId }: Props) {
         revealMutation.mutate({ key: revealKey });
       }
     },
-    onError: (e: Error) => {
-      dispatchToast(<Toast><ToastTitle>Restore failed: {e.message}</ToastTitle></Toast>, { intent: 'warning' });
-    },
+    onError: (e: Error) => toast.show(`Restore failed: ${e.message}`, 'warning'),
   });
 
   const openReveal = (key: string) => {
@@ -315,33 +232,28 @@ export default function KeyVaultSecretsTab({ vaultId }: Props) {
 
   const onCopyValue = (val: string) => {
     void navigator.clipboard.writeText(val);
-    dispatchToast(<Toast><ToastTitle>Copied to clipboard</ToastTitle></Toast>, { intent: 'success' });
+    toast.success('Copied to clipboard');
   };
 
   const addNameValid = SECRET_NAME_RE.test(addName);
+  const addNameInvalid = Boolean(addName) && !addNameValid;
   const secrets = secretsQuery.data ?? [];
 
   return (
-    <Card className={styles.tabCard}>
-      <Toaster toasterId={toasterId} />
-
-      <div className={styles.cmdBar}>
-        <Button
-          appearance="primary"
-          icon={<Add20Regular />}
-          onClick={() => setAddOpen(true)}
-        >
+    <Card sx={{ p: 2, mt: 1.5 }}>
+      <Stack direction="row" spacing={1} sx={{ mb: 1.5, alignItems: 'center' }}>
+        <Button variant="contained" startIcon={<Plus size={18} />} onClick={() => setAddOpen(true)}>
           Add secret
         </Button>
         <Button
-          appearance="subtle"
-          icon={<ArrowClockwise20Regular />}
+          variant="text"
+          startIcon={<RefreshCw size={18} />}
           onClick={() => secretsQuery.refetch()}
           disabled={secretsQuery.isFetching}
         >
           Refresh
         </Button>
-      </div>
+      </Stack>
 
       {secretsQuery.isLoading && <LoadingState label="Loading secrets…" />}
 
@@ -353,11 +265,11 @@ export default function KeyVaultSecretsTab({ vaultId }: Props) {
 
       {!secretsQuery.isLoading && !secretsQuery.isError && secrets.length === 0 && (
         <EmptyState
-          icon={<Key24Regular />}
+          icon={<KeyRound />}
           title="No secrets in this key vault yet"
           description="Add a secret to make it available to workloads that hold this vault's credentials."
           action={
-            <Button appearance="primary" icon={<Add20Regular />} onClick={() => setAddOpen(true)}>
+            <Button variant="contained" startIcon={<Plus size={18} />} onClick={() => setAddOpen(true)}>
               Add secret
             </Button>
           }
@@ -366,55 +278,59 @@ export default function KeyVaultSecretsTab({ vaultId }: Props) {
 
       {!secretsQuery.isLoading && !secretsQuery.isError && secrets.length > 0 && (
         <Table size="small" aria-label="Secrets">
-          <TableHeader>
+          <TableHead>
             <TableRow>
-              <TableHeaderCell>Name</TableHeaderCell>
-              <TableHeaderCell>Latest version</TableHeaderCell>
-              <TableHeaderCell>Created</TableHeaderCell>
-              <TableHeaderCell>Updated</TableHeaderCell>
-              <TableHeaderCell style={{ width: 40 }}></TableHeaderCell>
+              <TableCell>Name</TableCell>
+              <TableCell>Latest version</TableCell>
+              <TableCell>Created</TableCell>
+              <TableCell>Updated</TableCell>
+              <TableCell sx={{ width: 40 }} />
             </TableRow>
-          </TableHeader>
+          </TableHead>
           <TableBody>
             {secrets.map((s) => (
               <TableRow key={s.name}>
                 <TableCell>
-                  <span className={styles.monoName}>{s.name}</span>
-                  {s.deleted_at && <span className={styles.deletedPill}>soft-deleted</span>}
+                  <Typography
+                    component="span"
+                    variant="body2"
+                    sx={{ fontFamily: 'monospace', fontWeight: 600 }}
+                  >
+                    {s.name}
+                  </Typography>
+                  {s.deleted_at && (
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      color="warning"
+                      label="soft-deleted"
+                      sx={{ ml: 1, fontWeight: 600 }}
+                    />
+                  )}
                 </TableCell>
-                <TableCell className={listStyles.tableMutedCell}>v{s.latest_version}</TableCell>
-                <TableCell className={listStyles.tableMutedCell}>{fmtDate(s.created_at)}</TableCell>
-                <TableCell className={listStyles.tableMutedCell}>{fmtDate(s.updated_at)}</TableCell>
+                <TableCell sx={{ color: 'text.secondary' }}>v{s.latest_version}</TableCell>
+                <TableCell sx={{ color: 'text.secondary' }}>{fmtDate(s.created_at)}</TableCell>
+                <TableCell sx={{ color: 'text.secondary' }}>{fmtDate(s.updated_at)}</TableCell>
                 <TableCell>
-                  <Menu>
-                    <MenuTrigger disableButtonEnhancement>
-                      <Button appearance="subtle" icon={<MoreHorizontal20Regular />} aria-label="Actions" />
-                    </MenuTrigger>
-                    <MenuPopover>
-                      <MenuList>
-                        <MenuItem icon={<Eye20Regular />} onClick={() => openReveal(s.name)}>
-                          View value
-                        </MenuItem>
-                        {s.deleted_at ? (
-                          <MenuItem
-                            icon={<ArrowUndo20Regular />}
-                            onClick={() => restoreMutation.mutate(s.name)}
-                            disabled={restoreMutation.isPending}
-                          >
-                            Restore
-                          </MenuItem>
-                        ) : (
-                          <MenuItem
-                            icon={<Delete20Regular />}
-                            onClick={() => onDelete(s.name)}
-                            disabled={deleteMutation.isPending}
-                          >
-                            Soft-delete
-                          </MenuItem>
-                        )}
-                      </MenuList>
-                    </MenuPopover>
-                  </Menu>
+                  <RowActions label={`Actions for ${s.name}`}>
+                    <MenuItem onClick={() => openReveal(s.name)}>View value</MenuItem>
+                    {s.deleted_at ? (
+                      <MenuItem
+                        onClick={() => restoreMutation.mutate(s.name)}
+                        disabled={restoreMutation.isPending}
+                      >
+                        Restore
+                      </MenuItem>
+                    ) : (
+                      <MenuItem
+                        onClick={() => void onDelete(s.name)}
+                        disabled={deleteMutation.isPending}
+                        sx={{ color: 'error.main' }}
+                      >
+                        Soft-delete
+                      </MenuItem>
+                    )}
+                  </RowActions>
                 </TableCell>
               </TableRow>
             ))}
@@ -423,179 +339,197 @@ export default function KeyVaultSecretsTab({ vaultId }: Props) {
       )}
 
       {!secretsQuery.isLoading && secrets.length > 0 && (
-        <Body1 style={{ color: tokens.colorNeutralForeground3, marginTop: tokens.spacingVerticalM }}>
+        <Typography variant="body1" color="text.secondary" sx={{ mt: 1.5 }}>
           {secrets.length} secret{secrets.length === 1 ? '' : 's'}
-        </Body1>
+        </Typography>
       )}
 
       {/* ── Add-secret dialog ──────────────────────────────────────────── */}
-      <Dialog open={addOpen} onOpenChange={(_, d) => setAddOpen(d.open)}>
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>Add secret</DialogTitle>
-            <DialogContent>
-              <div className={styles.dialogForm}>
-                <Body1 style={{ color: tokens.colorNeutralForeground3 }}>
-                  If a secret with this name already exists, a new version is written
-                  (the prior versions remain readable by version number).
-                </Body1>
-                <Field
-                  label="Name"
-                  required
-                  hint="Lowercase, . - _ allowed. 1–256 chars. Matches Azure KV naming."
-                  validationState={addName && !addNameValid ? 'error' : 'none'}
-                  validationMessage={
-                    addName && !addNameValid ? 'Invalid name — use [a-z0-9._-]{1,256}.' : undefined
-                  }
-                >
-                  <Input
-                    value={addName}
-                    onChange={(_, d) => setAddName(d.value.toLowerCase().replace(/[^a-z0-9._-]/g, ''))}
-                    placeholder="e.g. db-password"
-                  />
-                </Field>
-                <Field
-                  label="Value"
-                  required
-                  hint="The plaintext secret value. Up to 1 MiB."
-                >
-                  <Textarea
-                    value={addValue}
-                    onChange={(_, d) => setAddValue(d.value)}
-                    rows={5}
-                    placeholder="hunter2"
-                  />
-                </Field>
-              </div>
-            </DialogContent>
-            <DialogActions>
-              <Button appearance="subtle" onClick={() => setAddOpen(false)} disabled={putMutation.isPending}>
-                Cancel
-              </Button>
-              <Button
-                appearance="primary"
-                onClick={() => putMutation.mutate({ name: addName, value: addValue })}
-                disabled={!addNameValid || addValue.length === 0 || putMutation.isPending}
-              >
-                {putMutation.isPending ? 'Saving…' : 'Save'}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
+      <Dialog open={addOpen} onClose={() => setAddOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>Add secret</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2.5}>
+            <Typography variant="body2" color="text.secondary">
+              If a secret with this name already exists, a new version is written
+              (the prior versions remain readable by version number).
+            </Typography>
+            <TextField
+              label="Name"
+              required
+              fullWidth
+              value={addName}
+              onChange={(e) => setAddName(e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, ''))}
+              placeholder="e.g. db-password"
+              error={addNameInvalid}
+              helperText={
+                addNameInvalid
+                  ? 'Invalid name — use [a-z0-9._-]{1,256}.'
+                  : 'Lowercase, . - _ allowed. 1–256 chars. Matches Azure KV naming.'
+              }
+            />
+            <TextField
+              label="Value"
+              required
+              fullWidth
+              multiline
+              rows={5}
+              value={addValue}
+              onChange={(e) => setAddValue(e.target.value)}
+              placeholder="hunter2"
+              helperText="The plaintext secret value. Up to 1 MiB."
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button variant="outlined" onClick={() => setAddOpen(false)} disabled={putMutation.isPending}>
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            onClick={() => putMutation.mutate({ name: addName, value: addValue })}
+            disabled={!addNameValid || addValue.length === 0 || putMutation.isPending}
+          >
+            {putMutation.isPending ? 'Saving…' : 'Save'}
+          </Button>
+        </DialogActions>
       </Dialog>
 
       {/* ── Reveal-value dialog ────────────────────────────────────────── */}
-      <Dialog open={revealKey !== null} onOpenChange={(_, d) => !d.open && closeReveal()}>
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>{revealKey}</DialogTitle>
-            <DialogContent>
-              {revealMutation.isPending && <Body1>Fetching…</Body1>}
+      <Dialog open={revealKey !== null} onClose={closeReveal} maxWidth="sm" fullWidth>
+        <DialogTitle>{revealKey}</DialogTitle>
+        <DialogContent>
+          {revealMutation.isPending && <Typography variant="body1">Fetching…</Typography>}
 
-              {/* Latest version is soft-deleted — no value to show until the
-                  user picks a prior version. */}
-              {!revealMutation.isPending && softDeleted && !revealed && (
-                <div className={styles.dialogForm}>
-                  <Body1>
-                    This secret's latest version is <strong>soft-deleted</strong>. You can{' '}
-                    <strong>Restore</strong> the latest version (it becomes readable again with
-                    its original value), or read a prior version by version number.
-                  </Body1>
-                  <div>
-                    <Button
-                      appearance="primary"
-                      icon={<ArrowUndo20Regular />}
-                      onClick={() => revealKey && restoreMutation.mutate(revealKey)}
-                      disabled={restoreMutation.isPending}
-                    >
-                      {restoreMutation.isPending ? 'Restoring…' : 'Restore latest version'}
-                    </Button>
-                  </div>
-                  {(() => {
-                    const row = secrets.find((s) => s.name === revealKey);
-                    const latest = row?.latest_version ?? 1;
-                    const choices = Array.from({ length: latest - 1 }, (_, i) => latest - 1 - i);
-                    if (choices.length === 0) {
-                      return (
-                        <Body2 style={{ color: tokens.colorNeutralForeground3 }}>
-                          No prior versions exist. Add a new version with "Add secret" to
-                          restore access.
-                        </Body2>
-                      );
-                    }
-                    return (
-                      <Field label="Pick a prior version">
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: tokens.spacingHorizontalS }}>
-                          {choices.map((v) => (
-                            <Button
-                              key={v}
-                              appearance="secondary"
-                              size="small"
-                              onClick={() => fetchVersion(v)}
-                            >
-                              v{v}
-                            </Button>
-                          ))}
-                        </div>
-                      </Field>
-                    );
-                  })()}
-                </div>
-              )}
-
-              {revealed && (
-                <div className={styles.dialogForm}>
-                  <div>
-                    <Body2 style={{ color: tokens.colorNeutralForeground3 }}>
-                      Version {revealed.version} · created {fmtDate(revealed.created_at)}
-                      {revealed.deleted_at && ' · soft-deleted ' + fmtDate(revealed.deleted_at)}
-                      {revealVersion !== undefined && softDeleted && ' · viewing prior version'}
-                    </Body2>
-                  </div>
-                  <Field label="Value">
-                    <div className={styles.valueBlock}>
-                      {valueShown ? revealed.value : '••••••••••••'}
-                    </div>
-                    <div style={{ marginTop: tokens.spacingVerticalS }}>
-                      <Button
-                        appearance="subtle"
-                        size="small"
-                        icon={valueShown ? <EyeOff20Regular /> : <Eye20Regular />}
-                        onClick={() => setValueShown((s) => !s)}
-                      >
-                        {valueShown ? 'Hide' : 'Show'}
-                      </Button>
-                    </div>
-                  </Field>
-                  {revealed.metadata && Object.keys(revealed.metadata).length > 0 && (
-                    <Field label="Metadata">
-                      <div className={styles.metaTable}>
-                        {Object.entries(revealed.metadata).map(([k, v]) => (
-                          <div key={k} style={{ display: 'contents' }}>
-                            <span className={styles.metaKey}>{k}</span>
-                            <span className={styles.metaValue}>{v}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </Field>
-                  )}
-                </div>
-              )}
-            </DialogContent>
-            <DialogActions>
-              {revealed && (
+          {/* Latest version is soft-deleted — no value to show until the
+              user picks a prior version. */}
+          {!revealMutation.isPending && softDeleted && !revealed && (
+            <Stack spacing={2.5}>
+              <Typography variant="body1">
+                This secret's latest version is <strong>soft-deleted</strong>. You can{' '}
+                <strong>Restore</strong> the latest version (it becomes readable again with
+                its original value), or read a prior version by version number.
+              </Typography>
+              <Box>
                 <Button
-                  appearance="primary"
-                  icon={<Copy20Regular />}
-                  onClick={() => onCopyValue(revealed.value)}
+                  variant="contained"
+                  startIcon={<Undo2 size={18} />}
+                  onClick={() => revealKey && restoreMutation.mutate(revealKey)}
+                  disabled={restoreMutation.isPending}
                 >
-                  Copy value
+                  {restoreMutation.isPending ? 'Restoring…' : 'Restore latest version'}
                 </Button>
+              </Box>
+              {(() => {
+                const row = secrets.find((s) => s.name === revealKey);
+                const latest = row?.latest_version ?? 1;
+                const choices = Array.from({ length: latest - 1 }, (_, i) => latest - 1 - i);
+                if (choices.length === 0) {
+                  return (
+                    <Typography variant="body2" color="text.secondary">
+                      No prior versions exist. Add a new version with "Add secret" to
+                      restore access.
+                    </Typography>
+                  );
+                }
+                return (
+                  <Box>
+                    <FormLabel component="div" sx={{ mb: 1 }}>
+                      Pick a prior version
+                    </FormLabel>
+                    <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+                      {choices.map((v) => (
+                        <Button key={v} variant="outlined" size="small" onClick={() => fetchVersion(v)}>
+                          v{v}
+                        </Button>
+                      ))}
+                    </Stack>
+                  </Box>
+                );
+              })()}
+            </Stack>
+          )}
+
+          {revealed && (
+            <Stack spacing={2.5}>
+              <Typography variant="body2" color="text.secondary">
+                Version {revealed.version} · created {fmtDate(revealed.created_at)}
+                {revealed.deleted_at && ' · soft-deleted ' + fmtDate(revealed.deleted_at)}
+                {revealVersion !== undefined && softDeleted && ' · viewing prior version'}
+              </Typography>
+              <Box>
+                <FormLabel component="div" sx={{ mb: 1 }}>
+                  Value
+                </FormLabel>
+                <Box
+                  sx={{
+                    fontFamily: 'monospace',
+                    fontSize: 13,
+                    bgcolor: 'action.hover',
+                    border: 1,
+                    borderColor: 'divider',
+                    borderRadius: 1,
+                    p: 1.5,
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-all',
+                    maxHeight: 240,
+                    overflowY: 'auto',
+                  }}
+                >
+                  {valueShown ? revealed.value : '••••••••••••'}
+                </Box>
+                <Button
+                  size="small"
+                  startIcon={valueShown ? <EyeOff size={16} /> : <Eye size={16} />}
+                  onClick={() => setValueShown((s) => !s)}
+                  sx={{ mt: 1 }}
+                >
+                  {valueShown ? 'Hide' : 'Show'}
+                </Button>
+              </Box>
+              {revealed.metadata && Object.keys(revealed.metadata).length > 0 && (
+                <Box>
+                  <FormLabel component="div" sx={{ mb: 1 }}>
+                    Metadata
+                  </FormLabel>
+                  <Box
+                    sx={{
+                      display: 'grid',
+                      gridTemplateColumns: 'auto 1fr',
+                      columnGap: 1.5,
+                      rowGap: 0.5,
+                      typography: 'body2',
+                    }}
+                  >
+                    {Object.entries(revealed.metadata).map(([k, v]) => (
+                      <Box key={k} sx={{ display: 'contents' }}>
+                        <Box component="span" sx={{ color: 'text.secondary', fontFamily: 'monospace' }}>
+                          {k}
+                        </Box>
+                        <Box component="span" sx={{ fontFamily: 'monospace' }}>
+                          {v}
+                        </Box>
+                      </Box>
+                    ))}
+                  </Box>
+                </Box>
               )}
-              <Button appearance="subtle" onClick={closeReveal}>Close</Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
+            </Stack>
+          )}
+        </DialogContent>
+        <DialogActions>
+          {revealed && (
+            <Button
+              variant="contained"
+              startIcon={<Copy size={18} />}
+              onClick={() => onCopyValue(revealed.value)}
+            >
+              Copy value
+            </Button>
+          )}
+          <Button variant="outlined" onClick={closeReveal}>
+            Close
+          </Button>
+        </DialogActions>
       </Dialog>
     </Card>
   );

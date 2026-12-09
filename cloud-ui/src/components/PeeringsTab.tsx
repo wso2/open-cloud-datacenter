@@ -1,78 +1,31 @@
 import {
-  Body1,
+  Box,
   Button,
   Dialog,
   DialogActions,
-  DialogBody,
   DialogContent,
-  DialogSurface,
   DialogTitle,
-  DialogTrigger,
-  Dropdown,
-  Field,
-  Input,
-  Menu,
+  FormControlLabel,
+  Link,
+  ListingTable,
   MenuItem,
-  MenuList,
-  MenuPopover,
-  MenuTrigger,
-  Option,
-  Spinner,
+  Stack,
   Switch,
-  Table,
-  TableBody,
-  TableCell,
-  TableHeader,
-  TableHeaderCell,
-  TableRow,
-  Toast,
-  ToastTitle,
-  Toaster,
-  makeStyles,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import {
-  Add20Regular,
-  ArrowsBidirectional20Regular,
-  MoreHorizontal20Regular,
-} from '@fluentui/react-icons';
+  TextField,
+  Typography,
+} from '@wso2/oxygen-ui';
+import { ArrowLeftRight, Plus } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link as RouterLink } from 'react-router-dom';
 import { useApi } from '../api/useApi';
+import { fmtDate } from '../lib/date';
+import { SelectField } from './form/SelectField';
+import { EmptyState, ErrorState, LoadingState } from './list/PageStates';
+import { RowActions } from './list/RowActions';
 import { useConfirmDialog } from './useConfirmDialog';
 import StatusPill from './StatusPill';
-
-const useStyles = makeStyles({
-  root: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM },
-  toolbar: { display: 'flex', gap: tokens.spacingHorizontalS },
-  monoCell: { fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase200 },
-  mutedCell: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 },
-  empty: {
-    padding: tokens.spacingHorizontalXXL,
-    textAlign: 'center',
-    color: tokens.colorNeutralForeground3,
-    border: `1px dashed ${tokens.colorNeutralStroke2}`,
-    borderRadius: tokens.borderRadiusMedium,
-  },
-  errorCard: { padding: tokens.spacingHorizontalL, color: tokens.colorPaletteRedForeground1 },
-  loadingCard: { padding: tokens.spacingHorizontalXXL, display: 'flex', justifyContent: 'center' },
-  dialogForm: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalL },
-  remoteCell: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalXS },
-  arrowIcon: { color: tokens.colorNeutralForeground3 },
-  peerLink: {
-    color: tokens.colorBrandForeground1,
-    fontWeight: tokens.fontWeightSemibold,
-    textDecoration: 'none',
-  },
-  inboundChip: {
-    fontSize: tokens.fontSizeBase100,
-    color: tokens.colorNeutralForeground3,
-    fontStyle: 'italic',
-  },
-});
+import { useToast } from './toast/useToast';
 
 interface Peering {
   id: string;
@@ -94,11 +47,6 @@ interface VNet {
   address_space: string[];
 }
 
-function fmtDate(iso: string): string {
-  const d = new Date(iso);
-  return isNaN(d.getTime()) ? iso : d.toLocaleString();
-}
-
 interface PeeringsTabProps {
   vnetId: string;
   tenantId: string;
@@ -106,11 +54,9 @@ interface PeeringsTabProps {
 }
 
 export default function PeeringsTab({ vnetId, tenantId, projectId }: PeeringsTabProps) {
-  const styles = useStyles();
   const api = useApi();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const confirmDialog = useConfirmDialog();
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -151,7 +97,7 @@ export default function PeeringsTab({ vnetId, tenantId, projectId }: PeeringsTab
   const allVnets = vnetsQuery.data ?? [];
   const vnetById = new Map(allVnets.map((v) => [v.id, v]));
 
-  // Candidates for "peer with" — every VNet in this tenant that is ACTIVE,
+  // Candidates for "peer with" — every VNet in this project that is ACTIVE,
   // is not this VNet itself, and isn't already peered with this VNet.
   const peerings = peeringsQuery.data ?? [];
   const alreadyPeeredIds = new Set(
@@ -178,16 +124,14 @@ export default function PeeringsTab({ vnetId, tenantId, projectId }: PeeringsTab
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
     },
     onSuccess: () => {
-      dispatchToast(<Toast><ToastTitle>Peering creating</ToastTitle></Toast>, { intent: 'success' });
+      toast.success('Peering creating');
       queryClient.invalidateQueries({ queryKey: ['peerings', tenantId, projectId, vnetId] });
       setCreateOpen(false);
       setPeerVnetId('');
       setName('');
       setAllowForwarded(false);
     },
-    onError: (e: Error) => {
-      dispatchToast(<Toast><ToastTitle>Create failed: {e.message}</ToastTitle></Toast>, { intent: 'error' });
-    },
+    onError: (e: Error) => toast.error(`Create failed: ${e.message}`),
   });
 
   const deleteMutation = useMutation({
@@ -201,12 +145,10 @@ export default function PeeringsTab({ vnetId, tenantId, projectId }: PeeringsTab
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
     },
     onSuccess: () => {
-      dispatchToast(<Toast><ToastTitle>Delete requested</ToastTitle></Toast>, { intent: 'success' });
+      toast.success('Delete requested');
       queryClient.invalidateQueries({ queryKey: ['peerings', tenantId, projectId, vnetId] });
     },
-    onError: (e: Error) => {
-      dispatchToast(<Toast><ToastTitle>Delete failed: {e.message}</ToastTitle></Toast>, { intent: 'error' });
-    },
+    onError: (e: Error) => toast.error(`Delete failed: ${e.message}`),
   });
 
   const onDelete = async (p: Peering) => {
@@ -231,170 +173,153 @@ export default function PeeringsTab({ vnetId, tenantId, projectId }: PeeringsTab
     return { peering: p, remoteId, remoteName: remote?.name ?? remoteId, isInbound };
   });
 
-  const selectedPeer = candidatePeers.find((v) => v.id === peerVnetId);
+  const nameError = Boolean(name) && !nameValid;
 
   return (
-    <div className={styles.root}>
-      <Toaster toasterId={toasterId} />
-
-      <div className={styles.toolbar}>
+    <Stack spacing={2}>
+      <Stack direction="row" spacing={1}>
         <Button
-          appearance="primary"
-          icon={<Add20Regular />}
+          variant="contained"
+          startIcon={<Plus size={18} />}
           onClick={() => setCreateOpen(true)}
           disabled={candidatePeers.length === 0}
         >
           Create peering
         </Button>
-      </div>
+      </Stack>
 
-      {peeringsQuery.isLoading && (
-        <div className={styles.loadingCard}>
-          <Spinner label="Loading peerings…" />
-        </div>
-      )}
+      {peeringsQuery.isLoading && <LoadingState label="Loading peerings…" />}
 
       {peeringsQuery.isError && !peeringsQuery.isLoading && (
-        <div className={styles.errorCard}>
-          Failed to load peerings: {(peeringsQuery.error as Error).message}
-        </div>
+        <ErrorState message={`Failed to load peerings: ${(peeringsQuery.error as Error).message}`} />
       )}
 
       {!peeringsQuery.isLoading && !peeringsQuery.isError && peerings.length === 0 && (
-        <div className={styles.empty}>
-          <Body1>
-            No peerings yet. A peering links this VNet to another VNet in the same tenant —
-            traffic flows in both directions once active.
-          </Body1>
-        </div>
+        <EmptyState
+          icon={<ArrowLeftRight />}
+          title="No peerings yet"
+          description="A peering links this VNet to another VNet in the same project — traffic flows in both directions once active."
+        />
       )}
 
       {peerings.length > 0 && (
-        <Table size="small" aria-label="Peerings">
-          <TableHeader>
-            <TableRow>
-              <TableHeaderCell>Name</TableHeaderCell>
-              <TableHeaderCell>Status</TableHeaderCell>
-              <TableHeaderCell>Peered VNet</TableHeaderCell>
-              <TableHeaderCell>Created</TableHeaderCell>
-              <TableHeaderCell style={{ width: 40 }}></TableHeaderCell>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.map(({ peering: p, remoteId, remoteName, isInbound }) => (
-              <TableRow key={p.id}>
-                <TableCell>
-                  <Body1 style={{ fontWeight: 600 }}>{p.name}</Body1>
-                  <div className={styles.mutedCell}>{p.id}</div>
-                </TableCell>
-                <TableCell>
-                  <StatusPill status={p.status} />
-                </TableCell>
-                <TableCell>
-                  <div className={styles.remoteCell}>
-                    <ArrowsBidirectional20Regular className={styles.arrowIcon} />
-                    <Link
-                      to={`/tenants/${tenantId}/projects/${projectId}/vnets/${remoteId}`}
-                      className={styles.peerLink}
-                    >
-                      {remoteName}
-                    </Link>
-                    {isInbound && (
-                      <span className={styles.inboundChip}>(created from peer)</span>
-                    )}
-                  </div>
-                </TableCell>
-                <TableCell className={styles.mutedCell}>{fmtDate(p.created_at)}</TableCell>
-                <TableCell>
-                  <Menu>
-                    <MenuTrigger disableButtonEnhancement>
-                      <Button
-                        appearance="subtle"
-                        icon={<MoreHorizontal20Regular />}
-                        aria-label="Actions"
-                      />
-                    </MenuTrigger>
-                    <MenuPopover>
-                      <MenuList>
-                        <MenuItem
-                          onClick={() => onDelete(p)}
-                          disabled={deleteMutation.isPending}
-                        >
-                          Delete
-                        </MenuItem>
-                      </MenuList>
-                    </MenuPopover>
-                  </Menu>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <ListingTable.Container disablePaper>
+          <ListingTable variant="card" density="standard" aria-label="Peerings">
+            <ListingTable.Head>
+              <ListingTable.Row>
+                <ListingTable.Cell>Name</ListingTable.Cell>
+                <ListingTable.Cell>Status</ListingTable.Cell>
+                <ListingTable.Cell>Peered VNet</ListingTable.Cell>
+                <ListingTable.Cell>Created</ListingTable.Cell>
+                <ListingTable.Cell align="right">Actions</ListingTable.Cell>
+              </ListingTable.Row>
+            </ListingTable.Head>
+            <ListingTable.Body>
+              {rows.map(({ peering: p, remoteId, remoteName, isInbound }) => (
+                <ListingTable.Row key={p.id} variant="card">
+                  <ListingTable.Cell>
+                    <ListingTable.CellIcon
+                      icon={
+                        <Box sx={{ display: 'flex', color: 'text.secondary' }}>
+                          <ArrowLeftRight size={20} />
+                        </Box>
+                      }
+                      primary={p.name}
+                      secondary={p.id}
+                    />
+                  </ListingTable.Cell>
+                  <ListingTable.Cell>
+                    <StatusPill status={p.status} />
+                  </ListingTable.Cell>
+                  <ListingTable.Cell>
+                    <Stack direction="row" spacing={0.75} sx={{ alignItems: 'baseline' }}>
+                      <Link
+                        component={RouterLink}
+                        to={`/tenants/${tenantId}/projects/${projectId}/vnets/${remoteId}`}
+                        underline="hover"
+                        sx={{ fontWeight: 600 }}
+                      >
+                        {remoteName}
+                      </Link>
+                      {isInbound && (
+                        <Typography variant="caption" color="text.secondary" sx={{ fontStyle: 'italic' }}>
+                          (created from peer)
+                        </Typography>
+                      )}
+                    </Stack>
+                  </ListingTable.Cell>
+                  <ListingTable.Cell>
+                    <Typography variant="body2" color="text.secondary">
+                      {fmtDate(p.created_at)}
+                    </Typography>
+                  </ListingTable.Cell>
+                  <ListingTable.Cell align="right">
+                    <RowActions label={`Actions for ${p.name}`}>
+                      <MenuItem
+                        onClick={() => void onDelete(p)}
+                        disabled={deleteMutation.isPending}
+                        sx={{ color: 'error.main' }}
+                      >
+                        Delete
+                      </MenuItem>
+                    </RowActions>
+                  </ListingTable.Cell>
+                </ListingTable.Row>
+              ))}
+            </ListingTable.Body>
+          </ListingTable>
+        </ListingTable.Container>
       )}
 
-      <Dialog open={createOpen} onOpenChange={(_, d) => setCreateOpen(d.open)}>
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>Create peering</DialogTitle>
-            <DialogContent>
-              <div className={styles.dialogForm}>
-                <Field
-                  label="Name"
-                  required
-                  hint="Lowercase letters, numbers, hyphens. Unique within this VNet."
-                  validationState={name && !nameValid ? 'error' : 'none'}
-                  validationMessage={
-                    name && !nameValid
-                      ? 'Must start with a letter; only lowercase letters, numbers, hyphens.'
-                      : undefined
-                  }
-                >
-                  <Input
-                    value={name}
-                    onChange={(_, d) => setName(d.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
-                    placeholder="e.g. prod-to-dev"
-                  />
-                </Field>
-                <Field
-                  label="Peer with"
-                  required
-                  hint="Select another VNet in this tenant. Must be Active."
-                >
-                  <Dropdown
-                    placeholder={candidatePeers.length === 0 ? 'No eligible VNets' : 'Select a VNet'}
-                    value={selectedPeer?.name ?? ''}
-                    selectedOptions={peerVnetId ? [peerVnetId] : []}
-                    onOptionSelect={(_, d) => setPeerVnetId(d.optionValue ?? '')}
-                  >
-                    {candidatePeers.map((v) => (
-                      <Option key={v.id} value={v.id} text={v.name}>
-                        {v.name}
-                      </Option>
-                    ))}
-                  </Dropdown>
-                </Field>
-                <Switch
-                  label="Allow forwarded traffic (accepted but not yet enforced)"
-                  checked={allowForwarded}
-                  onChange={(_, d) => setAllowForwarded(d.checked)}
-                />
-              </div>
-            </DialogContent>
-            <DialogActions>
-              <DialogTrigger disableButtonEnhancement>
-                <Button appearance="subtle" disabled={createMutation.isPending}>Cancel</Button>
-              </DialogTrigger>
-              <Button
-                appearance="primary"
-                onClick={() => createMutation.mutate()}
-                disabled={!formValid || createMutation.isPending}
-              >
-                {createMutation.isPending ? 'Creating…' : 'Create'}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
+      <Dialog open={createOpen} onClose={() => setCreateOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>Create peering</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2.5}>
+            <TextField
+              label="Name"
+              labelPlacement="top"
+              required
+              fullWidth
+              value={name}
+              onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+              placeholder="e.g. prod-to-dev"
+              error={nameError}
+              helperText={
+                nameError
+                  ? 'Must start with a letter; only lowercase letters, numbers, hyphens.'
+                  : 'Lowercase letters, numbers, hyphens. Unique within this VNet.'
+              }
+            />
+            <SelectField
+              label="Peer with"
+              required
+              value={peerVnetId}
+              onChange={setPeerVnetId}
+              placeholder={candidatePeers.length === 0 ? 'No eligible VNets' : 'Select a VNet'}
+              options={candidatePeers.map((v) => ({ value: v.id, label: v.name }))}
+              helperText="Select another VNet in this project. Must be Active."
+            />
+            <FormControlLabel
+              control={
+                <Switch checked={allowForwarded} onChange={(e) => setAllowForwarded(e.target.checked)} />
+              }
+              label="Allow forwarded traffic (accepted but not yet enforced)"
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button variant="outlined" onClick={() => setCreateOpen(false)} disabled={createMutation.isPending}>
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            onClick={() => createMutation.mutate()}
+            disabled={!formValid || createMutation.isPending}
+          >
+            {createMutation.isPending ? 'Creating…' : 'Create'}
+          </Button>
+        </DialogActions>
       </Dialog>
-    </div>
+    </Stack>
   );
 }

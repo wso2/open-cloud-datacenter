@@ -1,37 +1,29 @@
 import {
-  Body1,
+  Alert,
+  AlertTitle,
+  Box,
   Button,
   Card,
-  MessageBar,
-  MessageBarBody,
-  MessageBarTitle,
-  Spinner,
-  Subtitle1,
+  CardContent,
+  PageContent,
+  PageTitle,
+  Stack,
   Tab,
-  TabList,
-  Title2,
-  Toast,
-  ToastTitle,
-  Toaster,
-  makeStyles,
-  shorthands,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import {
-  ArrowLeft20Regular,
-  Delete20Regular,
-  Key20Regular,
-} from '@fluentui/react-icons';
+  Tabs,
+  Typography,
+} from '@wso2/oxygen-ui';
+import { KeyRound, Trash2 } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import { useApi } from '../api/useApi';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { useConfirmDialog } from '../components/useConfirmDialog';
+import { LoadingState } from '../components/list/PageStates';
+import { PropertyGrid } from '../components/detail/PropertyGrid';
 import SecretRevealBanner, { type Secret } from '../components/SecretRevealBanner';
 import StatusPill from '../components/StatusPill';
+import { useToast } from '../components/toast/useToast';
 import { fmtDate } from '../lib/date';
 import { detailErrorMessage } from '../lib/apiError';
 import MembersPage from './MembersPage';
@@ -58,68 +50,19 @@ interface DatabaseCredentials {
   ca_cert?: string;
 }
 
-const useStyles = makeStyles({
-  root: {
-    padding: tokens.spacingHorizontalXXL,
-    maxWidth: '900px',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-  },
-  header: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS },
-  backButton: { alignSelf: 'flex-start' },
-  cmdBar: {
-    display: 'flex',
-    gap: tokens.spacingHorizontalS,
-    paddingTop: tokens.spacingVerticalS,
-    paddingBottom: tokens.spacingVerticalS,
-    ...shorthands.borderTop('1px', 'solid', tokens.colorNeutralStroke2),
-    ...shorthands.borderBottom('1px', 'solid', tokens.colorNeutralStroke2),
-  },
-  card: { padding: tokens.spacingHorizontalXXL },
-  cardHeader: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalS,
-    paddingBottom: tokens.spacingVerticalM,
-  },
-  grid: {
-    display: 'grid',
-    gridTemplateColumns: '180px 1fr',
-    rowGap: tokens.spacingVerticalM,
-    columnGap: tokens.spacingHorizontalL,
-  },
-  label: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 },
-  value: { fontSize: tokens.fontSizeBase300 },
-  mono: {
-    fontFamily: tokens.fontFamilyMonospace,
-    fontSize: tokens.fontSizeBase200,
-    wordBreak: 'break-all',
-  },
-  loading: {
-    padding: tokens.spacingHorizontalXXL,
-    display: 'flex',
-    justifyContent: 'center',
-  },
-  credsAction: {
-    display: 'flex',
-    gap: tokens.spacingHorizontalM,
-    alignItems: 'center',
-  },
-});
+type DatabaseTab = 'overview' | 'access';
 
 export default function DatabaseDetailPage() {
-  const styles = useStyles();
   const api = useApi();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId, dbId } = useParams<{ tenantId: string; dbId: string }>();
   const { projectId } = useActiveProject();
   const confirmDialog = useConfirmDialog();
+  const listPath = `/tenants/${tenantId}/projects/${projectId}/databases`;
 
-  const [tab, setTab] = useState<'overview' | 'access'>('overview');
+  const [tab, setTab] = useState<DatabaseTab>('overview');
   const [revealedSecrets, setRevealedSecrets] = useState<Secret[] | null>(null);
   // Tracks whether credentials were already retrieved (410 Gone response).
   const [credsAlreadyTaken, setCredsAlreadyTaken] = useState(false);
@@ -184,12 +127,7 @@ export default function DatabaseDetailPage() {
       }
       setRevealedSecrets(secrets);
     },
-    onError: (e: Error) => {
-      dispatchToast(
-        <Toast><ToastTitle>{e.message}</ToastTitle></Toast>,
-        { intent: 'warning' },
-      );
-    },
+    onError: (e: Error) => toast.show(e.message, 'warning'),
   });
 
   const deleteMutation = useMutation({
@@ -201,19 +139,11 @@ export default function DatabaseDetailPage() {
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
     },
     onSuccess: () => {
-      dispatchToast(
-        <Toast><ToastTitle>Delete requested — database transitioning to DELETING</ToastTitle></Toast>,
-        { intent: 'success' },
-      );
+      toast.success('Delete requested — database transitioning to DELETING');
       queryClient.invalidateQueries({ queryKey: ['databases', tenantId, projectId] });
-      navigate(`/tenants/${tenantId}/projects/${projectId}/databases`);
+      navigate(listPath);
     },
-    onError: (e: Error) => {
-      dispatchToast(
-        <Toast><ToastTitle>Delete failed: {e.message}</ToastTitle></Toast>,
-        { intent: 'error' },
-      );
-    },
+    onError: (e: Error) => toast.error(`Delete failed: ${e.message}`),
   });
 
   const onDelete = async () => {
@@ -228,36 +158,30 @@ export default function DatabaseDetailPage() {
     deleteMutation.mutate();
   };
 
+  const backButton = (
+    <PageTitle.BackButton component={<RouterLink to={listPath} />}>Back to databases</PageTitle.BackButton>
+  );
+
   if (dbQuery.isLoading) {
     return (
-      <div className={styles.root}>
-        <Toaster toasterId={toasterId} />
-        <div className={styles.loading}>
-          <Spinner label="Loading database…" />
-        </div>
-      </div>
+      <PageContent>
+        <LoadingState label="Loading database…" />
+      </PageContent>
     );
   }
 
   if (dbQuery.isError || !dbQuery.data) {
     return (
-      <div className={styles.root}>
-        <Toaster toasterId={toasterId} />
-        <Button
-          appearance="subtle"
-          icon={<ArrowLeft20Regular />}
-          onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/databases`)}
-          className={styles.backButton}
-        >
-          Back to databases
-        </Button>
-        <MessageBar intent="error">
-          <MessageBarBody>
-            <MessageBarTitle>Failed to load database</MessageBarTitle>
-            {detailErrorMessage(dbQuery.error, 'database')}
-          </MessageBarBody>
-        </MessageBar>
-      </div>
+      <PageContent>
+        <PageTitle>
+          {backButton}
+          <PageTitle.Header>Database</PageTitle.Header>
+        </PageTitle>
+        <Alert severity="error">
+          <AlertTitle>Failed to load database</AlertTitle>
+          {detailErrorMessage(dbQuery.error, 'database')}
+        </Alert>
+      </PageContent>
     );
   }
 
@@ -266,160 +190,137 @@ export default function DatabaseDetailPage() {
   const isActive = db.status === 'ACTIVE';
 
   return (
-    <div className={styles.root}>
-      <Toaster toasterId={toasterId} />
-
-      <Button
-        appearance="subtle"
-        icon={<ArrowLeft20Regular />}
-        onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/databases`)}
-        className={styles.backButton}
-      >
-        Back to databases
-      </Button>
-
-      <div className={styles.header}>
-        <Title2>{db.name}</Title2>
-        <Subtitle1 style={{ color: tokens.colorNeutralForeground3 }}>
+    <PageContent>
+      <PageTitle>
+        {backButton}
+        <PageTitle.Header>{db.name}</PageTitle.Header>
+        <PageTitle.SubHeader>
           <StatusPill status={db.status} />
           {db.message && (
-            <span style={{ marginLeft: tokens.spacingHorizontalM }}>{db.message}</span>
+            <Box component="span" sx={{ ml: 1.5 }}>
+              {db.message}
+            </Box>
           )}
-        </Subtitle1>
-      </div>
+        </PageTitle.SubHeader>
+        <PageTitle.Actions>
+          <Button
+            variant="outlined"
+            color="error"
+            startIcon={<Trash2 size={18} />}
+            onClick={onDelete}
+            disabled={isDeleting}
+          >
+            Delete
+          </Button>
+        </PageTitle.Actions>
+      </PageTitle>
 
-      <div className={styles.cmdBar}>
-        <Button
-          appearance="subtle"
-          icon={<Delete20Regular />}
-          onClick={onDelete}
-          disabled={isDeleting}
-        >
-          Delete
-        </Button>
-      </div>
-
-      {db.status === 'PENDING' && (
-        <MessageBar intent="info">
-          <MessageBarBody>
-            <MessageBarTitle>Provisioning</MessageBarTitle>
+      <Stack spacing={3}>
+        {db.status === 'PENDING' && (
+          <Alert severity="info">
+            <AlertTitle>Provisioning</AlertTitle>
             The dbaas controller is creating the PostgreSQL VM. This typically takes 2–5 minutes.
             This page refreshes every 5 seconds.
-          </MessageBarBody>
-        </MessageBar>
-      )}
+          </Alert>
+        )}
 
-      {db.status === 'FAILED' && (
-        <MessageBar intent="error">
-          <MessageBarBody>
-            <MessageBarTitle>Provisioning failed</MessageBarTitle>
+        {db.status === 'FAILED' && (
+          <Alert severity="error">
+            <AlertTitle>Provisioning failed</AlertTitle>
             {db.message ?? 'The dbaas controller reported an error.'} Delete and recreate.
-          </MessageBarBody>
-        </MessageBar>
-      )}
+          </Alert>
+        )}
 
-      <TabList selectedValue={tab} onTabSelect={(_, d) => setTab(d.value as typeof tab)}>
-        <Tab value="overview">Overview</Tab>
-        <Tab value="access">Access control</Tab>
-      </TabList>
+        <Tabs value={tab} onChange={(_e, value: DatabaseTab) => setTab(value)} variant="scrollable">
+          <Tab value="overview" label="Overview" />
+          <Tab value="access" label="Access control" />
+        </Tabs>
 
-      {tab === 'overview' && (
-      <>
-      <Card className={styles.card}>
-        <div className={styles.cardHeader}>
-          <Subtitle1>Details</Subtitle1>
-        </div>
-        <div className={styles.grid}>
-          <div className={styles.label}>Database ID</div>
-          <div className={`${styles.value} ${styles.mono}`}>{db.id}</div>
-          <div className={styles.label}>Tenant / Project</div>
-          <div className={styles.value}>{tenantId} / {projectId}</div>
-          <div className={styles.label}>Engine</div>
-          <div className={styles.value}>
-            {db.engine}{db.engine_version ? ` ${db.engine_version}` : ''}
-          </div>
-          <div className={styles.label}>Instance class</div>
-          <div className={styles.value}>{db.instance_class}</div>
-          <div className={styles.label}>Storage</div>
-          <div className={styles.value}>{db.allocated_storage_gb} GB</div>
-          <div className={styles.label}>Network mode</div>
-          <div className={styles.value}>{db.network_mode}</div>
-          <div className={styles.label}>Endpoint</div>
-          <div className={`${styles.value} ${styles.mono}`}>
-            {db.endpoint_address && db.endpoint_port
-              ? `${db.endpoint_address}:${db.endpoint_port}`
-              : '—'}
-          </div>
-          <div className={styles.label}>Created</div>
-          <div className={styles.value}>{fmtDate(db.created_at)}</div>
-          <div className={styles.label}>Updated</div>
-          <div className={styles.value}>{fmtDate(db.updated_at)}</div>
-        </div>
-      </Card>
-
-      <Card className={styles.card}>
-        <div className={styles.cardHeader}>
-          <Subtitle1>Master credentials</Subtitle1>
-          <Body1 style={{ color: tokens.colorNeutralForeground3 }}>
-            Username and password for the database master user.{' '}
-            <strong style={{ color: tokens.colorPaletteDarkOrangeForeground1, fontWeight: tokens.fontWeightBold }}>
-              Shown once
-            </strong>{' '}
-            — they are not stored after retrieval. Use them to seed your application's secret store.
-          </Body1>
-        </div>
-
-        {revealedSecrets && (
-          <div style={{ marginBottom: tokens.spacingVerticalL }}>
-            <SecretRevealBanner
-              title={`Credentials for ${db.name}`}
-              description="Save these values now — they will not be shown again."
-              secrets={revealedSecrets}
-              onDismiss={() => setRevealedSecrets(null)}
-              onCopy={(label) =>
-                dispatchToast(
-                  <Toast><ToastTitle>Copied {label}</ToastTitle></Toast>,
-                  { intent: 'success' },
-                )
-              }
+        {tab === 'overview' && (
+          <>
+            <PropertyGrid
+              items={[
+                { label: 'Database ID', value: db.id, mono: true },
+                { label: 'Tenant / Project', value: <>{tenantId} / {projectId}</> },
+                {
+                  label: 'Engine',
+                  value: `${db.engine}${db.engine_version ? ` ${db.engine_version}` : ''}`,
+                },
+                { label: 'Instance class', value: db.instance_class },
+                { label: 'Storage', value: `${db.allocated_storage_gb} GB` },
+                { label: 'Network mode', value: db.network_mode },
+                {
+                  label: 'Endpoint',
+                  value:
+                    db.endpoint_address && db.endpoint_port
+                      ? `${db.endpoint_address}:${db.endpoint_port}`
+                      : '—',
+                  mono: true,
+                },
+                { label: 'Created', value: fmtDate(db.created_at) },
+                { label: 'Updated', value: fmtDate(db.updated_at) },
+              ]}
             />
-          </div>
+
+            <Card>
+              <CardContent>
+                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                  Master credentials
+                </Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 1, mb: 2 }}>
+                  Username and password for the database master user.{' '}
+                  <Box component="strong" sx={{ color: 'warning.dark', fontWeight: 700 }}>
+                    Shown once
+                  </Box>{' '}
+                  — they are not stored after retrieval. Use them to seed your application's secret store.
+                </Typography>
+
+                {revealedSecrets && (
+                  <Box sx={{ mb: 2 }}>
+                    <SecretRevealBanner
+                      title={`Credentials for ${db.name}`}
+                      description="Save these values now — they will not be shown again."
+                      secrets={revealedSecrets}
+                      onDismiss={() => setRevealedSecrets(null)}
+                      onCopy={(label) => toast.success(`Copied ${label}`)}
+                    />
+                  </Box>
+                )}
+
+                {credsAlreadyTaken && !revealedSecrets && (
+                  <Alert severity="warning" sx={{ mb: 1.5 }}>
+                    Credentials were already retrieved for this database and cannot be shown again.
+                    Delete and recreate the database if you need fresh credentials.
+                  </Alert>
+                )}
+
+                <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+                  <Button
+                    variant="contained"
+                    startIcon={<KeyRound size={18} />}
+                    onClick={() => credsMutation.mutate()}
+                    disabled={!isActive || credsMutation.isPending || credsAlreadyTaken}
+                  >
+                    {credsMutation.isPending ? 'Retrieving…' : 'Retrieve credentials'}
+                  </Button>
+                  {!isActive && !credsAlreadyTaken && (
+                    <Typography variant="body2" color="text.secondary">
+                      Available once the database is Active.
+                    </Typography>
+                  )}
+                </Stack>
+              </CardContent>
+            </Card>
+          </>
         )}
 
-        {credsAlreadyTaken && !revealedSecrets && (
-          <MessageBar intent="warning" style={{ marginBottom: tokens.spacingVerticalM }}>
-            <MessageBarBody>
-              Credentials were already retrieved for this database and cannot be shown again.
-              Delete and recreate the database if you need fresh credentials.
-            </MessageBarBody>
-          </MessageBar>
+        {tab === 'access' && (
+          <MembersPage
+            resourceBase={`/v1/tenants/${tenantId}/projects/${projectId}/databases/${dbId}`}
+            scopeLabel={db.name}
+          />
         )}
-
-        <div className={styles.credsAction}>
-          <Button
-            appearance="primary"
-            icon={<Key20Regular />}
-            onClick={() => credsMutation.mutate()}
-            disabled={!isActive || credsMutation.isPending || credsAlreadyTaken}
-          >
-            {credsMutation.isPending ? 'Retrieving…' : 'Retrieve credentials'}
-          </Button>
-          {!isActive && !credsAlreadyTaken && (
-            <Body1 style={{ color: tokens.colorNeutralForeground3 }}>
-              Available once the database is Active.
-            </Body1>
-          )}
-        </div>
-      </Card>
-      </>
-      )}
-
-      {tab === 'access' && (
-        <MembersPage
-          resourceBase={`/v1/tenants/${tenantId}/projects/${projectId}/databases/${dbId}`}
-          scopeLabel={db.name}
-        />
-      )}
-    </div>
+      </Stack>
+    </PageContent>
   );
 }
