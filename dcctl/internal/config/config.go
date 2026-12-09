@@ -330,7 +330,9 @@ func (cfg *Config) Save() error {
 }
 
 // SaveCredentials persists tokens to ~/.dcctl/credentials.json. The write is
-// atomic, so another dcctl process never reads a half-written file.
+// atomic, so another dcctl process never reads a half-written file. It does
+// not take the credentials lock: a caller that may run alongside a token
+// renewal holds LockCredentials, or uses ReplaceCredentials.
 func SaveCredentials(creds *Credentials) error {
 	d, err := dir()
 	if err != nil {
@@ -341,6 +343,40 @@ func SaveCredentials(creds *Credentials) error {
 		return fmt.Errorf("marshal credentials: %w", err)
 	}
 	return writeFileAtomic(d, credsFile, data)
+}
+
+// ReplaceCredentials saves the tokens of a new login under the credentials
+// lock, so a renewal still running for the previous session cannot overwrite
+// them afterwards.
+func ReplaceCredentials(ctx context.Context, creds *Credentials) error {
+	unlock, err := LockCredentials(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return SaveCredentials(creds)
+}
+
+// RemoveCredentials deletes ~/.dcctl/credentials.json under the credentials
+// lock, so a renewal still running cannot write the tokens back afterwards.
+// It reports whether there was a file to delete.
+func RemoveCredentials(ctx context.Context) (removed bool, err error) {
+	d, err := dir()
+	if err != nil {
+		return false, err
+	}
+	unlock, err := LockCredentials(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	if err := os.Remove(filepath.Join(d, credsFile)); err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("remove credentials: %w", err)
+	}
+	return true, nil
 }
 
 // LockCredentials takes an exclusive lock, shared by every dcctl process, on

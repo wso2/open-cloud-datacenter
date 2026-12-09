@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -137,5 +138,105 @@ func TestTokenSource_ConcurrentCommandsRenewOnce(t *testing.T) {
 	}
 	if idp.Renewals() != 1 {
 		t.Fatalf("renewals = %d, want 1", idp.Renewals())
+	}
+}
+
+// A command keeps one token source for its whole run; when the token expires
+// mid-command (a long --wait), the next request renews it.
+func TestTokenSource_RenewsWhenTokenExpiresMidCommand(t *testing.T) {
+	idp := testapi.ServeIdP(t, "refresh-0")
+	creds := login(t, time.Now().Add(time.Hour), "refresh-0")
+	ts := newStoredTokenSource(creds, idp.URL, idp.ClientID)
+
+	if tok, err := ts.Token(); err != nil || tok.AccessToken != "access-0" {
+		t.Fatalf("first Token = %v, %v; want the stored token", tok, err)
+	}
+	ts.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
+	tok, err := ts.Token()
+	if err != nil {
+		t.Fatalf("Token after expiry: %v", err)
+	}
+	if tok.AccessToken != "access-1" || idp.Renewals() != 1 {
+		t.Fatalf("got %q after %d renewals, want access-1 after 1", tok.AccessToken, idp.Renewals())
+	}
+}
+
+// A login as someone else while a command runs must not switch the
+// command's user.
+func TestTokenSource_LoginAsAnotherUserStopsTheCommand(t *testing.T) {
+	idp := testapi.ServeIdP(t, "refresh-0")
+	creds := login(t, time.Now().Add(-time.Minute), "refresh-0")
+	other := &dcconfig.Credentials{AccessToken: "other-user", RefreshToken: "other-refresh", Expiry: time.Now().Add(time.Hour), Sub: "user-2"}
+	if err := dcconfig.SaveCredentials(other); err != nil {
+		t.Fatalf("save other login: %v", err)
+	}
+
+	_, err := NewTokenSource(creds, idp.URL, idp.ClientID).Token()
+	if !errors.Is(err, ErrLoginChanged) {
+		t.Fatalf("err = %v, want ErrLoginChanged", err)
+	}
+}
+
+// whileRenewing holds a renewal open at the provider, runs op meanwhile, and
+// reports whether op finished before the renewal was let go.
+func whileRenewing(t *testing.T, op func() error) (finishedEarly bool) {
+	t.Helper()
+	idp := testapi.ServeIdP(t, "refresh-0")
+	creds := login(t, time.Now().Add(-time.Minute), "refresh-0")
+	entered, release := make(chan struct{}), make(chan struct{})
+	idp.BeforeIssue = func() { close(entered); <-release }
+
+	renewed := make(chan error, 1)
+	go func() {
+		_, err := NewTokenSource(creds, idp.URL, idp.ClientID).Token()
+		renewed <- err
+	}()
+	<-entered
+
+	opDone := make(chan error, 1)
+	go func() { opDone <- op() }()
+	select {
+	case err := <-opDone:
+		finishedEarly = true
+		opDone <- err
+	case <-time.After(200 * time.Millisecond): // still waiting for the lock
+	}
+	close(release)
+	if err := <-renewed; err != nil {
+		t.Fatalf("renewal: %v", err)
+	}
+	if err := <-opDone; err != nil {
+		t.Fatalf("operation: %v", err)
+	}
+	return finishedEarly
+}
+
+func TestTokenSource_LogoutDuringRenewalStaysLoggedOut(t *testing.T) {
+	early := whileRenewing(t, func() error {
+		_, err := dcconfig.RemoveCredentials(context.Background())
+		return err
+	})
+	if early {
+		t.Errorf("logout finished while a renewal was in flight")
+	}
+	if _, err := dcconfig.LoadCredentials(); err == nil {
+		t.Fatalf("credentials are back after logout")
+	}
+}
+
+func TestTokenSource_LoginDuringRenewalIsKept(t *testing.T) {
+	fresh := &dcconfig.Credentials{AccessToken: "new-login", RefreshToken: "new-refresh", Expiry: time.Now().Add(time.Hour), Sub: "user-1"}
+	early := whileRenewing(t, func() error {
+		return dcconfig.ReplaceCredentials(context.Background(), fresh)
+	})
+	if early {
+		t.Errorf("login saved while a renewal was in flight")
+	}
+	saved, err := dcconfig.LoadCredentials()
+	if err != nil {
+		t.Fatalf("load credentials: %v", err)
+	}
+	if saved.AccessToken != "new-login" {
+		t.Fatalf("stored access token = %q, want the new login's", saved.AccessToken)
 	}
 }

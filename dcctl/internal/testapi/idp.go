@@ -18,6 +18,10 @@ type IdP struct {
 	URL      string
 	ClientID string
 
+	// BeforeIssue, if set, runs when a valid refresh request arrives and
+	// before the new tokens are issued, so a test can hold a renewal open.
+	BeforeIssue func()
+
 	mu       sync.Mutex
 	usable   map[string]bool
 	renewals int
@@ -66,6 +70,9 @@ func (p *IdP) token(w http.ResponseWriter, r *http.Request) {
 	if r.PostForm.Get("grant_type") != "refresh_token" || r.PostForm.Get("client_id") != p.ClientID {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_client"})
 		return
+	}
+	if p.BeforeIssue != nil {
+		p.BeforeIssue()
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

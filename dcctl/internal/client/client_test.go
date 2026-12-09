@@ -2,13 +2,17 @@ package client
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/spf13/viper"
+	"golang.org/x/oauth2"
 
+	"github.com/wso2/dcctl/internal/auth"
 	dcconfig "github.com/wso2/dcctl/internal/config"
 	"github.com/wso2/dcctl/internal/testapi"
 )
@@ -69,26 +73,58 @@ func TestClient_SendsRenewedTokenWhenStoredOneExpired(t *testing.T) {
 	}
 }
 
-// A command that waits (cluster create --wait polls for up to 20 minutes)
-// keeps one client; when the access token expires mid-wait, the next request
-// must carry a renewed one.
-func TestClient_RenewsWhenTokenExpiresMidCommand(t *testing.T) {
-	// Renewal starts a minute before expiry, so this token is fresh for 1s.
-	api, idp, creds := loggedIn(t, time.Now().Add(time.Minute+time.Second))
-	c := New(creds)
+// countingTokens hands out a different token on every call.
+type countingTokens struct {
+	mu sync.Mutex
+	n  int
+}
+
+func (c *countingTokens) Token() (*oauth2.Token, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.n++
+	return &oauth2.Token{AccessToken: fmt.Sprintf("token-%d", c.n)}, nil
+}
+
+type failingTokens struct{ err error }
+
+func (f failingTokens) Token() (*oauth2.Token, error) { return nil, f.err }
+
+// A command keeps one client for its whole run (cluster create --wait polls
+// for up to 20 minutes), so every request must ask the token source again
+// rather than reuse the token it started with.
+func TestClient_AsksForATokenOnEveryRequest(t *testing.T) {
+	api := &apiRecorder{}
+	testapi.Serve(t, api)
+	c := newClient(&countingTokens{})
 	ctx := context.Background()
 
-	if _, err := c.Typed.ListTenantsWithResponse(ctx); err != nil {
-		t.Fatalf("first call: %v", err)
+	for _, want := range []string{"Bearer token-1", "Bearer token-2"} {
+		if _, err := c.Typed.ListTenantsWithResponse(ctx); err != nil {
+			t.Fatalf("typed call: %v", err)
+		}
+		if got := api.last(); got != want {
+			t.Fatalf("sent %q, want %q", got, want)
+		}
 	}
-	if got := api.last(); got != "Bearer access-0" {
-		t.Fatalf("first call sent %q, want the stored token", got)
+	if _, _, err := c.doJSON(ctx, http.MethodGet, viper.GetString("dcapi_url")+"/v1/clusters", nil); err != nil {
+		t.Fatalf("doJSON: %v", err)
 	}
-	time.Sleep(1200 * time.Millisecond)
-	if _, err := c.Typed.ListTenantsWithResponse(ctx); err != nil {
-		t.Fatalf("second call: %v", err)
+	if got := api.last(); got != "Bearer token-3" {
+		t.Fatalf("doJSON sent %q, want token-3", got)
 	}
-	if got := api.last(); got != "Bearer access-1" || idp.Renewals() != 1 {
-		t.Fatalf("second call sent %q after %d renewals, want access-1 after 1", got, idp.Renewals())
+}
+
+func TestClient_ExpiredSessionStopsTheRequest(t *testing.T) {
+	api := &apiRecorder{}
+	testapi.Serve(t, api)
+	c := newClient(failingTokens{auth.ErrSessionExpired})
+
+	_, err := c.Typed.ListTenantsWithResponse(context.Background())
+	if !errors.Is(err, auth.ErrSessionExpired) {
+		t.Fatalf("err = %v, want ErrSessionExpired", err)
+	}
+	if len(api.auth) != 0 {
+		t.Fatalf("a request reached dc-api without a valid token")
 	}
 }

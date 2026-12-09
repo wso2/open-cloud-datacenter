@@ -113,7 +113,7 @@ func runLogin(cmd *cobra.Command, args []string) error {
 		TenantID:     tenantID,
 		Sub:          sub,
 	}
-	if err := dcconfig.SaveCredentials(creds); err != nil {
+	if err := dcconfig.ReplaceCredentials(ctx, creds); err != nil {
 		return fmt.Errorf("save credentials: %w", err)
 	}
 
