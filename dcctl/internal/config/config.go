@@ -16,6 +16,7 @@ package config
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -496,6 +497,9 @@ func SetActiveProject(tenantID, projectID string) error {
 	return SaveContext(ctx)
 }
 
+// ErrNotLoggedIn means there are no stored credentials.
+var ErrNotLoggedIn = errors.New("not logged in — run `dcctl login` first")
+
 // LoadCredentials reads tokens from ~/.dcctl/credentials.json.
 // Returns an error if the file does not exist (user not logged in).
 func LoadCredentials() (*Credentials, error) {
@@ -506,7 +510,7 @@ func LoadCredentials() (*Credentials, error) {
 	path := filepath.Join(d, credsFile)
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return nil, fmt.Errorf("not logged in — run `dcctl login` first")
+		return nil, ErrNotLoggedIn
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read credentials: %w", err)
