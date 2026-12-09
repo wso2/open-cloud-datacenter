@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/wso2/dcctl/internal/auth"
 	"github.com/wso2/dcctl/internal/client"
 	dcapi "github.com/wso2/dcctl/internal/client/generated"
 	dcconfig "github.com/wso2/dcctl/internal/config"
@@ -410,6 +411,10 @@ func runProjectDelete(ctx context.Context, tenantID, projectID string, skipConfi
 		time.Sleep(projectDeletePoll)
 		fmt.Print(".")
 		get, err := apiClient.Typed.GetProjectWithResponse(ctx, tenantID, projectID)
+		if auth.IsSessionError(err) {
+			fmt.Println()
+			return fmt.Errorf("the delete was accepted, but checking on it stopped: %w", err)
+		}
 		if err != nil {
 			continue
 		}

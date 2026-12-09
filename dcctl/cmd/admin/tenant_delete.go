@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/wso2/dcctl/internal/auth"
 	"github.com/wso2/dcctl/internal/client"
 	dcconfig "github.com/wso2/dcctl/internal/config"
 )
@@ -85,6 +86,10 @@ func runAdminTenantDelete(ctx context.Context, tenantID string, skipConfirm, noW
 		time.Sleep(tenantDeletePoll)
 		fmt.Print(".")
 		get, err := apiClient.Typed.GetTenantCapUsageWithResponse(ctx, tenantID)
+		if auth.IsSessionError(err) {
+			fmt.Println()
+			return fmt.Errorf("the delete was accepted, but checking on it stopped: %w", err)
+		}
 		if err != nil {
 			continue
 		}

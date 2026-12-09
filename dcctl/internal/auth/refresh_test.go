@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -238,5 +239,38 @@ func TestTokenSource_LoginDuringRenewalIsKept(t *testing.T) {
 	}
 	if saved.AccessToken != "new-login" {
 		t.Fatalf("stored access token = %q, want the new login's", saved.AccessToken)
+	}
+}
+
+// Without the user the command started as, a renewal could switch users
+// unnoticed, so it asks for a new login instead.
+func TestTokenSource_UnknownUserAsksForLogin(t *testing.T) {
+	idp := testapi.ServeIdP(t, "refresh-0")
+	creds := login(t, time.Now().Add(-time.Minute), "refresh-0")
+	creds.Sub = ""
+	if err := dcconfig.SaveCredentials(creds); err != nil {
+		t.Fatalf("save credentials: %v", err)
+	}
+
+	_, err := NewTokenSource(creds, idp.URL, idp.ClientID).Token()
+	if !errors.Is(err, ErrSessionExpired) || idp.Renewals() != 0 {
+		t.Fatalf("err = %v after %d renewals, want ErrSessionExpired and no renewal", err, idp.Renewals())
+	}
+}
+
+func TestIsSessionError(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{fmt.Errorf("GET /v1/clusters: %w", ErrSessionExpired), true},
+		{fmt.Errorf("GET /v1/clusters: %w", ErrLoginChanged), true},
+		{fmt.Errorf("GET /v1/clusters: %w", dcconfig.ErrNotLoggedIn), true},
+		{errors.New("connection reset by peer"), false},
+		{nil, false},
+	} {
+		if got := IsSessionError(tc.err); got != tc.want {
+			t.Errorf("IsSessionError(%v) = %v, want %v", tc.err, got, tc.want)
+		}
 	}
 }

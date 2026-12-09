@@ -22,6 +22,10 @@ type IdP struct {
 	// before the new tokens are issued, so a test can hold a renewal open.
 	BeforeIssue func()
 
+	// ExpiresIn is the lifetime, in seconds, of the access tokens it
+	// issues; 0 means an hour.
+	ExpiresIn int
+
 	mu       sync.Mutex
 	usable   map[string]bool
 	renewals int
@@ -55,6 +59,14 @@ func ServeIdP(t *testing.T, refreshToken string) *IdP {
 	return idp
 }
 
+// RevokeAll makes every refresh token issued so far unusable, as when a
+// session ends at the provider.
+func (p *IdP) RevokeAll() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	clear(p.usable)
+}
+
 // Renewals is how many refresh tokens the provider has accepted.
 func (p *IdP) Renewals() int {
 	p.mu.Lock()
@@ -85,10 +97,14 @@ func (p *IdP) token(w http.ResponseWriter, r *http.Request) {
 	p.renewals++
 	next := fmt.Sprintf("refresh-%d", p.renewals)
 	p.usable[next] = true
+	expiresIn := p.ExpiresIn
+	if expiresIn == 0 {
+		expiresIn = 3600
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"access_token":  fmt.Sprintf("access-%d", p.renewals),
 		"token_type":    "Bearer",
-		"expires_in":    3600,
+		"expires_in":    expiresIn,
 		"refresh_token": next,
 	})
 }

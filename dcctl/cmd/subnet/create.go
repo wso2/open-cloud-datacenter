@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"github.com/wso2/dcctl/cmd/internal/cliutil"
+	"github.com/wso2/dcctl/internal/auth"
 	"github.com/wso2/dcctl/internal/client"
 	dcapi "github.com/wso2/dcctl/internal/client/generated"
 	dcconfig "github.com/wso2/dcctl/internal/config"
@@ -148,6 +149,10 @@ func pollSubnetUntilDone(ctx context.Context, tenantID, projectID string, apiCli
 		fmt.Print(".")
 
 		resp, err := apiClient.Typed.GetSubnetWithResponse(ctx, tenantID, projectID, vnetID, subnetID)
+		if auth.IsSessionError(err) {
+			fmt.Println()
+			return nil, fmt.Errorf("subnet %s was accepted, but waiting for it stopped: %w", subnetID, err)
+		}
 		if err != nil || resp.JSON200 == nil {
 			continue
 		}

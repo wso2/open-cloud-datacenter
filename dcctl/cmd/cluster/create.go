@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/wso2/dcctl/internal/auth"
 	"github.com/wso2/dcctl/internal/client"
 	dcconfig "github.com/wso2/dcctl/internal/config"
 )
@@ -270,6 +271,10 @@ func pollClusterV2UntilDone(ctx context.Context, tenantID, projectID string, api
 		fmt.Print(".")
 
 		c, err := apiClient.GetClusterV2(ctx, tenantID, projectID, id)
+		if auth.IsSessionError(err) {
+			fmt.Println()
+			return nil, fmt.Errorf("cluster %s was accepted, but waiting for it stopped: %w", id, err)
+		}
 		if err != nil {
 			continue
 		}

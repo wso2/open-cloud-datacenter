@@ -40,6 +40,13 @@ var ErrSessionExpired = errors.New("your dcctl session has expired: run `dcctl l
 // command ran. The command stops rather than carry on as the other user.
 var ErrLoginChanged = errors.New("dcctl was logged in as a different user while this command ran: run it again")
 
+// IsSessionError reports whether err means the command can no longer act as
+// the user it started as: the session expired, another user logged in, or
+// the user logged out. Polling loops stop on it instead of retrying.
+func IsSessionError(err error) bool {
+	return errors.Is(err, ErrSessionExpired) || errors.Is(err, ErrLoginChanged) || errors.Is(err, dcconfig.ErrNotLoggedIn)
+}
+
 var (
 	// renewBefore is how long before its expiry a token is renewed, so a
 	// request never leaves with a token that expires on the way.
@@ -111,7 +118,12 @@ func (s *storedTokenSource) renew() (*oauth2.Token, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.sub != "" && creds.Sub != s.sub {
+	if s.sub == "" {
+		// Without the user the command started as, a renewal could carry on
+		// as whoever is logged in now. Every login stores it; ask for one.
+		return nil, ErrSessionExpired
+	}
+	if creds.Sub != s.sub {
 		return nil, ErrLoginChanged
 	}
 	if t := tokenOf(creds); s.fresh(t) {

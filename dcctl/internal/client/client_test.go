@@ -44,7 +44,7 @@ func loggedIn(t *testing.T, expiry time.Time) (*apiRecorder, *testapi.IdP, *dcco
 	api := &apiRecorder{}
 	testapi.Serve(t, api)
 	idp := testapi.ServeIdP(t, "refresh-0")
-	creds := &dcconfig.Credentials{AccessToken: "access-0", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: expiry}
+	creds := &dcconfig.Credentials{AccessToken: "access-0", RefreshToken: "refresh-0", TokenType: "Bearer", Expiry: expiry, Sub: "user-1"}
 	if err := dcconfig.SaveCredentials(creds); err != nil {
 		t.Fatalf("save credentials: %v", err)
 	}
