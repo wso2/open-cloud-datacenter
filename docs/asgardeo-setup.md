@@ -73,10 +73,11 @@ This is a **public client** — it has no client secret. dcctl uses PKCE to prov
    - **Name**: `dcctl`
 4. Click **Register**.
 5. On the **Protocol** tab:
-   - **Allowed Grant Types**: enable **Authorization Code** only.
+   - **Allowed Grant Types**: enable **Authorization Code** and **Refresh Token**. dcctl renews its access token with the refresh token, so you log in once rather than every hour.
    - **Redirect URIs**: add `http://localhost:8085/callback`
    - **PKCE**: set to **Mandatory** (this is the security mechanism for public clients).
    - Under **Access Token** → **Token Binding**: leave as default.
+   - Under **Refresh Token**: keep **Renew refresh token** on, and set **Refresh token expiry time** to how long dcctl may go unused before you log in again (for example `7776000`, 90 days). Each renewal starts that time again.
    - Under **Requested Audience**: add the **Client ID** of your `DC-API` application from Step 2.
      - This ensures dcctl's tokens have `aud: <dc-api-client-id>`, which DC-API validates.
 6. On the **Info** tab, note the **Client ID** — this is your dcctl `client_id` config value.
@@ -184,7 +185,9 @@ If `GET /v1/tenants` comes back empty, you haven't been invited to any tenant ye
 - After saving, log out and run `dcctl login` again (cached tokens don't have the new claim).
 
 ### Token expired
-- dcctl stores a refresh token and auto-refreshes. If it fails, run `dcctl login` again.
+- dcctl renews an expired access token with the stored refresh token, so this should not happen while the refresh token is valid.
+- `your dcctl session has expired: run dcctl login` means the identity provider refused the refresh token: dcctl went unused for longer than the refresh token expiry time, or the token was revoked. Run `dcctl login` again.
+- If every command needs a new login, check that the dcctl application allows the **Refresh Token** grant (Step 3).
 
 ---
 

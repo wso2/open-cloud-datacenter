@@ -54,7 +54,7 @@ func runServiceAccountDelete(ctx context.Context, nameOrID, tenantID, projectID 
 		return err
 	}
 
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	saID, err := uuid.Parse(nameOrID)
 	if err != nil {

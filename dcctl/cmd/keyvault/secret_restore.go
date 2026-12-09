@@ -54,7 +54,7 @@ func runRestoreKeyVaultSecret(ctx context.Context, tenantID, projectID, vaultID,
 	if err != nil {
 		return fmt.Errorf("invalid Key Vault id %q: %w", vaultID, err)
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 	resp, err := apiClient.Typed.RestoreKeyVaultSecretWithResponse(ctx, tenantID, projectID, vID, key)
 	if err != nil {
 		return fmt.Errorf("POST /v1/.../keyvaults/%s/secrets/%s/restore: %w", vaultID, key, err)

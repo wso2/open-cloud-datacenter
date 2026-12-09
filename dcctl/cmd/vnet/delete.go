@@ -53,7 +53,7 @@ func runDeleteVNet(ctx context.Context, tenantID, projectID, idOrName string, fo
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	vnetIDStr, err := apiClient.ResolveVNetID(tenantID, projectID, idOrName)
 	if err != nil {

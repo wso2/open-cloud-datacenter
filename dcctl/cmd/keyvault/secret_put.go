@@ -142,7 +142,7 @@ func runPutKeyVaultSecret(ctx context.Context, tenantID, projectID, vaultID, key
 		return fmt.Errorf("invalid Key Vault id %q: %w", vaultID, err)
 	}
 
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 	body := dcapi.PutKeyVaultSecretJSONRequestBody{
 		Value:    value,
 		Metadata: metadata,

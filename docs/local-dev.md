@@ -375,6 +375,7 @@ Anyone writing a non-dcctl client (e.g. a Terraform provider) talks to dc-api
 over plain HTTP with a Bearer token:
 
 ```bash
+dcctl tenant list > /dev/null   # renews the stored token if it has expired
 TOKEN=$(jq -r .access_token ~/.dcctl/credentials.json)
 TENANT=acme
 PROJECT=dev

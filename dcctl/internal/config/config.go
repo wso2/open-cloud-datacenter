@@ -14,17 +14,21 @@
 package config
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/gofrs/flock"
 )
 
 const (
 	configDir   = ".dcctl"
 	configFile  = "config.yaml"
 	credsFile   = "credentials.json"
+	credsLock   = "credentials.lock"
 	contextFile = "context.yaml"
 )
 
@@ -47,7 +51,7 @@ type Credentials struct {
 	TokenType    string    `json:"token_type"`
 	Expiry       time.Time `json:"expiry"`
 	TenantID     string    `json:"tenant_id"` // extracted from the JWT on login
-	Sub          string    `json:"sub"`        // user ID from the JWT
+	Sub          string    `json:"sub"`       // user ID from the JWT
 }
 
 // Context holds the user's current active selections (tenant, project).
@@ -101,12 +105,16 @@ func SaveContext(c *Context) error {
 	if err != nil {
 		return fmt.Errorf("marshal context: %w", err)
 	}
-	dest := filepath.Join(d, contextFile)
-	// Write to a tempfile in the same directory so the rename is atomic on
-	// all POSIX filesystems (both src and dst are on the same mount).
-	tmp, err := os.CreateTemp(d, ".context-*.yaml.tmp")
+	return writeFileAtomic(d, contextFile, data)
+}
+
+// writeFileAtomic writes data to dir/name with 0600 permissions. It writes a
+// tempfile in the same directory and renames it over the target, so a reader
+// sees either the old file or the new one, never a partial write.
+func writeFileAtomic(d, name string, data []byte) error {
+	tmp, err := os.CreateTemp(d, "."+name+"-*.tmp")
 	if err != nil {
-		return fmt.Errorf("create temp context file: %w", err)
+		return fmt.Errorf("create temp file for %s: %w", name, err)
 	}
 	tmpName := tmp.Name()
 	defer func() {
@@ -115,17 +123,17 @@ func SaveContext(c *Context) error {
 	}()
 	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
-		return fmt.Errorf("write context file: %w", err)
+		return fmt.Errorf("write %s: %w", name, err)
 	}
 	if err := tmp.Chmod(0600); err != nil {
 		tmp.Close()
-		return fmt.Errorf("chmod context file: %w", err)
+		return fmt.Errorf("chmod %s: %w", name, err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close temp context file: %w", err)
+		return fmt.Errorf("close temp file for %s: %w", name, err)
 	}
-	if err := os.Rename(tmpName, dest); err != nil {
-		return fmt.Errorf("rename context file: %w", err)
+	if err := os.Rename(tmpName, filepath.Join(d, name)); err != nil {
+		return fmt.Errorf("rename %s: %w", name, err)
 	}
 	return nil
 }
@@ -321,7 +329,8 @@ func (cfg *Config) Save() error {
 	return os.WriteFile(filepath.Join(d, configFile), data, 0600)
 }
 
-// SaveCredentials persists tokens to ~/.dcctl/credentials.json.
+// SaveCredentials persists tokens to ~/.dcctl/credentials.json. The write is
+// atomic, so another dcctl process never reads a half-written file.
 func SaveCredentials(creds *Credentials) error {
 	d, err := dir()
 	if err != nil {
@@ -331,7 +340,29 @@ func SaveCredentials(creds *Credentials) error {
 	if err != nil {
 		return fmt.Errorf("marshal credentials: %w", err)
 	}
-	return os.WriteFile(filepath.Join(d, credsFile), data, 0600)
+	return writeFileAtomic(d, credsFile, data)
+}
+
+// LockCredentials takes an exclusive lock, shared by every dcctl process, on
+// the stored credentials. Hold it while renewing the tokens: the identity
+// provider may invalidate a refresh token once it is used, so two processes
+// renewing at once would leave one of them with a dead token. It waits until
+// the lock is free or ctx ends. The operating system releases the lock if
+// the process dies, so a crash never leaves it held.
+func LockCredentials(ctx context.Context) (unlock func(), err error) {
+	d, err := dir()
+	if err != nil {
+		return nil, err
+	}
+	l := flock.New(filepath.Join(d, credsLock))
+	locked, err := l.TryLockContext(ctx, 50*time.Millisecond)
+	if err != nil {
+		return nil, fmt.Errorf("lock credentials: %w", err)
+	}
+	if !locked {
+		return nil, fmt.Errorf("lock credentials: %w", ctx.Err())
+	}
+	return func() { l.Unlock() }, nil //nolint:errcheck // closing the file releases it anyway
 }
 
 // GetTenantID resolves the tenant ID for a CLI command.

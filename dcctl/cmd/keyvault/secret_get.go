@@ -69,7 +69,7 @@ func runGetKeyVaultSecret(ctx context.Context, tenantID, projectID, vaultID, key
 	if err != nil {
 		return fmt.Errorf("invalid Key Vault id %q: %w", vaultID, err)
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	params := &dcapi.GetKeyVaultSecretParams{}
 	if version > 0 {

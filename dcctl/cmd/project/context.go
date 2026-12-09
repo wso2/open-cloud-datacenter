@@ -68,7 +68,7 @@ func runProjectSet(ctx context.Context, tenantID, projectID string, noVerify boo
 		if err != nil {
 			return err
 		}
-		apiClient := client.New(creds.AccessToken)
+		apiClient := client.New(creds)
 		resp, err := apiClient.Typed.GetProjectWithResponse(ctx, tenantID, projectID)
 		if err != nil {
 			return fmt.Errorf("GET /v1/tenants/%s/projects/%s: %w", tenantID, projectID, err)

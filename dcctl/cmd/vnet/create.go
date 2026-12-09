@@ -79,7 +79,7 @@ func runCreateVNet(ctx context.Context, tenantID, projectID, name string, flags 
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	fmt.Printf("Creating VNet %q...\n", name)
 	reqBody := dcapi.CreateVNetRequest{

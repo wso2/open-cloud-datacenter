@@ -60,7 +60,7 @@ func runDeleteKeyVaultEndpoint(ctx context.Context, tenantID, projectID, vaultID
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	resp, err := apiClient.Typed.DeleteKeyVaultPrivateEndpointWithResponse(ctx, tenantID, projectID, vID, eID)
 	if err != nil {

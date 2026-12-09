@@ -83,7 +83,7 @@ func runMemberCreate(ctx context.Context, principal, role, alias, tenantID strin
 		req.DisplayAlias = &alias
 	}
 
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 	resp, err := apiClient.Typed.CreateTenantRoleAssignmentWithResponse(ctx, tenantID, req)
 	if err != nil {
 		return fmt.Errorf("POST /v1/tenants/%s/role-assignments: %w", tenantID, err)

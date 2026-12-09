@@ -73,7 +73,7 @@ func runTenantSet(ctx context.Context, tenantID string, noVerify bool) error {
 		if err != nil {
 			return err
 		}
-		apiClient := client.New(creds.AccessToken)
+		apiClient := client.New(creds)
 		resp, err := apiClient.Typed.ListTenantsWithResponse(ctx)
 		if err != nil {
 			return fmt.Errorf("GET /v1/tenants: %w", err)

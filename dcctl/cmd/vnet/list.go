@@ -42,7 +42,7 @@ func runListVNets(ctx context.Context, tenantID, projectID string, outputJSON bo
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	resp, err := apiClient.Typed.ListVNetsWithResponse(ctx, tenantID, projectID)
 	if err != nil {

@@ -51,7 +51,7 @@ func runGetSubnet(ctx context.Context, tenantID, projectID, vnetIDOrName, subnet
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	vnetIDStr, err := apiClient.ResolveVNetID(tenantID, projectID, vnetIDOrName)
 	if err != nil {

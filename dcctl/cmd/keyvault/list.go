@@ -43,7 +43,7 @@ func runListKeyVaults(ctx context.Context, tenantID, projectID string, outputJSO
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	resp, err := apiClient.Typed.ListKeyVaultsWithResponse(ctx, tenantID, projectID)
 	if err != nil {

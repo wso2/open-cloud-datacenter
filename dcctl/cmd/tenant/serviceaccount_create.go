@@ -67,7 +67,7 @@ func runServiceAccountCreate(ctx context.Context, name, role, description, tenan
 		body.Description = &description
 	}
 
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 	resp, err := apiClient.Typed.CreateServiceAccountWithResponse(ctx, tenantID, projectID, body)
 	if err != nil {
 		return fmt.Errorf("POST /v1/tenants/%s/service-accounts: %w", tenantID, err)

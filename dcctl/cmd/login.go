@@ -43,8 +43,9 @@ This command opens your default web browser to the Asgardeo login page.
 After you authenticate, dcctl receives a token and stores it in:
   ~/.dcctl/credentials.json
 
-Your credentials are automatically refreshed; you typically only need to
-run 'dcctl login' once.`,
+The access token lasts about an hour. When it expires, dcctl renews it with
+the saved refresh token, so you only log in again after a long time without
+using dcctl (your identity provider sets how long).`,
 		RunE: runLogin,
 	}
 	return cmd
@@ -118,7 +119,7 @@ func runLogin(cmd *cobra.Command, args []string) error {
 
 	fmt.Printf("\nLogin successful!\n")
 	fmt.Printf("  User:          %s\n", sub)
-	fmt.Printf("  Token expires: %s\n", token.Expiry.Format(time.RFC3339))
+	fmt.Printf("  Token expires: %s (renewed automatically)\n", token.Expiry.Format(time.RFC3339))
 
 	// ── Step 8: Tenant context hint ───────────────────────────────────────────
 	// If context.yaml already has an active tenant, say nothing — the user is

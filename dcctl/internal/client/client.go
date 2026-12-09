@@ -14,7 +14,11 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
+	"golang.org/x/oauth2"
+
+	"github.com/wso2/dcctl/internal/auth"
 	dcapi "github.com/wso2/dcctl/internal/client/generated"
+	dcconfig "github.com/wso2/dcctl/internal/config"
 )
 
 // Version is the dcctl build version, surfaced in the User-Agent header on
@@ -27,25 +31,27 @@ const Version = "dev"
 const userAgent = "dcctl/" + Version
 
 // Client carries the typed DC-API client plus the small bit of
-// dcctl-specific state needed to build it (base URL, access token,
+// dcctl-specific state needed to build it (base URL, token source,
 // TLS preference). The typed client is exposed directly as Typed.
 //
-// token and httpClient are stored so that hand-written methods in cluster.go
+// tokens and httpClient are stored so that hand-written methods in cluster.go
 // (and future non-generated helpers) can make raw HTTP calls with the same
-// auth header and TLS settings as the generated client, without re-reading
-// credentials from disk on every call.
+// auth header and TLS settings as the generated client.
 type Client struct {
 	Typed      *dcapi.ClientWithResponses
-	token      string
+	tokens     oauth2.TokenSource
 	httpClient *http.Client
 }
 
-// New creates a Client with the given access token.
+// New creates a Client for the logged-in user, from the credentials stored by
+// `dcctl login`. Every request takes its token from a source that renews an
+// expired access token with the refresh token, so a session outlives the
+// one-hour access token, and a long --wait keeps working past the expiry.
 // The base URL is read from Viper (config file or DCCTL_DCAPI_URL env var).
 // If `insecure_skip_verify` is true in config (or DCCTL_INSECURE_SKIP_VERIFY
 // env var), TLS certificate validation is disabled — useful in dev when the
 // cluster is serving a self-signed ingress-nginx default cert.
-func New(accessToken string) *Client {
+func New(creds *dcconfig.Credentials) *Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if viper.GetBool("insecure_skip_verify") {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // dev/self-signed support
@@ -58,12 +64,15 @@ func New(accessToken string) *Client {
 		// client and the hand-written doJSON calls, which share this httpClient.
 		Transport: &guardTransport{next: transport},
 	}
+	tokens := auth.NewTokenSource(creds, viper.GetString("oidc_issuer"), viper.GetString("client_id"))
 
 	typed, err := dcapi.NewClientWithResponses(
 		viper.GetString("dcapi_url"),
 		dcapi.WithHTTPClient(httpClient),
 		dcapi.WithRequestEditorFn(func(_ context.Context, req *http.Request) error {
-			req.Header.Set("Authorization", "Bearer "+accessToken)
+			if err := setAuthorization(req, tokens); err != nil {
+				return err
+			}
 			req.Header.Set("Accept", "application/json")
 			req.Header.Set("User-Agent", userAgent)
 			return nil
@@ -75,5 +84,16 @@ func New(accessToken string) *Client {
 		// call NPE clearly rather than silently issuing requests without auth.
 		return &Client{}
 	}
-	return &Client{Typed: typed, token: accessToken, httpClient: httpClient}
+	return &Client{Typed: typed, tokens: tokens, httpClient: httpClient}
+}
+
+// setAuthorization sets the bearer token on req, renewing it first if it has
+// expired.
+func setAuthorization(req *http.Request, tokens oauth2.TokenSource) error {
+	t, err := tokens.Token()
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+t.AccessToken)
+	return nil
 }
