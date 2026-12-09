@@ -53,7 +53,7 @@ func runDeleteKeyVault(ctx context.Context, tenantID, projectID, id string, skip
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	resp, err := apiClient.Typed.DeleteKeyVaultWithResponse(ctx, tenantID, projectID, parsedID)
 	if err != nil {

@@ -51,7 +51,7 @@ func runGetVM(ctx context.Context, tenantID, projectID, id string, outputJSON bo
 		return fmt.Errorf("invalid VM id %q: %w", id, err)
 	}
 
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 	resp, err := apiClient.Typed.GetVirtualMachineWithResponse(ctx, tenantID, projectID, parsedID)
 	if err != nil {
 		return fmt.Errorf("GET /v1/tenants/%s/virtual-machines/%s: %w", tenantID, id, err)

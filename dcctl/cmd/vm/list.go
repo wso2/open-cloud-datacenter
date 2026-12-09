@@ -42,7 +42,7 @@ func runListVMs(ctx context.Context, tenantID, projectID string, outputJSON bool
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	resp, err := apiClient.Typed.ListVirtualMachinesWithResponse(ctx, tenantID, projectID)
 	if err != nil {

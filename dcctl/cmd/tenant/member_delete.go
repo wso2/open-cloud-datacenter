@@ -56,7 +56,7 @@ func runMemberDelete(ctx context.Context, userSub, tenantID string, force bool) 
 		return err
 	}
 
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 	resp, err := apiClient.Typed.DeleteTenantRoleAssignmentWithResponse(ctx, tenantID, userSub)
 	if err != nil {
 		return fmt.Errorf("DELETE /v1/tenants/%s/role-assignments/%s: %w", tenantID, userSub, err)

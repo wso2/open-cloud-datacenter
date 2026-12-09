@@ -176,7 +176,7 @@ func runCreateCluster(ctx context.Context, tenantID, projectID string, flags *cr
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	// ── Build request body ────────────────────────────────────────────────────
 

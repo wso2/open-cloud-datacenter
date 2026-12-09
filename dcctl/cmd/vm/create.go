@@ -128,7 +128,7 @@ func runCreateVM(ctx context.Context, tenantID, projectID string, flags *vmFlags
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	body := dcapi.CreateVirtualMachineRequest{
 		Name:      flags.name,

@@ -45,7 +45,7 @@ func runServiceAccountList(ctx context.Context, tenantID, projectID string) erro
 		return err
 	}
 
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 	resp, err := apiClient.Typed.ListServiceAccountsWithResponse(ctx, tenantID, projectID)
 	if err != nil {
 		return fmt.Errorf("GET /v1/tenants/%s/service-accounts: %w", tenantID, err)

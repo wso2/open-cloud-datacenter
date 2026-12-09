@@ -58,7 +58,7 @@ func runGetKeyVaultEndpoint(ctx context.Context, tenantID, projectID, vaultID, e
 		return fmt.Errorf("invalid endpoint id %q: %w", epID, err)
 	}
 
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 	resp, err := apiClient.Typed.GetKeyVaultPrivateEndpointWithResponse(ctx, tenantID, projectID, vID, eID)
 	if err != nil {
 		return fmt.Errorf("GET /v1/tenants/%s/keyvaults/%s/private-endpoints/%s: %w", tenantID, vaultID, epID, err)

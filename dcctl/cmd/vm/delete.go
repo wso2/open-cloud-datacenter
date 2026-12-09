@@ -55,7 +55,7 @@ func runDeleteVM(ctx context.Context, tenantID, projectID, id string, force bool
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	resp, err := apiClient.Typed.DeleteVirtualMachineWithResponse(ctx, tenantID, projectID, parsedID)
 	if err != nil {

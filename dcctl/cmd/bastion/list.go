@@ -42,7 +42,7 @@ func runListBastions(ctx context.Context, tenantID, projectID string, outputJSON
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	resp, err := apiClient.Typed.ListBastionsWithResponse(ctx, tenantID, projectID)
 	if err != nil {

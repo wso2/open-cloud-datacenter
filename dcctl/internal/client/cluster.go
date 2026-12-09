@@ -135,28 +135,11 @@ func (c *Client) doJSON(ctx context.Context, method, url string, body interface{
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	// The Typed client already has the auth editor but it's not accessible here.
-	// Re-use the underlying HTTP client by calling through Typed's server URL,
-	// but we need to inject the auth header ourselves.  The cleanest way is to
-	// delegate to the generated client's underlying transport which already has
-	// the request editor wired.  We do this by calling Typed's raw Do-method.
-	// However, since oapi-codegen doesn't expose that directly, we replicate the
-	// header injection using the same credentials already passed to New().
-	// The access token was already embedded in the Typed client via the request
-	// editor; we reproduce it here by reading from the same field.
-	// Because client.New injects the token via a request editor there is no easy
-	// path to recover it from Typed. The approach used across the codebase for
-	// non-generated calls is to re-call client.New — but here we are *inside*
-	// the client struct.  Instead, store the token at construction time.
-	// NOTE: this is a chicken-and-egg problem with the current Client struct.
-	// We resolve it by piggy-backing on the Typed client's underlying Do via the
-	// generated ClientInterface which has a public field for the server.
-	// Simplest pragmatic fix: pass the token as a header directly using the
-	// token stored on the struct (requires adding the field — see below).
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", userAgent)
-	// Auth header is injected via c.token (set in New — see updated New func).
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	if err := setAuthorization(req, c.tokens); err != nil {
+		return nil, 0, err
+	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {

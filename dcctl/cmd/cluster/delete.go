@@ -42,7 +42,7 @@ func runDeleteCluster(ctx context.Context, tenantID, projectID, idOrName string,
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	id, err := apiClient.ResolveClusterID(ctx, tenantID, projectID, idOrName)
 	if err != nil {

@@ -48,7 +48,7 @@ func runGetCluster(ctx context.Context, tenantID, projectID, idOrName string, ou
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	// Resolve name → UUID when needed.
 	id, err := apiClient.ResolveClusterID(ctx, tenantID, projectID, idOrName)

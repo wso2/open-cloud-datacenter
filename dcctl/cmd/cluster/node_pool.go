@@ -99,7 +99,7 @@ func runNodePoolList(ctx context.Context, tenantID, projectID, clusterArg string
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	clusterID, err := apiClient.ResolveClusterID(ctx, tenantID, projectID, clusterArg)
 	if err != nil {
@@ -169,7 +169,7 @@ func runNodePoolGet(ctx context.Context, tenantID, projectID, clusterArg, poolNa
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	clusterID, err := apiClient.ResolveClusterID(ctx, tenantID, projectID, clusterArg)
 	if err != nil {
@@ -285,7 +285,7 @@ func runNodePoolAdd(ctx context.Context, tenantID, projectID, clusterArg string,
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	clusterID, err := apiClient.ResolveClusterID(ctx, tenantID, projectID, clusterArg)
 	if err != nil {
@@ -366,7 +366,7 @@ func runNodePoolScale(ctx context.Context, tenantID, projectID, clusterArg, pool
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	clusterID, err := apiClient.ResolveClusterID(ctx, tenantID, projectID, clusterArg)
 	if err != nil {
@@ -448,7 +448,7 @@ func runNodePoolDelete(ctx context.Context, tenantID, projectID, clusterArg, poo
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	clusterID, err := apiClient.ResolveClusterID(ctx, tenantID, projectID, clusterArg)
 	if err != nil {

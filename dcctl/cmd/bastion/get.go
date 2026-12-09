@@ -51,7 +51,7 @@ func runGetBastion(ctx context.Context, tenantID, projectID, id string, outputJS
 		return fmt.Errorf("invalid bastion id %q: %w", id, err)
 	}
 
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 	resp, err := apiClient.Typed.GetBastionWithResponse(ctx, tenantID, projectID, parsedID)
 	if err != nil {
 		return fmt.Errorf("GET /v1/tenants/%s/bastions/%s: %w", tenantID, id, err)

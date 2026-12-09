@@ -66,7 +66,7 @@ func runAdminAgentTokenCreate(ctx context.Context, region, zone string, outputJS
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	resp, err := apiClient.Typed.MintAgentTokenWithResponse(ctx, region, zone)
 	if err != nil {

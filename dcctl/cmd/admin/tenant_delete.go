@@ -64,7 +64,7 @@ func runAdminTenantDelete(ctx context.Context, tenantID string, skipConfirm, noW
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	resp, err := apiClient.Typed.AdminDeleteTenantWithResponse(ctx, tenantID)
 	if err != nil {

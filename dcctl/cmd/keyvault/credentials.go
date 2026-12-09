@@ -132,7 +132,7 @@ func runGetKeyVaultCredentials(ctx context.Context, tenantID, projectID, id stri
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 	resp, err := apiClient.Typed.GetKeyVaultCredentialsWithResponse(ctx, tenantID, projectID, parsedID)
 	if err != nil {
 		return fmt.Errorf("GET /v1/tenants/%s/keyvaults/%s/credentials: %w", tenantID, id, err)
@@ -152,7 +152,7 @@ func runRotateKeyVaultCredentials(ctx context.Context, tenantID, projectID, id s
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 	resp, err := apiClient.Typed.RotateKeyVaultCredentialsWithResponse(ctx, tenantID, projectID, parsedID)
 	if err != nil {
 		return fmt.Errorf("POST /v1/tenants/%s/keyvaults/%s/credentials/rotate: %w", tenantID, id, err)

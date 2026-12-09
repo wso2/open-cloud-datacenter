@@ -45,7 +45,7 @@ func runListNetworks(ctx context.Context, tenantID string, outputJSON bool) erro
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	resp, err := apiClient.Typed.ListNetworksWithResponse(ctx, tenantID)
 	if err != nil {

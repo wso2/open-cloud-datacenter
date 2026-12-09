@@ -64,7 +64,7 @@ func runCreateKeyVaultEndpoint(ctx context.Context, tenantID, projectID, vaultID
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	vID, err := uuid.Parse(vaultID)
 	if err != nil {

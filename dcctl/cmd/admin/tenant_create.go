@@ -60,7 +60,7 @@ func runAdminTenantCreate(ctx context.Context, id, name, description string, cpu
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	body := dcapi.AdminCreateTenantJSONRequestBody{Id: id}
 	if name != "" {

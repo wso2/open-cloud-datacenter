@@ -73,7 +73,7 @@ func runCreateSubnet(ctx context.Context, tenantID, projectID string, flags *sub
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	vnetIDStr, err := apiClient.ResolveVNetID(tenantID, projectID, flags.vnet)
 	if err != nil {

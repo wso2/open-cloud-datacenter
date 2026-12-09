@@ -46,7 +46,7 @@ func runGetVNet(ctx context.Context, tenantID, projectID, idOrName string, outpu
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	idStr, err := apiClient.ResolveVNetID(tenantID, projectID, idOrName)
 	if err != nil {

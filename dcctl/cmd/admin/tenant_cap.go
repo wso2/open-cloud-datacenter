@@ -51,7 +51,7 @@ func runAdminTenantCapShow(ctx context.Context, tenantID string, outputJSON bool
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	resp, err := apiClient.Typed.GetTenantCapUsageWithResponse(ctx, tenantID)
 	if err != nil {
@@ -121,7 +121,7 @@ func runAdminTenantCapSet(ctx context.Context, tenantID string, cpuCores, memory
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	body := dcapi.UpdateTenantCapRequest{}
 	if cpuCores > 0 {

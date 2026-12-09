@@ -81,7 +81,7 @@ func runProjectUpdate(ctx context.Context, tenantID, projectID string, cpuCores,
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	body := dcapi.UpdateProjectQuotaRequest{}
 	if cpuCores > 0 {
@@ -165,7 +165,7 @@ func runProjectCreate(ctx context.Context, tenantID, id, name, description strin
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	body := dcapi.CreateProjectRequest{Id: id}
 	if name != "" {
@@ -240,7 +240,7 @@ func runProjectList(ctx context.Context, tenantID string, outputJSON bool) error
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	resp, err := apiClient.Typed.ListProjectsWithResponse(ctx, tenantID)
 	if err != nil {
@@ -324,7 +324,7 @@ func runProjectGet(ctx context.Context, tenantID, projectID string, outputJSON b
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	resp, err := apiClient.Typed.GetProjectWithResponse(ctx, tenantID, projectID)
 	if err != nil {
@@ -390,7 +390,7 @@ func runProjectDelete(ctx context.Context, tenantID, projectID string, skipConfi
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	resp, err := apiClient.Typed.DeleteProjectWithResponse(ctx, tenantID, projectID)
 	if err != nil {

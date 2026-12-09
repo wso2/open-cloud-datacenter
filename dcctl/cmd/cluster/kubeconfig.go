@@ -66,7 +66,7 @@ func runKubeconfig(ctx context.Context, tenantID, projectID, clusterID, filePath
 		return fmt.Errorf("invalid cluster id %q: %w", clusterID, err)
 	}
 
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 	resp, err := apiClient.Typed.GetClusterKubeconfigWithResponse(ctx, tenantID, projectID, parsedID)
 	if err != nil {
 		return fmt.Errorf("GET /v1/tenants/%s/clusters/%s/kubeconfig: %w", tenantID, clusterID, err)

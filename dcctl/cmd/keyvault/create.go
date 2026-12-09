@@ -59,7 +59,7 @@ func runCreateKeyVault(ctx context.Context, tenantID, projectID, name string, so
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	body := dcapi.CreateKeyVaultRequest{Name: name}
 	if softDeleteDays > 0 {

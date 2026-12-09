@@ -64,7 +64,7 @@ func runCreateImage(ctx context.Context, tenantID, name, url string, outputJSON 
 	if err != nil {
 		return err
 	}
-	apiClient := client.New(creds.AccessToken)
+	apiClient := client.New(creds)
 
 	fmt.Printf("Registering image %q from %s ...\n", name, url)
 
