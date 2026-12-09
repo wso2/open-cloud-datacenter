@@ -166,7 +166,9 @@ export default function SideNav() {
     });
 
   return (
-    <Sidebar activeItem={activeItem}>
+    // '' clears the highlight on routes with no nav item; undefined would
+    // keep the last clicked item highlighted.
+    <Sidebar activeItem={activeItem ?? ''}>
       <Sidebar.Nav>
         {/* Project-scoped items — only render when inside a project route */}
         {projectBase && renderGroups(projectGroups, projectBase, projectScope)}

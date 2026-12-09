@@ -39,6 +39,11 @@ export default function AppShell() {
             children, so a page that doesn't size itself would shrink to its
             content. */}
         <Box sx={{ width: '100%', minWidth: 0 }}>
+          {/* The header hides its switcher area below md, so on small screens
+              the tenant and project switcher sits above the page instead. */}
+          <Box sx={{ display: { xs: 'flex', md: 'none' }, px: 2, pt: 2 }}>
+            <ContextBreadcrumbs />
+          </Box>
           <Outlet />
         </Box>
       </OxygenAppShell.Main>
