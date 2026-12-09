@@ -27,6 +27,7 @@ import { LoadingState } from '../components/list/PageStates';
 import { PropertyGrid } from '../components/detail/PropertyGrid';
 import StatusPill from '../components/StatusPill';
 import { useToast } from '../components/toast/useToast';
+import { useCopyToClipboard } from '../components/toast/useCopyToClipboard';
 import MembersPage from './MembersPage';
 
 interface VirtualMachine {
@@ -154,10 +155,8 @@ export default function VmDetailPage() {
     deleteMutation.mutate();
   };
 
-  const onCopy = (text: string) => {
-    void navigator.clipboard.writeText(text);
-    toast.success('Copied to clipboard');
-  };
+  const copy = useCopyToClipboard();
+  const onCopy = (text: string) => void copy(text);
 
   const copyButton = (text: string) => (
     <Button size="small" startIcon={<Copy size={16} />} onClick={() => onCopy(text)}>

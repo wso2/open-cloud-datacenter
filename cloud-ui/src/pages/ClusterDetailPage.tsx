@@ -26,6 +26,7 @@ import StatusPill from '../components/StatusPill';
 import { LoadingState } from '../components/list/PageStates';
 import { PropertyGrid } from '../components/detail/PropertyGrid';
 import { useToast } from '../components/toast/useToast';
+import { useCopyToClipboard } from '../components/toast/useCopyToClipboard';
 import { fmtDate } from '../lib/date';
 import { detailErrorMessage } from '../lib/apiError';
 import MembersPage from './MembersPage';
@@ -159,10 +160,8 @@ export default function ClusterDetailPage() {
     deleteMutation.mutate();
   };
 
-  const onCopy = (text: string) => {
-    void navigator.clipboard.writeText(text);
-    toast.success('Copied to clipboard');
-  };
+  const copy = useCopyToClipboard();
+  const onCopy = (text: string) => void copy(text);
 
   const onDownloadKubeconfig = () => {
     if (!kubeconfigQuery.data) return;
