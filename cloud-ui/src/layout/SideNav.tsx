@@ -1,73 +1,24 @@
-import { makeStyles, shorthands, tokens } from '@fluentui/react-components';
+import { Sidebar } from '@wso2/oxygen-ui';
 import {
-  Apps20Regular,
-  Box20Regular,
-  CloudCube20Regular,
-  Database20Regular,
-  Globe20Regular,
-  History20Regular,
-  Image20Regular,
-  Key20Regular,
-  LockClosed20Regular,
-  NetworkCheck20Regular,
-  PersonShield20Regular,
-  Server20Regular,
-  ShieldKeyhole20Regular,
-  ShieldPerson20Regular,
-} from '@fluentui/react-icons';
-import { NavLink, useParams } from 'react-router-dom';
+  Box,
+  Container,
+  Database,
+  Globe,
+  History,
+  Image,
+  Key,
+  LayoutDashboard,
+  Lock,
+  Network,
+  Server,
+  ShieldCheck,
+  ShieldUser,
+  UserCog,
+} from '@wso2/oxygen-ui-icons-react';
 import type { ReactNode } from 'react';
-import { useActiveProject } from '../hooks/useActiveProject';
+import { NavLink, useLocation, useParams } from 'react-router-dom';
 import { useCan } from '../api/useCan';
-
-const useStyles = makeStyles({
-  nav: {
-    width: '224px',
-    flexShrink: 0,
-    backgroundColor: tokens.colorNeutralBackground1,
-    ...shorthands.borderRight('1px', 'solid', tokens.colorNeutralStroke2),
-    padding: tokens.spacingHorizontalS,
-    overflowY: 'auto',
-  },
-  scopeDivider: {
-    marginTop: tokens.spacingVerticalL,
-    marginBottom: tokens.spacingVerticalS,
-    marginLeft: tokens.spacingHorizontalS,
-    marginRight: tokens.spacingHorizontalS,
-    borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
-  },
-  scopeBanner: {
-    padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalS} 0`,
-    fontSize: tokens.fontSizeBase100,
-    color: tokens.colorNeutralForeground3,
-    fontStyle: 'italic',
-  },
-  group: { padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalS} ${tokens.spacingVerticalXS}` },
-  groupLabel: {
-    fontSize: tokens.fontSizeBase100,
-    color: tokens.colorNeutralForeground3,
-    textTransform: 'uppercase',
-    letterSpacing: '0.04em',
-    fontWeight: 600,
-  },
-  link: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: tokens.spacingHorizontalS,
-    padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalS}`,
-    borderRadius: tokens.borderRadiusMedium,
-    color: tokens.colorNeutralForeground2,
-    textDecoration: 'none',
-    fontSize: tokens.fontSizeBase300,
-    transition: 'background-color 0.1s',
-  },
-  linkHover: { backgroundColor: tokens.colorNeutralBackground1Hover },
-  linkActive: {
-    backgroundColor: tokens.colorBrandBackground2,
-    color: tokens.colorBrandForeground1,
-    fontWeight: 600,
-  },
-});
+import { useActiveProject } from '../hooks/useActiveProject';
 
 interface NavItem {
   label: string;
@@ -82,65 +33,70 @@ interface NavItem {
   action?: string;
 }
 
+interface NavGroup {
+  label: string;
+  items: NavItem[];
+}
+
 // Items scoped to the project (under /projects/:projectId/)
-const projectGroups: { label: string; items: NavItem[] }[] = [
+const projectGroups: NavGroup[] = [
   {
     label: 'Overview',
     items: [
-      { label: 'Dashboard', to: 'dashboard', icon: <Apps20Regular /> },
-      { label: 'Activity', to: 'activity', icon: <History20Regular /> },
+      { label: 'Dashboard', to: 'dashboard', icon: <LayoutDashboard /> },
+      { label: 'Activity', to: 'activity', icon: <History /> },
     ],
   },
   {
     label: 'Compute',
     items: [
-      { label: 'Virtual machines', to: 'vms', icon: <Server20Regular />, action: 'compute/virtualMachines/read' },
-      { label: 'Bastions', to: 'bastions', icon: <PersonShield20Regular />, action: 'compute/bastions/read' },
-      { label: 'Clusters', to: 'clusters', icon: <CloudCube20Regular />, action: 'compute/clusters/read' },
+      { label: 'Virtual machines', to: 'vms', icon: <Server />, action: 'compute/virtualMachines/read' },
+      { label: 'Bastions', to: 'bastions', icon: <ShieldUser />, action: 'compute/bastions/read' },
+      { label: 'Clusters', to: 'clusters', icon: <Container />, action: 'compute/clusters/read' },
     ],
   },
   {
     label: 'Networking',
     items: [
-      { label: 'Virtual networks', to: 'vnets', icon: <NetworkCheck20Regular />, action: 'network/vnets/read' },
-      { label: 'Security groups', to: 'nsgs', icon: <ShieldKeyhole20Regular />, action: 'network/nsgs/read' },
-      { label: 'Private DNS', to: 'dns', icon: <Globe20Regular />, action: 'network/dnsZones/read' },
+      { label: 'Virtual networks', to: 'vnets', icon: <Network />, action: 'network/vnets/read' },
+      { label: 'Security groups', to: 'nsgs', icon: <ShieldCheck />, action: 'network/nsgs/read' },
+      { label: 'Private DNS', to: 'dns', icon: <Globe />, action: 'network/dnsZones/read' },
     ],
   },
   {
     label: 'Security',
     items: [
-      { label: 'Key vaults', to: 'keyvaults', icon: <LockClosed20Regular />, action: 'keyvault/vaults/read' },
-      { label: 'Service accounts', to: 'service-accounts', icon: <Box20Regular />, action: 'authorization/serviceAccounts/read' },
+      { label: 'Key vaults', to: 'keyvaults', icon: <Lock />, action: 'keyvault/vaults/read' },
+      { label: 'Service accounts', to: 'service-accounts', icon: <Box />, action: 'authorization/serviceAccounts/read' },
     ],
   },
   {
     label: 'Managed services',
     items: [
-      { label: 'Databases', to: 'databases', icon: <Database20Regular />, action: 'database/servers/read' },
+      { label: 'Databases', to: 'databases', icon: <Database />, action: 'database/servers/read' },
     ],
   },
   {
     label: 'Project',
     items: [
-      { label: 'Access control', to: 'access', icon: <ShieldPerson20Regular />, action: 'authorization/roleAssignments/read' },
+      { label: 'Access control', to: 'access', icon: <UserCog />, action: 'authorization/roleAssignments/read' },
     ],
   },
 ];
 
 // Items scoped to the tenant (not under /projects/)
-const tenantGroups: { label: string; items: NavItem[] }[] = [
+const tenantGroups: NavGroup[] = [
   {
     label: 'Catalog',
     items: [
-      { label: 'Images', to: 'images', icon: <Image20Regular /> },
-      { label: 'SSH keys', to: 'keys', icon: <Key20Regular /> },
+      { label: 'Images', to: 'images', icon: <Image /> },
+      { label: 'SSH keys', to: 'keys', icon: <Key /> },
     ],
   },
   {
     label: 'Tenant',
     items: [
-      { label: 'Access control', to: 'iam', icon: <ShieldPerson20Regular />, action: 'authorization/roleAssignments/read' },
+      { label: 'Access control', to: 'iam', icon: <UserCog />, action: 'authorization/roleAssignments/read' },
     ],
   },
 ];
@@ -160,9 +116,9 @@ const PROJECT_ACTIONS = actionsOf(projectGroups);
 const TENANT_ACTIONS = actionsOf(tenantGroups);
 
 export default function SideNav() {
-  const styles = useStyles();
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
+  const { pathname } = useLocation();
   // Project nav gated at PROJECT scope (honours project grants AND inherited
   // tenant grants); tenant nav at tenant scope. Two batched permissions:check
   // calls, one per scope.
@@ -172,11 +128,19 @@ export default function SideNav() {
   const tenantBase = tenantId ? `/tenants/${tenantId}` : '';
   const projectBase = tenantId && projectId ? `/tenants/${tenantId}/projects/${projectId}` : null;
 
+  // The item whose path the current page is under, such as the VMs item on a
+  // VM's detail page.
+  const allLinks = [
+    ...(projectBase ? projectGroups.flatMap((g) => g.items.map((i) => `${projectBase}/${i.to}`)) : []),
+    ...(tenantBase ? tenantGroups.flatMap((g) => g.items.map((i) => `${tenantBase}/${i.to}`)) : []),
+  ];
+  const activeItem = allLinks.find((to) => pathname === to || pathname.startsWith(`${to}/`));
+
   // Show overview/catalog items (no action) always; gate the rest on read access.
   // While the check is in flight, show everything so a full-access user sees no
   // flash — items the caller can't read drop out once the result arrives.
   const renderGroups = (
-    groups: { label: string; items: NavItem[] }[],
+    groups: NavGroup[],
     base: string,
     scope: { can: (a: string) => boolean; isLoading: boolean },
   ) =>
@@ -186,39 +150,37 @@ export default function SideNav() {
       );
       if (items.length === 0) return null;
       return (
-        <div key={g.label}>
-          <div className={styles.group}>
-            <span className={styles.groupLabel}>{g.label}</span>
-          </div>
-          {items.map((item) => (
-            <NavLink
-              key={item.to}
-              to={`${base}/${item.to}`}
-              className={({ isActive }) =>
-                `${styles.link} ${isActive ? styles.linkActive : styles.linkHover}`
-              }
-            >
-              {item.icon}
-              <span>{item.label}</span>
-            </NavLink>
-          ))}
-        </div>
+        <Sidebar.Category key={`${base}-${g.label}`}>
+          <Sidebar.CategoryLabel>{g.label}</Sidebar.CategoryLabel>
+          {items.map((item) => {
+            const to = `${base}/${item.to}`;
+            return (
+              <Sidebar.Item key={to} id={to} link={<NavLink to={to} />}>
+                <Sidebar.ItemIcon>{item.icon}</Sidebar.ItemIcon>
+                <Sidebar.ItemLabel>{item.label}</Sidebar.ItemLabel>
+              </Sidebar.Item>
+            );
+          })}
+        </Sidebar.Category>
       );
     });
 
   return (
-    <aside className={styles.nav}>
-      {/* Project-scoped items — only render when inside a project route */}
-      {projectBase && renderGroups(projectGroups, projectBase, projectScope)}
-
-      {/* Tenant-scoped items — always show when inside a tenant.
-          When inside a project, show a divider + scope banner so users
-          know clicking these leaves the project context. */}
-      {tenantBase && projectBase && <div className={styles.scopeDivider} />}
-      {tenantBase && projectBase && (
-        <div className={styles.scopeBanner}>Tenant scope — leaves project context</div>
-      )}
-      {tenantBase && renderGroups(tenantGroups, tenantBase, tenantScope)}
-    </aside>
+    <Sidebar activeItem={activeItem}>
+      <Sidebar.Nav>
+        {/* Project-scoped items — only render when inside a project route */}
+        {projectBase && renderGroups(projectGroups, projectBase, projectScope)}
+        {/* Tenant-scoped items — always show when inside a tenant. Inside a
+            project, their labels say they leave the project context. */}
+        {tenantBase &&
+          renderGroups(
+            projectBase
+              ? tenantGroups.map((g) => ({ ...g, label: `${g.label} (tenant)` }))
+              : tenantGroups,
+            tenantBase,
+            tenantScope,
+          )}
+      </Sidebar.Nav>
+    </Sidebar>
   );
 }

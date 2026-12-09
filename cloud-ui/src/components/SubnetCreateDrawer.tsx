@@ -1,23 +1,5 @@
-import {
-  Body1,
-  Button,
-  DrawerBody,
-  DrawerFooter,
-  DrawerHeader,
-  DrawerHeaderTitle,
-  Field,
-  Input,
-  OverlayDrawer,
-  Textarea,
-  Toast,
-  ToastTitle,
-  Toaster,
-  makeStyles,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import { Dismiss24Regular } from '@fluentui/react-icons';
+import { Box, DrawerPanel, TextField, Typography } from '@wso2/oxygen-ui';
+import { Split } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -25,47 +7,15 @@ import { useApi } from '../api/useApi';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { cidrsOverlap, findReservedOverlap, parseCidr, validateCidr } from '../lib/cidr';
 import { ReviewSummary } from './wizard/ReviewSummary';
-import { useWizard } from './wizard/CreateWizard';
-import type { ValidationIssue } from './wizard/CreateWizard';
+import { useCreateWizard, type ValidationIssue } from './wizard/useCreateWizard';
+import { CidrPreview } from './form/CidrPreview';
+import { useToast } from './toast/useToast';
 
-// Single region today (`lk`); when F12 lands and regions become dynamic,
-// plumb the parent VNet's region through as a prop.
+// Single region today (`lk`); once regions are dynamic, plumb the parent
+// VNet's region through as a prop.
 const REGION = 'lk';
 
-const useStyles = makeStyles({
-  drawer: { width: '520px' },
-  subtitle: { color: tokens.colorNeutralForeground3 },
-  body: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-  },
-  footer: { justifyContent: 'space-between' },
-  parentInfo: {
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    borderRadius: tokens.borderRadiusMedium,
-    padding: tokens.spacingHorizontalM,
-    display: 'grid',
-    gridTemplateColumns: '180px 1fr',
-    gap: tokens.spacingHorizontalM,
-    fontSize: tokens.fontSizeBase200,
-  },
-  parentInfoKey: { color: tokens.colorNeutralForeground3 },
-  parentInfoValue: { fontFamily: tokens.fontFamilyMonospace },
-  cidrPreview: {
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    borderRadius: tokens.borderRadiusMedium,
-    padding: tokens.spacingHorizontalM,
-    fontSize: tokens.fontSizeBase200,
-    display: 'grid',
-    gridTemplateColumns: '120px 1fr',
-    rowGap: tokens.spacingVerticalXXS,
-    fontFamily: tokens.fontFamilyMonospace,
-  },
-  cidrPreviewKey: { color: tokens.colorNeutralForeground3 },
-});
+
 
 interface ExistingSubnet {
   id: string;
@@ -103,11 +53,9 @@ export default function SubnetCreateDrawer({
   vnetId,
   vnetAddressSpace,
 }: SubnetCreateDrawerProps) {
-  const styles = useStyles();
   const api = useApi();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
 
@@ -183,7 +131,6 @@ export default function SubnetCreateDrawer({
       gatewayError = 'Gateway must be inside the CIDR.';
     }
   }
-  const formValid = nameValid && !cidrError && !gatewayError && cidr.length > 0;
 
   const validationIssues: ValidationIssue[] = [];
   if (!nameValid)
@@ -228,14 +175,7 @@ export default function SubnetCreateDrawer({
       resetFormState();
       wizardResetRef.current();
     },
-    onError: (e: Error) => {
-      dispatchToast(
-        <Toast>
-          <ToastTitle>Create failed: {e.message}</ToastTitle>
-        </Toast>,
-        { intent: 'error' },
-      );
-    },
+    onError: (e: Error) => toast.error(`Create failed: ${e.message}`),
   });
 
   // ── Review summary ────────────────────────────────────────────────────────
@@ -272,89 +212,82 @@ export default function SubnetCreateDrawer({
 
   // ── Wizard ────────────────────────────────────────────────────────────────
 
-  const wizard = useWizard({
+  const wizard = useCreateWizard({
     steps: [
       {
         id: STEP_BASICS,
         title: 'Basics',
         content: (
           <>
-            <div className={styles.parentInfo}>
-              <span className={styles.parentInfoKey}>VNet address space</span>
-              <span className={styles.parentInfoValue}>
+            <Box sx={{ p: 1.5, borderRadius: 1, bgcolor: 'action.hover' }}>
+              <Typography variant="caption" color="text.secondary" component="div">
+                VNet address space
+              </Typography>
+              <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
                 {vnetAddressSpace.length > 0 ? vnetAddressSpace.join(', ') : '—'}
-              </span>
-            </div>
+              </Typography>
+            </Box>
 
-            <Field
+            <TextField
               label="Name"
+              labelPlacement="top"
               required
-              hint="Lowercase letters, numbers, hyphens. Unique within this VNet."
-              validationState={name && !nameValid ? 'error' : 'none'}
-              validationMessage={
+              fullWidth
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+              placeholder="e.g. app-subnet"
+              error={Boolean(name) && !nameValid}
+              helperText={
                 name && !nameValid
                   ? 'Must start with a letter; only lowercase letters, numbers, hyphens.'
-                  : undefined
+                  : 'Lowercase letters, numbers, hyphens. Unique within this VNet.'
               }
-            >
-              <Input
-                value={name}
-                onChange={(_, d) => setName(d.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
-                placeholder="e.g. app-subnet"
-                autoFocus
-              />
-            </Field>
+            />
 
-            <Field
-              label="CIDR"
-              required
-              hint="Must be inside one of the VNet's address-space entries above and not overlap any existing subnet."
-              validationState={cidrError ? 'error' : 'none'}
-              validationMessage={cidrError ?? undefined}
-            >
-              <Input
+            <Box>
+              <TextField
+                label="CIDR"
+                labelPlacement="top"
+                required
+                fullWidth
                 value={cidr}
-                onChange={(_, d) => setCidr(d.value)}
+                onChange={(e) => setCidr(e.target.value)}
                 placeholder="10.10.1.0/24"
+                error={Boolean(cidrError)}
+                helperText={
+                  cidrError ??
+                  "Must be inside one of the VNet's address-space entries above and not overlap any existing subnet."
+                }
+                slotProps={{ htmlInput: { style: { fontFamily: 'monospace' } } }}
               />
-            </Field>
+              {cidrPreview && !cidrError && <CidrPreview parsed={cidrPreview} />}
+            </Box>
 
-            {cidrPreview && !cidrError && (
-              <div className={styles.cidrPreview}>
-                <span className={styles.cidrPreviewKey}>Network</span>
-                <span>
-                  {cidrPreview.network}/{cidrPreview.prefix}
-                </span>
-                <span className={styles.cidrPreviewKey}>First host</span>
-                <span>{cidrPreview.firstHost ?? '—'}</span>
-                <span className={styles.cidrPreviewKey}>Last host</span>
-                <span>{cidrPreview.lastHost ?? '—'}</span>
-                <span className={styles.cidrPreviewKey}>Total IPs</span>
-                <span>{cidrPreview.totalAddresses.toLocaleString()}</span>
-              </div>
-            )}
-
-            <Field
+            <TextField
               label="Gateway"
-              hint="Optional. Defaults to the first usable IP in the CIDR."
-              validationState={gatewayError ? 'error' : 'none'}
-              validationMessage={gatewayError ?? undefined}
-            >
-              <Input
-                value={gateway}
-                onChange={(_, d) => setGateway(d.value)}
-                placeholder="10.10.1.1"
-              />
-            </Field>
+              labelPlacement="top"
+              optional
+              fullWidth
+              value={gateway}
+              onChange={(e) => setGateway(e.target.value)}
+              placeholder="10.10.1.1"
+              error={Boolean(gatewayError)}
+              helperText={gatewayError ?? 'Defaults to the first usable IP in the CIDR.'}
+            />
 
-            <Field label="Description" hint="Optional, max 256 chars.">
-              <Textarea
-                value={description}
-                onChange={(_, d) => setDescription(d.value)}
-                rows={2}
-                placeholder="Application tier"
-              />
-            </Field>
+            <TextField
+              label="Description"
+              labelPlacement="top"
+              optional
+              fullWidth
+              multiline
+              minRows={2}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Application tier"
+              helperText="Max 256 chars."
+            />
           </>
         ),
       },
@@ -383,51 +316,29 @@ export default function SubnetCreateDrawer({
 
   // SubnetCreateDrawer does not call onClose on success — the parent
   // (BastionCreateDrawer, ClusterCreateDrawer, SubnetsTab) closes it after
-  // pre-selecting the returned subnet. We keep that contract intact: onCreated
-  // is called from onSuccess and the parent decides whether to close. The
-  // drawer itself calls reset via wizardResetRef so next open starts fresh.
-  // formValid is still derived above so the old inline-submit path compiles
-  // (unused now but kept to avoid breaking any future direct-submit callers).
-  void formValid;
+  // pre-selecting the returned subnet. onCreated is called from onSuccess and
+  // the parent decides whether to close; the drawer resets itself via
+  // wizardResetRef so the next open starts fresh.
 
   // ── Render ────────────────────────────────────────────────────────────────
 
   return (
-    <OverlayDrawer
-      open={open}
-      onOpenChange={(_, d) => !d.open && onCloseInternal()}
-      position="end"
-      className={styles.drawer}
-    >
-      <Toaster toasterId={toasterId} />
-
-      <DrawerHeader>
-        <DrawerHeaderTitle
-          action={
-            <Button
-              appearance="subtle"
-              icon={<Dismiss24Regular />}
-              onClick={onCloseInternal}
-              aria-label="Close"
-            />
-          }
-        >
-          Create subnet
-        </DrawerHeaderTitle>
-        <Body1 className={styles.subtitle}>
-          A subnet carves an IP range out of the parent VNet&apos;s address space. VMs and
-          bastions attach to a subnet to get an IP.
-        </Body1>
+    <DrawerPanel open={open} onClose={onCloseInternal} width={600} aria-label="Create subnet">
+      <DrawerPanel.Header>
+        <DrawerPanel.Title icon={<Split size={20} />}>Create subnet</DrawerPanel.Title>
+        <DrawerPanel.Actions>
+          <DrawerPanel.CloseButton />
+        </DrawerPanel.Actions>
+      </DrawerPanel.Header>
+      <DrawerPanel.Body>
+        <Typography variant="body2" color="text.secondary">
+          A subnet carves an IP range out of the parent VNet&apos;s address space. VMs and bastions
+          attach to a subnet to get an IP.
+        </Typography>
         {wizard.tabList}
-      </DrawerHeader>
-
-      <DrawerBody className={styles.body}>
-        {wizard.stepContent}
-      </DrawerBody>
-
-      <DrawerFooter className={styles.footer}>
-        {wizard.footer}
-      </DrawerFooter>
-    </OverlayDrawer>
+        <Box sx={{ mt: 3 }}>{wizard.stepContent}</Box>
+      </DrawerPanel.Body>
+      <DrawerPanel.Footer>{wizard.footer}</DrawerPanel.Footer>
+    </DrawerPanel>
   );
 }

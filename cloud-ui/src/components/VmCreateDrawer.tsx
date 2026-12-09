@@ -1,34 +1,21 @@
 import {
-  Body1,
-  Body2,
-  Button,
-  DrawerBody,
-  DrawerFooter,
-  DrawerHeader,
-  DrawerHeaderTitle,
-  Dropdown,
-  Field,
-  Input,
+  Alert,
+  AlertTitle,
+  Box,
+  Card,
+  CardActionArea,
+  DrawerPanel,
+  FormControlLabel,
+  FormLabel,
   Link,
-  MessageBar,
-  MessageBarBody,
-  MessageBarTitle,
-  Option,
-  OverlayDrawer,
   Radio,
   RadioGroup,
   Slider,
-  Toast,
-  ToastTitle,
-  Toaster,
-  makeStyles,
-  mergeClasses,
-  shorthands,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import { Dismiss24Regular, Key24Regular } from '@fluentui/react-icons';
+  Stack,
+  TextField,
+  Typography,
+} from '@wso2/oxygen-ui';
+import { KeyRound, Server } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -37,10 +24,11 @@ import { useActiveProject } from '../hooks/useActiveProject';
 import SubnetCreateDrawer from './SubnetCreateDrawer';
 import VnetCreateDrawer from './VnetCreateDrawer';
 import { ReviewSummary } from './wizard/ReviewSummary';
-import { useWizard } from './wizard/CreateWizard';
-import type { ValidationIssue } from './wizard/CreateWizard';
+import { useCreateWizard, type ValidationIssue } from './wizard/useCreateWizard';
 import { useCan } from '../api/useCan';
 import { PermissionTooltip } from './PermissionTooltip';
+import { SelectField } from './form/SelectField';
+import { useToast } from './toast/useToast';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -56,50 +44,6 @@ type Size = (typeof SIZES)[number]['id'];
 const STEP_BASICS = 'basics';
 const STEP_SIZE = 'size';
 const STEP_IMAGE_NET = 'image-net';
-
-// ── Styles ────────────────────────────────────────────────────────────────────
-
-const useStyles = makeStyles({
-  drawer: { width: '600px' },
-  subtitle: { color: tokens.colorNeutralForeground3 },
-  body: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-  },
-  footer: { justifyContent: 'space-between' },
-  sizeGrid: {
-    display: 'grid',
-    gridTemplateColumns: '1fr 1fr',
-    gap: tokens.spacingHorizontalM,
-  },
-  sizeCard: {
-    cursor: 'pointer',
-    padding: tokens.spacingHorizontalL,
-    ...shorthands.border('1px', 'solid', tokens.colorNeutralStroke2),
-    borderRadius: tokens.borderRadiusMedium,
-    transition: 'border-color 0.1s, background-color 0.1s',
-    ':hover': {
-      ...shorthands.borderColor(tokens.colorBrandStroke1),
-    },
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalXS,
-  },
-  sizeCardSelected: {
-    ...shorthands.borderColor(tokens.colorBrandStroke1),
-    backgroundColor: tokens.colorBrandBackground2,
-  },
-  sizeCardName: { fontWeight: tokens.fontWeightSemibold },
-  sizeCardSpecs: { fontSize: tokens.fontSizeBase200, color: tokens.colorNeutralForeground2 },
-  sizeCardDesc: { fontSize: tokens.fontSizeBase200, color: tokens.colorNeutralForeground3 },
-  sliderRow: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: tokens.spacingHorizontalM,
-  },
-  sliderValue: { minWidth: '60px', fontWeight: tokens.fontWeightSemibold },
-});
 
 // ── Local types ───────────────────────────────────────────────────────────────
 
@@ -153,11 +97,9 @@ interface VmCreateDrawerProps {
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDrawerProps) {
-  const styles = useStyles();
   const api = useApi();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
   const { can } = useCan(tenantId, ['network/vnets/write', 'network/subnets/write'], projectId);
@@ -292,14 +234,7 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
       wizardResetRef.current();
       onClose();
     },
-    onError: (e: Error) => {
-      dispatchToast(
-        <Toast>
-          <ToastTitle>Create failed: {e.message}</ToastTitle>
-        </Toast>,
-        { intent: 'error' },
-      );
-    },
+    onError: (e: Error) => toast.error(`Create failed: ${e.message}`),
   });
 
   // ── Reset ─────────────────────────────────────────────────────────────────
@@ -382,44 +317,43 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
               ]),
         ]}
       />
-      <MessageBar intent="warning" icon={<Key24Regular />}>
-        <MessageBarBody>
-          <MessageBarTitle>Connection details shown once</MessageBarTitle>
-          After clicking Create, the SSH private key and console password will appear at the
-          top of the VMs page. Save them — they cannot be retrieved later.
-        </MessageBarBody>
-      </MessageBar>
+      <Alert severity="warning" icon={<KeyRound size={20} />}>
+        <AlertTitle>Connection details shown once</AlertTitle>
+        After clicking Create, the SSH private key and console password will appear at the top of
+        the VMs page. Save them — they cannot be retrieved later.
+      </Alert>
     </>
   );
 
+  const vnetLabel = (v: VNet) =>
+    `${v.name} (${v.address_space.join(', ')})${v.status === 'ACTIVE' ? '' : ' (provisioning…)'}`;
+  const subnetLabel = (s: Subnet) =>
+    `${s.name} (${s.cidr})${s.status === 'ACTIVE' ? '' : ' (provisioning…)'}`;
+
   // ── Wizard ────────────────────────────────────────────────────────────────
 
-  const wizard = useWizard({
+  const wizard = useCreateWizard({
     steps: [
       {
         id: STEP_BASICS,
         title: 'Basics',
         content: (
-          <>
-            <Field
-              label="Name"
-              required
-              hint="Lowercase letters, numbers and hyphens. 3-63 chars. Must be unique within the tenant."
-              validationState={name && !nameValid ? 'error' : 'none'}
-              validationMessage={
-                name && !nameValid
-                  ? 'Must start with a letter; only lowercase letters, numbers, hyphens.'
-                  : undefined
-              }
-            >
-              <Input
-                value={name}
-                onChange={(_, d) => setName(d.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
-                placeholder="e.g. web-server-03"
-                autoFocus
-              />
-            </Field>
-          </>
+          <TextField
+            label="Name"
+            labelPlacement="top"
+            required
+            fullWidth
+            autoFocus
+            value={name}
+            onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+            placeholder="e.g. web-server-03"
+            error={Boolean(name) && !nameValid}
+            helperText={
+              name && !nameValid
+                ? 'Must start with a letter; only lowercase letters, numbers, hyphens.'
+                : 'Lowercase letters, numbers and hyphens. 3-63 chars. Must be unique within the tenant.'
+            }
+          />
         ),
       },
       {
@@ -427,38 +361,70 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
         title: 'Size',
         content: (
           <>
-            <Field label="VM size" hint="Choose a profile based on your workload.">
-              <></>
-            </Field>
-            <div className={styles.sizeGrid}>
-              {SIZES.map((s) => (
-                <div
-                  key={s.id}
-                  className={mergeClasses(styles.sizeCard, size === s.id && styles.sizeCardSelected)}
-                  onClick={() => setSize(s.id)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => e.key === 'Enter' && setSize(s.id)}
-                >
-                  <Body1 className={styles.sizeCardName}>{s.label}</Body1>
-                  <Body2 className={styles.sizeCardSpecs}>{s.specs}</Body2>
-                  <Body2 className={styles.sizeCardDesc}>{s.desc}</Body2>
-                </div>
-              ))}
-            </div>
-            <Field label="Disk size" hint="Override the default disk size. 10-500 GB.">
-              <div className={styles.sliderRow}>
+            <Box>
+              <FormLabel component="div" sx={{ mb: 0.5 }}>
+                VM size
+              </FormLabel>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                Choose a profile based on your workload.
+              </Typography>
+              <Box
+                role="radiogroup"
+                aria-label="VM size"
+                sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}
+              >
+                {SIZES.map((s) => {
+                  const selected = size === s.id;
+                  return (
+                    <Card
+                      key={s.id}
+                      variant="outlined"
+                      sx={{
+                        borderColor: selected ? 'primary.main' : 'divider',
+                        bgcolor: selected ? 'action.selected' : 'background.paper',
+                      }}
+                    >
+                      <CardActionArea
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => setSize(s.id)}
+                        sx={{ p: 2 }}
+                      >
+                        <Typography variant="body1" sx={{ fontWeight: 600 }}>
+                          {s.label}
+                        </Typography>
+                        <Typography variant="body2">{s.specs}</Typography>
+                        <Typography variant="body2" color="text.secondary">
+                          {s.desc}
+                        </Typography>
+                      </CardActionArea>
+                    </Card>
+                  );
+                })}
+              </Box>
+            </Box>
+            <Box>
+              <FormLabel component="div" id="vm-disk-size">
+                Disk size
+              </FormLabel>
+              <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
                 <Slider
                   min={10}
                   max={500}
                   step={10}
                   value={diskGb}
-                  onChange={(_, d) => setDiskGb(d.value)}
-                  style={{ flex: 1 }}
+                  onChange={(_e, v) => setDiskGb(v as number)}
+                  aria-labelledby="vm-disk-size"
+                  sx={{ flex: 1 }}
                 />
-                <span className={styles.sliderValue}>{diskGb} GB</span>
-              </div>
-            </Field>
+                <Typography variant="body2" sx={{ minWidth: 60, fontWeight: 600 }}>
+                  {diskGb} GB
+                </Typography>
+              </Stack>
+              <Typography variant="caption" color="text.secondary">
+                Override the default disk size. 10-500 GB.
+              </Typography>
+            </Box>
           </>
         ),
       },
@@ -467,172 +433,120 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
         title: 'Image & Network',
         content: (
           <>
-            <Field label="Image" required hint="Base OS image for the VM.">
-              <Dropdown
-                placeholder={imagesQuery.isLoading ? 'Loading images…' : 'Select an image'}
-                value={selectedImage?.display_name ?? ''}
-                selectedOptions={imageId ? [imageId] : []}
-                onOptionSelect={(_, d) => setImageId(d.optionValue ?? '')}
-              >
-                {imagesQuery.data?.map((i) => (
-                  <Option key={i.id} value={i.id} text={i.display_name}>
-                    {i.display_name}
-                  </Option>
-                ))}
-              </Dropdown>
-            </Field>
-            <Field label="Network" required hint="Where does this VM live in the network?">
+            <SelectField
+              label="Image"
+              required
+              helperText="Base OS image for the VM."
+              placeholder={imagesQuery.isLoading ? 'Loading images…' : 'Select an image'}
+              value={imageId}
+              onChange={setImageId}
+              options={(imagesQuery.data ?? []).map((i) => ({ value: i.id, label: i.display_name }))}
+            />
+            <Box>
+              <FormLabel component="div" required id="vm-network-mode">
+                Network
+              </FormLabel>
               <RadioGroup
+                row
+                aria-labelledby="vm-network-mode"
                 value={networkMode}
-                onChange={(_, d) => setNetworkMode(d.value as 'vpc' | 'legacy')}
-                layout="horizontal"
+                onChange={(e) => setNetworkMode(e.target.value as 'vpc' | 'legacy')}
               >
-                <Radio value="vpc" label="VPC (recommended)" />
-                <Radio value="legacy" label="Legacy bridge network" />
+                <FormControlLabel value="vpc" control={<Radio />} label="VPC (recommended)" />
+                <FormControlLabel value="legacy" control={<Radio />} label="Legacy bridge network" />
               </RadioGroup>
-            </Field>
+              <Typography variant="caption" color="text.secondary">
+                Where does this VM live in the network?
+              </Typography>
+            </Box>
 
             {networkMode === 'vpc' && (
               <>
-                <div>
-                  <Field
+                <Box>
+                  <SelectField
                     label="VNet"
                     required
-                    hint="Pick the virtual network the VM joins. Each VNet's address space is shown after the name. Freshly-created VNets show as provisioning until ready."
-                  >
-                    <Dropdown
-                      placeholder={
-                        vnetsQuery.isLoading
-                          ? 'Loading VNets…'
-                          : vnets.length === 0
-                            ? 'No VNets yet — use Create new below'
-                            : 'Select a VNet'
-                      }
-                      value={
-                        selectedVnet
-                          ? `${selectedVnet.name} (${selectedVnet.address_space.join(', ')})${
-                              selectedVnet.status === 'ACTIVE' ? '' : ' (provisioning…)'
-                            }`
-                          : ''
-                      }
-                      selectedOptions={vnetId ? [vnetId] : []}
-                      onOptionSelect={(_, d) => {
-                        setVnetId(d.optionValue ?? '');
-                        setSubnetId('');
-                      }}
-                    >
-                      {vnets.map((v) => (
-                        <Option
-                          key={v.id}
-                          value={v.id}
-                          text={`${v.name} (${v.address_space.join(', ')})`}
-                        >
-                          {`${v.name} (${v.address_space.join(', ')})${
-                            v.status === 'ACTIVE' ? '' : ' (provisioning…)'
-                          }`}
-                        </Option>
-                      ))}
-                    </Dropdown>
-                  </Field>
+                    helperText="Pick the virtual network the VM joins. Each VNet's address space is shown after the name. Freshly-created VNets show as provisioning until ready."
+                    placeholder={
+                      vnetsQuery.isLoading
+                        ? 'Loading VNets…'
+                        : vnets.length === 0
+                          ? 'No VNets yet — use Create new below'
+                          : 'Select a VNet'
+                    }
+                    value={vnetId}
+                    onChange={(v) => {
+                      setVnetId(v);
+                      setSubnetId('');
+                    }}
+                    options={vnets.map((v) => ({ value: v.id, label: vnetLabel(v) }))}
+                  />
                   <PermissionTooltip
                     when={!canCreateVnet}
                     reason="You need write access on this tenant to create VNets"
                   >
                     <Link
-                      as="button"
+                      component="button"
                       type="button"
+                      variant="body2"
                       onClick={() => setCreateVnetOpen(true)}
-                      disabledFocusable={!canCreateVnet}
-                      style={{
-                        fontSize: tokens.fontSizeBase200,
-                        marginTop: tokens.spacingVerticalXS,
-                      }}
+                      disabled={!canCreateVnet}
+                      sx={{ mt: 0.5 }}
                     >
                       Create new
                     </Link>
                   </PermissionTooltip>
-                </div>
-                <div>
-                  <Field
+                </Box>
+                <Box>
+                  <SelectField
                     label="Subnet"
                     required
-                    hint="The VM gets an IP from this subnet's CIDR. Freshly-created subnets show as provisioning until ready."
-                  >
-                    <Dropdown
-                      placeholder={
-                        !vnetId
-                          ? 'Pick a VNet first'
-                          : selectedVnet?.status !== 'ACTIVE'
-                            ? 'Waiting for VNet to be Active…'
-                            : subnetsQuery.isLoading
-                              ? 'Loading subnets…'
-                              : subnets.length === 0
-                                ? 'No subnets yet — use Create new below'
-                                : 'Select a subnet'
-                      }
-                      value={
-                        selectedSubnet
-                          ? selectedSubnet.status === 'ACTIVE'
-                            ? `${selectedSubnet.name} (${selectedSubnet.cidr})`
-                            : `${selectedSubnet.name} (${selectedSubnet.cidr}) (provisioning…)`
-                          : ''
-                      }
-                      selectedOptions={subnetId ? [subnetId] : []}
-                      onOptionSelect={(_, d) => setSubnetId(d.optionValue ?? '')}
-                      disabled={!vnetId || selectedVnet?.status !== 'ACTIVE'}
-                    >
-                      {subnets.map((s) => (
-                        <Option key={s.id} value={s.id} text={`${s.name} (${s.cidr})`}>
-                          {s.status === 'ACTIVE'
-                            ? `${s.name} (${s.cidr})`
-                            : `${s.name} (${s.cidr}) (provisioning…)`}
-                        </Option>
-                      ))}
-                    </Dropdown>
-                  </Field>
+                    helperText="The VM gets an IP from this subnet's CIDR. Freshly-created subnets show as provisioning until ready."
+                    placeholder={
+                      !vnetId
+                        ? 'Pick a VNet first'
+                        : selectedVnet?.status !== 'ACTIVE'
+                          ? 'Waiting for VNet to be Active…'
+                          : subnetsQuery.isLoading
+                            ? 'Loading subnets…'
+                            : subnets.length === 0
+                              ? 'No subnets yet — use Create new below'
+                              : 'Select a subnet'
+                    }
+                    value={subnetId}
+                    onChange={setSubnetId}
+                    disabled={!vnetId || selectedVnet?.status !== 'ACTIVE'}
+                    options={subnets.map((s) => ({ value: s.id, label: subnetLabel(s) }))}
+                  />
                   <PermissionTooltip
                     when={!canCreateSubnet}
                     reason="You need write access on this tenant to create subnets"
                   >
                     <Link
-                      as="button"
+                      component="button"
                       type="button"
+                      variant="body2"
                       onClick={() => setCreateSubnetOpen(true)}
-                      disabled={
-                        canCreateSubnet ? !vnetId || selectedVnet?.status !== 'ACTIVE' : undefined
-                      }
-                      disabledFocusable={!canCreateSubnet}
-                      style={{
-                        fontSize: tokens.fontSizeBase200,
-                        marginTop: tokens.spacingVerticalXS,
-                      }}
+                      disabled={!canCreateSubnet || !vnetId || selectedVnet?.status !== 'ACTIVE'}
+                      sx={{ mt: 0.5 }}
                     >
                       Create new
                     </Link>
                   </PermissionTooltip>
-                </div>
+                </Box>
               </>
             )}
 
             {networkMode === 'legacy' && (
-              <Field
+              <SelectField
                 label="Bridge network"
                 required
-                hint="Pre-provisioned bridge networks. Most new workloads should use a VPC instead."
-              >
-                <Dropdown
-                  placeholder={networksQuery.isLoading ? 'Loading networks…' : 'Select a network'}
-                  value={selectedNetwork?.display_name ?? ''}
-                  selectedOptions={networkId ? [networkId] : []}
-                  onOptionSelect={(_, d) => setNetworkId(d.optionValue ?? '')}
-                >
-                  {networksQuery.data?.map((n) => (
-                    <Option key={n.id} value={n.id} text={n.display_name}>
-                      {n.display_name}
-                    </Option>
-                  ))}
-                </Dropdown>
-              </Field>
+                helperText="Pre-provisioned bridge networks. Most new workloads should use a VPC instead."
+                placeholder={networksQuery.isLoading ? 'Loading networks…' : 'Select a network'}
+                value={networkId}
+                onChange={setNetworkId}
+                options={(networksQuery.data ?? []).map((n) => ({ value: n.id, label: n.display_name }))}
+              />
             )}
           </>
         ),
@@ -665,40 +579,23 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
   // ── Render ────────────────────────────────────────────────────────────────
 
   return (
-    <OverlayDrawer
-      open={open}
-      onOpenChange={(_, d) => !d.open && onCloseInternal()}
-      position="end"
-      className={styles.drawer}
-    >
-      <Toaster toasterId={toasterId} />
-
-      <DrawerHeader>
-        <DrawerHeaderTitle
-          action={
-            <Button
-              appearance="subtle"
-              icon={<Dismiss24Regular />}
-              onClick={onCloseInternal}
-              aria-label="Close"
-            />
-          }
-        >
-          Create virtual machine
-        </DrawerHeaderTitle>
-        <Body1 className={styles.subtitle}>
-          Provision a new VM. Provisioning is asynchronous and takes 2-5 minutes.
-        </Body1>
-        {wizard.tabList}
-      </DrawerHeader>
-
-      <DrawerBody className={styles.body}>
-        {wizard.stepContent}
-      </DrawerBody>
-
-      <DrawerFooter className={styles.footer}>
-        {wizard.footer}
-      </DrawerFooter>
+    <>
+      <DrawerPanel open={open} onClose={onCloseInternal} width={600} aria-label="Create virtual machine">
+        <DrawerPanel.Header>
+          <DrawerPanel.Title icon={<Server size={20} />}>Create virtual machine</DrawerPanel.Title>
+          <DrawerPanel.Actions>
+            <DrawerPanel.CloseButton />
+          </DrawerPanel.Actions>
+        </DrawerPanel.Header>
+        <DrawerPanel.Body>
+          <Typography variant="body2" color="text.secondary">
+            Provision a new VM. Provisioning is asynchronous and takes 2-5 minutes.
+          </Typography>
+          {wizard.tabList}
+          <Box sx={{ mt: 3 }}>{wizard.stepContent}</Box>
+        </DrawerPanel.Body>
+        <DrawerPanel.Footer>{wizard.footer}</DrawerPanel.Footer>
+      </DrawerPanel>
 
       <VnetCreateDrawer
         open={createVnetOpen}
@@ -725,6 +622,6 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
         vnetId={vnetId}
         vnetAddressSpace={selectedVnet?.address_space ?? []}
       />
-    </OverlayDrawer>
+    </>
   );
 }

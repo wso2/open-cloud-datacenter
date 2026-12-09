@@ -7,7 +7,7 @@ import RequireTenants from './RequireTenants';
 import { AuthContext, type AuthContextValue, type AuthUser } from './context';
 import { ApiContext } from '../api/context';
 import type { ApiClient } from '../api/client';
-import { wso2LightTheme } from '../theme/themes';
+import { brandLightTheme } from '../theme/themes';
 
 const ADMIN: AuthUser = {
   sub: 'admin-sub',
@@ -41,7 +41,7 @@ function makeFakeApi(tenants: unknown[]): ApiClient {
 
 function renderGate(client: ApiClient, queryClient: QueryClient) {
   return render(
-    <FluentProvider theme={wso2LightTheme}>
+    <FluentProvider theme={brandLightTheme}>
       <QueryClientProvider client={queryClient}>
         <AuthContext.Provider value={authValue(ADMIN)}>
           <ApiContext.Provider value={client}>

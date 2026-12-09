@@ -1,4 +1,4 @@
-import { Card, makeStyles, tokens } from '@fluentui/react-components';
+import { Box, Paper, Typography } from '@wso2/oxygen-ui';
 import { Fragment, type ReactNode } from 'react';
 
 export interface ReviewRow {
@@ -8,32 +8,23 @@ export interface ReviewRow {
   hidden?: boolean;
 }
 
-const useStyles = makeStyles({
-  card: { padding: tokens.spacingHorizontalXXL },
-  grid: {
-    display: 'grid',
-    gridTemplateColumns: '180px 1fr',
-    rowGap: tokens.spacingVerticalS,
-    columnGap: tokens.spacingHorizontalM,
-  },
-  key: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 },
-  value: { fontSize: tokens.fontSizeBase200 },
-});
-
 export function ReviewSummary({ rows }: { rows: ReviewRow[] }) {
-  const styles = useStyles();
   const visible = rows.filter((r) => !r.hidden);
   if (visible.length === 0) return null;
   return (
-    <Card className={styles.card}>
-      <div className={styles.grid}>
+    <Paper variant="outlined" sx={{ p: 3 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: '180px 1fr', rowGap: 1, columnGap: 2 }}>
         {visible.map((row, i) => (
           <Fragment key={i}>
-            <span className={styles.key}>{row.key}</span>
-            <span className={styles.value}>{row.value}</span>
+            <Typography variant="body2" color="text.secondary">
+              {row.key}
+            </Typography>
+            <Typography variant="body2" component="div">
+              {row.value}
+            </Typography>
           </Fragment>
         ))}
-      </div>
-    </Card>
+      </Box>
+    </Paper>
   );
 }

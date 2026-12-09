@@ -1,26 +1,14 @@
 import {
+  Box,
   Button,
-  Card,
+  ListingTable,
   MenuItem,
-  Subtitle1,
-  Table,
-  TableBody,
-  TableCell,
-  TableHeader,
-  TableHeaderCell,
-  TableRow,
-  Title2,
-  Toast,
-  ToastTitle,
-  Toaster,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import {
-  Add20Regular,
-  ArrowClockwise20Regular,
-  Server24Regular,
-} from '@fluentui/react-icons';
+  PageContent,
+  PageTitle,
+  Stack,
+  Typography,
+} from '@wso2/oxygen-ui';
+import { Plus, RefreshCw, Server } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -28,13 +16,13 @@ import { useConfirmDialog } from '../components/useConfirmDialog';
 import { useApi } from '../api/useApi';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { EmptyState, ErrorState, LoadingState } from '../components/list/PageStates';
-import { RowActionsMenu } from '../components/list/RowActionsMenu';
-import { useListPageStyles } from '../components/list/useListPageStyles';
+import { RowActions } from '../components/list/RowActions';
 import SecretRevealBanner, { type Secret } from '../components/SecretRevealBanner';
 import StatusPill from '../components/StatusPill';
 import VmCreateDrawer, { type VmCreateResult } from '../components/VmCreateDrawer';
 import { useCan } from '../api/useCan';
 import { PermissionTooltip } from '../components/PermissionTooltip';
+import { useToast } from '../components/toast/useToast';
 import { listErrorMessage } from '../lib/apiError';
 import { fmtDate } from '../lib/date';
 
@@ -49,12 +37,10 @@ interface VirtualMachine {
 }
 
 export default function VmsListPage() {
-  const styles = useListPageStyles();
   const api = useApi();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
   const { can } = useCan(tenantId, ['compute/virtualMachines/write'], projectId);
@@ -82,18 +68,10 @@ export default function VmsListPage() {
       }
     },
     onSuccess: () => {
-      dispatchToast(
-        <Toast><ToastTitle>Delete requested — VM will transition to DELETING</ToastTitle></Toast>,
-        { intent: 'success' }
-      );
+      toast.success('Delete requested — VM will transition to DELETING');
       queryClient.invalidateQueries({ queryKey: ['vms', tenantId, projectId] });
     },
-    onError: (e: Error) => {
-      dispatchToast(
-        <Toast><ToastTitle>Delete failed: {e.message}</ToastTitle></Toast>,
-        { intent: 'error' }
-      );
-    },
+    onError: (e: Error) => toast.error(`Delete failed: ${e.message}`),
   });
 
   const onDelete = async (vm: VirtualMachine) => {
@@ -147,127 +125,134 @@ export default function VmsListPage() {
   const vms = vmsQuery.data ?? [];
   const count = vms.length;
 
+  const createButton = (
+    <PermissionTooltip when={!canWrite} reason="You need write access on this tenant to create VMs">
+      <Button
+        variant="contained"
+        startIcon={<Plus size={18} />}
+        onClick={() => setDrawerOpen(true)}
+        disabled={!canWrite}
+      >
+        Create virtual machine
+      </Button>
+    </PermissionTooltip>
+  );
+
   return (
-    <div className={styles.root}>
-      <Toaster toasterId={toasterId} />
-      <div className={styles.header}>
-        <Title2>Virtual machines</Title2>
-        <Subtitle1 className={styles.subtitle}>
+    <PageContent>
+      <PageTitle>
+        <PageTitle.Header>Virtual machines</PageTitle.Header>
+        <PageTitle.SubHeader>
           {vmsQuery.isLoading
             ? 'Loading…'
-            : `${count} machine${count === 1 ? '' : 's'} in this tenant`}
-        </Subtitle1>
-      </div>
-
-      <div className={styles.cmdBar}>
-        <PermissionTooltip when={!canWrite} reason="You need write access on this tenant to create VMs">
+            : `${count} machine${count === 1 ? '' : 's'} in this project`}
+        </PageTitle.SubHeader>
+        <PageTitle.Actions>
           <Button
-            appearance="primary"
-            icon={<Add20Regular />}
-            onClick={() => setDrawerOpen(true)}
-            disabledFocusable={!canWrite}
+            variant="outlined"
+            startIcon={<RefreshCw size={18} />}
+            onClick={() => vmsQuery.refetch()}
+            disabled={vmsQuery.isFetching}
           >
-            Create virtual machine
+            Refresh
           </Button>
-        </PermissionTooltip>
-        <Button
-          appearance="subtle"
-          icon={<ArrowClockwise20Regular />}
-          onClick={() => vmsQuery.refetch()}
-          disabled={vmsQuery.isFetching}
-        >
-          Refresh
-        </Button>
-      </div>
+          {createButton}
+        </PageTitle.Actions>
+      </PageTitle>
 
-      {createdSecrets && (
-        <SecretRevealBanner
-          title={createdSecrets.title}
-          description="These are shown only once and cannot be recovered. Save them now."
-          secrets={createdSecrets.secrets}
-          onDismiss={() => setCreatedSecrets(null)}
-          onCopy={() => {}}
-        />
-      )}
+      <Stack spacing={3} sx={{ mt: 3 }}>
+        {createdSecrets && (
+          <SecretRevealBanner
+            title={createdSecrets.title}
+            description="These are shown only once and cannot be recovered. Save them now."
+            secrets={createdSecrets.secrets}
+            onDismiss={() => setCreatedSecrets(null)}
+            onCopy={(label) => toast.success(`${label} copied`)}
+          />
+        )}
 
-      <VmCreateDrawer
-        open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
-        onCreated={onCreated}
-      />
+        {vmsQuery.isLoading && <LoadingState label="Loading virtual machines…" />}
 
-      {vmsQuery.isLoading && <LoadingState label="Loading virtual machines…" />}
+        {vmsQuery.isError && !vmsQuery.isLoading && (
+          <ErrorState message={listErrorMessage(vmsQuery.error, 'virtual machines')} />
+        )}
 
-      {vmsQuery.isError && !vmsQuery.isLoading && (
-        <ErrorState message={listErrorMessage(vmsQuery.error, 'virtual machines')} />
-      )}
+        {!vmsQuery.isLoading && !vmsQuery.isError && count === 0 && (
+          <EmptyState
+            icon={<Server />}
+            title="No virtual machines in this project yet"
+            description="Create a VM by picking a size, an image, and the subnet it should join."
+            action={createButton}
+          />
+        )}
 
-      {!vmsQuery.isLoading && !vmsQuery.isError && count === 0 && (
-        <EmptyState
-          icon={<Server24Regular />}
-          title={`No virtual machines in ${tenantId ?? 'this tenant'} yet`}
-          description="Create a VM by picking a size, an image, and the subnet it should join."
-          action={
-            <PermissionTooltip when={!canWrite} reason="You need write access on this tenant to create VMs">
-              <Button
-                appearance="primary"
-                icon={<Add20Regular />}
-                onClick={() => setDrawerOpen(true)}
-                disabledFocusable={!canWrite}
-              >
-                Create virtual machine
-              </Button>
-            </PermissionTooltip>
-          }
-        />
-      )}
+        {!vmsQuery.isLoading && !vmsQuery.isError && count > 0 && (
+          <ListingTable.Container disablePaper>
+            <ListingTable variant="card" density="standard" aria-label="Virtual machines">
+              <ListingTable.Head>
+                <ListingTable.Row>
+                  <ListingTable.Cell>Name</ListingTable.Cell>
+                  <ListingTable.Cell>Status</ListingTable.Cell>
+                  <ListingTable.Cell>Size</ListingTable.Cell>
+                  <ListingTable.Cell>IP address</ListingTable.Cell>
+                  <ListingTable.Cell>Created</ListingTable.Cell>
+                  <ListingTable.Cell align="right">Actions</ListingTable.Cell>
+                </ListingTable.Row>
+              </ListingTable.Head>
+              <ListingTable.Body>
+                {vms.map((vm) => (
+                  <ListingTable.Row
+                    key={vm.id}
+                    variant="card"
+                    hover
+                    sx={{ cursor: 'pointer' }}
+                    onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/vms/${vm.id}`)}
+                  >
+                    <ListingTable.Cell>
+                      <ListingTable.CellIcon
+                        icon={
+                          <Box sx={{ display: 'flex', color: 'text.secondary' }}>
+                            <Server size={20} />
+                          </Box>
+                        }
+                        primary={vm.name}
+                        secondary={vm.id}
+                      />
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <StatusPill status={vm.status} />
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>{vm.size ?? '—'}</ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
+                        {vm.ip_address ?? '—'}
+                      </Typography>
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Typography variant="body2" color="text.secondary">
+                        {fmtDate(vm.created_at)}
+                      </Typography>
+                    </ListingTable.Cell>
+                    <ListingTable.Cell align="right">
+                      <RowActions label={`Actions for ${vm.name}`}>
+                        <MenuItem
+                          onClick={() => void onDelete(vm)}
+                          disabled={!canWrite || deleteMutation.isPending || vm.status === 'DELETING'}
+                          sx={{ color: 'error.main' }}
+                        >
+                          Delete
+                        </MenuItem>
+                      </RowActions>
+                    </ListingTable.Cell>
+                  </ListingTable.Row>
+                ))}
+              </ListingTable.Body>
+            </ListingTable>
+          </ListingTable.Container>
+        )}
+      </Stack>
 
-      {!vmsQuery.isLoading && !vmsQuery.isError && count > 0 && (
-        <Card className={styles.tableCard}>
-          <Table size="small" aria-label="Virtual machines">
-            <TableHeader>
-              <TableRow>
-                <TableHeaderCell>Name</TableHeaderCell>
-                <TableHeaderCell>Status</TableHeaderCell>
-                <TableHeaderCell>Size</TableHeaderCell>
-                <TableHeaderCell>IP address</TableHeaderCell>
-                <TableHeaderCell>Created</TableHeaderCell>
-                <TableHeaderCell style={{ width: 40 }}></TableHeaderCell>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {vms.map((vm) => (
-                <TableRow
-                  key={vm.id}
-                  className={styles.rowClickable}
-                  onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/vms/${vm.id}`)}
-                >
-                  <TableCell>
-                    <span className={styles.nameLink}>{vm.name}</span>
-                    <div className={styles.tableMutedCell}>{vm.id}</div>
-                  </TableCell>
-                  <TableCell>
-                    <StatusPill status={vm.status} />
-                  </TableCell>
-                  <TableCell>{vm.size ?? '—'}</TableCell>
-                  <TableCell className={styles.tableMonoCell}>{vm.ip_address ?? '—'}</TableCell>
-                  <TableCell className={styles.tableMutedCell}>{fmtDate(vm.created_at)}</TableCell>
-                  <TableCell>
-                    <RowActionsMenu>
-                      <MenuItem
-                        onClick={() => onDelete(vm)}
-                        disabled={!canWrite || deleteMutation.isPending || vm.status === 'DELETING'}
-                      >
-                        Delete
-                      </MenuItem>
-                    </RowActionsMenu>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Card>
-      )}
-    </div>
+      <VmCreateDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} onCreated={onCreated} />
+    </PageContent>
   );
 }

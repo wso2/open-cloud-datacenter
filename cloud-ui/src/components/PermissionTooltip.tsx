@@ -1,18 +1,16 @@
-import { Tooltip } from '@fluentui/react-components';
+import { Tooltip } from '@wso2/oxygen-ui';
 import type { ReactElement } from 'react';
 
 /**
- * PermissionTooltip wraps a control in a Fluent Tooltip only when `when` is true.
- *
- * Use it to explain why a `disabledFocusable` button is greyed out — e.g. the
- * caller lacks the role to perform the action. Fluent tooltips show on a
- * `disabledFocusable` button (it stays focusable), whereas a native `title`
- * attribute does not. When `when` is false the child renders unchanged, with no
- * tooltip and no extra DOM.
+ * PermissionTooltip explains why a control is disabled, e.g. the caller lacks
+ * the role to perform the action, only when `when` is true:
  *
  *   <PermissionTooltip when={!canWrite} reason="You need write access on this tenant to create VNets">
- *     <Button disabledFocusable={!canWrite} ...>Create VNet</Button>
+ *     <Button disabled={!canWrite} ...>Create VNet</Button>
  *   </PermissionTooltip>
+ *
+ * A disabled button gets no mouse events, so the tooltip hangs on a wrapping
+ * span. When `when` is false the child renders unchanged, with no extra DOM.
  */
 export function PermissionTooltip({
   when,
@@ -25,8 +23,10 @@ export function PermissionTooltip({
 }) {
   if (!when) return children;
   return (
-    <Tooltip content={reason} relationship="description" withArrow>
-      {children}
+    <Tooltip title={reason} arrow>
+      <span style={{ display: 'inline-flex' }} tabIndex={0}>
+        {children}
+      </span>
     </Tooltip>
   );
 }
