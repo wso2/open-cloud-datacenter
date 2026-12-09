@@ -35,8 +35,9 @@ export default function AppShell() {
         <SideNav />
       </OxygenAppShell.Sidebar>
       <OxygenAppShell.Main>
-        {/* Full width for every page: Oxygen's PageContent sizes itself, but
-            pages still on Fluent UI would otherwise shrink to their content. */}
+        {/* Full width for every page: AppShell.Main doesn't stretch its
+            children, so a page that doesn't size itself would shrink to its
+            content. */}
         <Box sx={{ width: '100%', minWidth: 0 }}>
           <Outlet />
         </Box>

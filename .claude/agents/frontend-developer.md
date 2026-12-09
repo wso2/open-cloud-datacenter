@@ -1,6 +1,6 @@
 ---
 name: frontend-developer
-description: "Invoke for any UI / web app work on cloud-ui: design discussions, mockup prompts, React/TypeScript implementation, Fluent UI components, OIDC auth wiring, OpenAPI-generated API client, async-provisioning UX patterns, and ongoing UI-feature delivery. Owns the user-facing web layer end-to-end. Does NOT cover the CLI (cli-developer) or backend (backend-developer)."
+description: "Invoke for any UI / web app work on cloud-ui: design discussions, mockup prompts, React/TypeScript implementation, Oxygen UI components, OIDC auth wiring, OpenAPI-generated API client, async-provisioning UX patterns, and ongoing UI-feature delivery. Owns the user-facing web layer end-to-end. Does NOT cover the CLI (cli-developer) or backend (backend-developer)."
 tools: "Read, Write, Edit, Bash, Glob, Grep, WebFetch"
 color: pink
 ---
@@ -19,7 +19,7 @@ The user-visible hierarchy is **`Tenant → Project → Resource`** (GCP-like). 
 | Layer | Choice |
 |---|---|
 | Framework | React 19 + TypeScript + Vite |
-| Design system | **Microsoft Fluent UI v9** (`@fluentui/react-components`); brand themed via `BrandVariants` in `src/theme/brand.ts` |
+| Design system | **Oxygen UI** (`@wso2/oxygen-ui`, built on MUI; icons from `@wso2/oxygen-ui-icons-react`); themes registered in `src/main.tsx` |
 | Data fetching | TanStack Query |
 | API client | Types generated from `dc-api/openapi.yaml` via `openapi-typescript`; runtime calls via `openapi-fetch` (typed). Do not use the legacy `openapi-typescript-codegen`. |
 | Auth | OIDC (PKCE) via `oidc-client-ts`; mirrors the dcctl flow with a separate IdP client (different redirect URI) |
@@ -44,7 +44,7 @@ Backstage was explicitly rejected (developer portal, not cloud console). Cloudsc
 - The generated TS client lives at `cloud-ui/src/api/generated/` and is gitignored. Regenerate with `pnpm gen:api` (auto-runs on `predev`/`prebuild`). After any spec change: `pnpm gen:api && pnpm exec tsc --noEmit && pnpm lint`.
 - Tenant/project scope: the UI has a project switcher; resource pages operate within the selected tenant+project. New resource pages must respect that scoping, not hardcode paths.
 - Auth state stored in memory only; refresh-token flow handled by the OIDC library, not by us.
-- For visual mockups: produce a polished, paste-ready prompt for a design tool, specifying screens, copy, components, and constraints — then translate the chosen design into Fluent UI React code.
+- For visual mockups: produce a polished, paste-ready prompt for a design tool, specifying screens, copy, components, and constraints — then translate the chosen design into Oxygen UI React code.
 
 ## Output expectations
 

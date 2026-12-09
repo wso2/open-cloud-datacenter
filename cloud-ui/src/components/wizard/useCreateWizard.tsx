@@ -1,7 +1,5 @@
 /**
- * useCreateWizard — the step navigation of the create panels, on Oxygen UI.
- * Same interface as the Fluent UI `useWizard` it replaces (CreateWizard.tsx),
- * which stays until every create panel has moved.
+ * useCreateWizard — the step navigation of the create panels.
  *
  *   const wizard = useCreateWizard({ steps, issues, onSubmit, onCancel, submitLabel });
  *
@@ -20,9 +18,43 @@
  */
 import { Alert, AlertTitle, Box, Button, Link, Stack, Tab, Tabs, Typography } from '@wso2/oxygen-ui';
 import { type ReactNode, useState } from 'react';
-import type { UseWizardOptions } from './CreateWizard';
 
-export type { ValidationIssue, WizardStep } from './CreateWizard';
+export interface WizardStep {
+  /** Stable key used to match ValidationIssue.targetStep. */
+  id: string;
+  /** Tab label visible in the step navigator. */
+  title: string;
+  /** The step's form content, rendered when this step is active. */
+  content: ReactNode;
+}
+
+export interface ValidationIssue {
+  /** Human-readable description shown in the Review issue list. */
+  message: string;
+  /** step.id to jump to when the user clicks "Go to …". */
+  targetStep: string;
+}
+
+export interface UseWizardOptions {
+  steps: WizardStep[];
+  issues: ValidationIssue[];
+  /** Optional content rendered above the issue list on the Review step. */
+  reviewSummary?: ReactNode;
+  onSubmit: () => void;
+  onCancel: () => void;
+  submitLabel: string;
+  submitting?: boolean;
+  /** API error string shown on the Review step. */
+  submitError?: string | null;
+  /**
+   * Render-prop for an extra button in the right footer slot of a specific
+   * step. Receives a `goToNext` callback so the button can advance the wizard.
+   * Typical use: "Skip" on the optional worker pools step.
+   */
+  extraFooterAction?: (goToNext: () => void) => ReactNode;
+  /** Zero-based index of the step that shows extraFooterAction. */
+  extraFooterActionStep?: number;
+}
 
 const REVIEW_TAB_TITLE = 'Review';
 

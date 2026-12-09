@@ -1,14 +1,14 @@
 # cloud-ui
 
-Web UI for the WSO2 Infrastructure Platform Control Plane (`dc-api`).
+Web UI for the Infrastructure Platform control plane (`dc-api`).
 
 ## Stack
 
-- React 19 + TypeScript 5.6 + Vite 8
-- Fluent UI v9 (`@fluentui/react-components`) themed with the WSO2 orange brand ramp
+- React 19 + TypeScript + Vite
+- [Oxygen UI](https://www.npmjs.com/package/@wso2/oxygen-ui) (`@wso2/oxygen-ui`, built on MUI) for components, layout and themes; icons from `@wso2/oxygen-ui-icons-react`
 - TanStack Query for server state, React Router 7 for routing
-- `oidc-client-ts` for Asgardeo PKCE auth (wired in Chunk 1)
-- `openapi-typescript` + `openapi-fetch` for the typed API client (generated from `../dc-api/openapi.yaml` in Chunk 1)
+- Sign-in through dc-api: `/v1/auth/login` runs the OIDC flow and the browser keeps only a session cookie
+- `openapi-typescript` + `openapi-fetch` for the typed API client, generated from `../dc-api/openapi.yaml`
 - Vitest + React Testing Library for tests
 - pnpm for package management
 
@@ -32,10 +32,15 @@ pnpm test        # vitest run
 
 ```
 src/
-  theme/      Fluent BrandVariants + light/dark themes
-  test/       Vitest setup
-  App.tsx     Root component
-  main.tsx    Provider tree (Fluent + TanStack Query)
+  api/          Typed API client, permission checks (useCan)
+  auth/         Session state and route guards
+  layout/       App shell: header, breadcrumbs, side navigation
+  pages/        One component per route
+  components/   Create panels, tabs, dialogs and shared pieces
+                (form/, list/, detail/, wizard/, toast/)
+  brand.ts      Product and company names, environment label
+  main.tsx      Oxygen UI theme provider and the selectable themes
+  ThemedApp.tsx Provider tree: auth, API client, dialogs, toasts, router
 ```
 
-`src/api/generated/` is gitignored and produced by `openapi-typescript ../dc-api/openapi.yaml -o src/api/generated/types.ts` (added in Chunk 1).
+`src/api/generated/` is gitignored and produced by `pnpm gen:api` (run automatically before `dev` and `build`).
