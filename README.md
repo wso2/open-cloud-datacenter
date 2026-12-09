@@ -434,7 +434,6 @@ sovereign-cloud/
 └── docs/
     ├── dc-api-architecture.md    ⭐ Technical architecture & component overview
     ├── dc-api-internal-proposal.md  The "why" — internal proposal document
-    ├── ops-bootstrap.md          Step-by-step runbook for new datacenter regions
     ├── asgardeo-setup.md         Identity-provider setup guide
     └── *.docx                    Pandoc-rendered copies for Google Docs
 ```

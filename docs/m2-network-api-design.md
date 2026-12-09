@@ -108,7 +108,7 @@ DCAPI_RESERVED_CIDRS=192.168.10.0/24,10.42.0.0/16,10.43.0.0/16
 
 The variable accepts a comma-separated list of CIDR blocks. It is read at
 startup into the config struct alongside the existing `DCAPI_*` vars. Each
-region's deployment sets its own value in `deploy/configmap.yaml`.
+region's deployment sets its own value in its Flux overlay.
 
 When validation fails, the 400 error message names the conflicting reserved
 range:

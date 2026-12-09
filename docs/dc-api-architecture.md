@@ -103,15 +103,6 @@ sovereign-cloud/
 │   ├── cmd/dc-api/main.go               ← Entry point: env loading, signal handling, graceful shutdown
 │   ├── go.mod                           ← module: github.com/wso2/dc-api, go 1.26
 │   ├── Dockerfile                       ← Multi-stage; ships distroless/static:nonroot
-│   ├── deploy/
-│   │   ├── deployment.yaml              ← Kubernetes Deployment + Service
-│   │   ├── ingress.yaml                 ← nginx Ingress for dcapi.lk.internal.wso2.com
-│   │   ├── ingress-lb.yaml              ← LoadBalancer service for nginx ingress
-│   │   ├── postgres.yaml                ← PostgreSQL StatefulSet + PVC (Harvester CSI)
-│   │   ├── configmap.yaml               ← Non-secret config (DCAPI_OIDC_ISSUER etc.)
-│   │   ├── runner-rbac.yaml             ← ServiceAccount + RBAC for the ARC runner
-│   │   ├── arc-runner-values.yaml       ← Helm values for the runner scale-set
-│   │   └── create-secrets.sh            ← Interactive script for sensitive env vars
 │   └── internal/
 │       ├── config/config.go             ← All DCAPI_* env var loading (12-factor)
 │       ├── models/resource.go           ← Domain types: Resource, VMSpec, ClusterSpec, Quota
@@ -336,7 +327,7 @@ sequenceDiagram
    └────────────────────────────────────────────────────────────────────┘
 ```
 
-The DC-API control plane runs **inside Harvester** (on a guest RKE2 cluster), not on bare metal. This is intentional — the LK Datacenter is a Harvester deployment, so the control plane uses the same substrate. Bootstrap is documented in `ops-bootstrap.md`; codifying it as Terraform is a cross-cutting milestone.
+The DC-API control plane runs **inside Harvester** (on a guest RKE2 cluster), not on bare metal. This is intentional — the LK Datacenter is a Harvester deployment, so the control plane uses the same substrate. Deployment is described in [`flux/DEPLOY.md`](../flux/DEPLOY.md).
 
 ---
 
@@ -404,7 +395,7 @@ Every VPC created by DC-API gets automatic outbound internet access via SNAT —
 |---|---|
 | Why are we building this? | `dc-api-internal-proposal.md` |
 | What's planned for the future? | `MILESTONES.md` |
-| How do I stand up DC-API in a new region? | `ops-bootstrap.md` |
+| How do I stand up DC-API in a new region? | [`flux/DEPLOY.md`](../flux/DEPLOY.md) |
 | Asgardeo configuration details | `asgardeo-setup.md` |
 | Hands-on architectural conventions | `CLAUDE.md` (root of repo) |
 

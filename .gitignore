@@ -17,7 +17,6 @@ secrets.yaml
 .env
 .env.*
 !.env.example
-dc-api/deploy/secret.yaml
 credentials.json
 kubeconfig
 *.kubeconfig
