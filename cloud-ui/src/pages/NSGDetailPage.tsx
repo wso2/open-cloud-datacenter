@@ -141,7 +141,7 @@ export default function NSGDetailPage() {
       params: { path: { tenant_id: tenantId!, project_id: projectId!, sg_id: nsgId! } },
     });
     if (error) {
-      toast.error(`Delete failed: ${String(error)}`);
+      toast.error(`Delete failed: ${typeof error === 'string' ? error : JSON.stringify(error)}`);
     } else {
       toast.success('Deleted');
       queryClient.invalidateQueries({ queryKey: ['nsgs', tenantId, projectId] });
@@ -312,7 +312,7 @@ function RulesTab({ nsg, direction, tenantId, projectId }: { nsg: NSG; direction
     },
     onSuccess: () => {
       toast.success('Rules saved');
-      queryClient.invalidateQueries({ queryKey: ['nsg', nsg.id] });
+      queryClient.invalidateQueries({ queryKey: ['nsg', tenantId, projectId, nsg.id] });
     },
     onError: (e: Error) => toast.error(`Save failed: ${e.message}`),
   });
@@ -557,7 +557,7 @@ function AttachmentsTab({ nsg, tenantId, projectId }: { nsg: NSG; tenantId: stri
     },
     onSuccess: () => {
       toast.success('Subnet attached');
-      queryClient.invalidateQueries({ queryKey: ['nsg', nsg.id] });
+      queryClient.invalidateQueries({ queryKey: ['nsg', tenantId, projectId, nsg.id] });
       setPickedVnetId('');
       setPickedSubnetId('');
     },
@@ -573,7 +573,7 @@ function AttachmentsTab({ nsg, tenantId, projectId }: { nsg: NSG; tenantId: stri
     },
     onSuccess: () => {
       toast.success('Detached');
-      queryClient.invalidateQueries({ queryKey: ['nsg', nsg.id] });
+      queryClient.invalidateQueries({ queryKey: ['nsg', tenantId, projectId, nsg.id] });
     },
     onError: (e: Error) => toast.error(`Detach failed: ${e.message}`),
   });
