@@ -5,7 +5,7 @@ import type { ReactElement } from 'react';
  * PermissionTooltip explains why a control is disabled, e.g. the caller lacks
  * the role to perform the action, only when `when` is true:
  *
- *   <PermissionTooltip when={!canWrite} reason="You need write access on this tenant to create VNets">
+ *   <PermissionTooltip when={!canWrite} reason="You need write access in this project to create VNets">
  *     <Button disabled={!canWrite} ...>Create VNet</Button>
  *   </PermissionTooltip>
  *

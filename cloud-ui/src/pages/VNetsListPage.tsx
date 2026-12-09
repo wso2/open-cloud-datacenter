@@ -1,28 +1,15 @@
 import {
+  Alert,
+  Box,
   Button,
-  Card,
+  ListingTable,
   MenuItem,
-  Subtitle1,
-  Table,
-  TableBody,
-  TableCell,
-  TableHeader,
-  TableHeaderCell,
-  TableRow,
-  Title2,
-  Toast,
-  ToastTitle,
-  Toaster,
-  makeStyles,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import {
-  Add20Regular,
-  ArrowClockwise20Regular,
-  Globe24Regular,
-} from '@fluentui/react-icons';
+  PageContent,
+  PageTitle,
+  Stack,
+  Typography,
+} from '@wso2/oxygen-ui';
+import { Network, Plus, RefreshCw } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -30,24 +17,13 @@ import { useApi } from '../api/useApi';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { useConfirmDialog } from '../components/useConfirmDialog';
 import { EmptyState, ErrorState, LoadingState } from '../components/list/PageStates';
-import { RowActionsMenu } from '../components/list/RowActionsMenu';
-import { useListPageStyles } from '../components/list/useListPageStyles';
+import { RowActions } from '../components/list/RowActions';
 import StatusPill from '../components/StatusPill';
 import VnetCreateDrawer, { type VnetCreateResult } from '../components/VnetCreateDrawer';
 import { useCan } from '../api/useCan';
 import { PermissionTooltip } from '../components/PermissionTooltip';
+import { useToast } from '../components/toast/useToast';
 import { fmtDate } from '../lib/date';
-
-const usePageStyles = makeStyles({
-  notice: {
-    backgroundColor: tokens.colorBrandBackground2,
-    color: tokens.colorBrandForeground1,
-    border: `1px solid ${tokens.colorBrandStroke2}`,
-    borderRadius: tokens.borderRadiusMedium,
-    padding: tokens.spacingHorizontalL,
-    fontSize: tokens.fontSizeBase200,
-  },
-});
 
 interface VNet {
   id: string;
@@ -61,13 +37,10 @@ interface VNet {
 }
 
 export default function VNetsListPage() {
-  const styles = useListPageStyles();
-  const pageStyles = usePageStyles();
   const api = useApi();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
   const { can } = useCan(tenantId, ['network/vnets/write'], projectId);
@@ -92,18 +65,10 @@ export default function VNetsListPage() {
       }
     },
     onSuccess: () => {
-      dispatchToast(
-        <Toast><ToastTitle>Delete requested — VNet will transition to DELETING</ToastTitle></Toast>,
-        { intent: 'success' }
-      );
+      toast.success('Delete requested — VNet will transition to DELETING');
       queryClient.invalidateQueries({ queryKey: ['vnets', tenantId, projectId] });
     },
-    onError: (e: Error) => {
-      dispatchToast(
-        <Toast><ToastTitle>Delete failed: {e.message}</ToastTitle></Toast>,
-        { intent: 'error' }
-      );
-    },
+    onError: (e: Error) => toast.error(`Delete failed: ${e.message}`),
   });
 
   const onDelete = async (v: VNet) => {
@@ -138,137 +103,150 @@ export default function VNetsListPage() {
   const vnets = vnetsQuery.data ?? [];
   const count = vnets.length;
 
+  const createButton = (
+    <PermissionTooltip when={!canWrite} reason="You need write access in this project to create VNets">
+      <Button
+        variant="contained"
+        startIcon={<Plus size={18} />}
+        onClick={() => setDrawerOpen(true)}
+        disabled={!canWrite}
+      >
+        Create VNet
+      </Button>
+    </PermissionTooltip>
+  );
+
   return (
-    <div className={styles.root}>
-      <Toaster toasterId={toasterId} />
-      <div className={styles.header}>
-        <Title2>Virtual networks</Title2>
-        <Subtitle1 className={styles.subtitle}>
+    <PageContent>
+      <PageTitle>
+        <PageTitle.Header>Virtual networks</PageTitle.Header>
+        <PageTitle.SubHeader>
           {vnetsQuery.isLoading
             ? 'Loading…'
-            : `${count} VNet${count === 1 ? '' : 's'} in this tenant`}
-        </Subtitle1>
-      </div>
-
-      <div className={styles.cmdBar}>
-        <PermissionTooltip when={!canWrite} reason="You need write access on this tenant to create VNets">
+            : `${count} VNet${count === 1 ? '' : 's'} in this project`}
+        </PageTitle.SubHeader>
+        <PageTitle.Actions>
           <Button
-            appearance="primary"
-            icon={<Add20Regular />}
-            onClick={() => setDrawerOpen(true)}
-            disabledFocusable={!canWrite}
+            variant="outlined"
+            startIcon={<RefreshCw size={18} />}
+            onClick={() => vnetsQuery.refetch()}
+            disabled={vnetsQuery.isFetching}
           >
-            Create VNet
+            Refresh
           </Button>
-        </PermissionTooltip>
-        <Button
-          appearance="subtle"
-          icon={<ArrowClockwise20Regular />}
-          onClick={() => vnetsQuery.refetch()}
-          disabled={vnetsQuery.isFetching}
-        >
-          Refresh
-        </Button>
-      </div>
+          {createButton}
+        </PageTitle.Actions>
+      </PageTitle>
 
-      {created && (
-        <div className={pageStyles.notice}>
-          VNet <strong>{created.vnetName}</strong> is provisioning.{' '}
-          <Button
-            appearance="transparent"
-            size="small"
-            onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/vnets/${created.vnetId}`)}
-          >
-            View VNet
-          </Button>{' '}
-          <Button appearance="transparent" size="small" onClick={() => setCreated(null)}>
-            Dismiss
-          </Button>
-        </div>
-      )}
-
-      <VnetCreateDrawer
-        open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
-        onCreated={(r) => setCreated(r)}
-      />
-
-      {vnetsQuery.isLoading && <LoadingState label="Loading VNets…" />}
-
-      {vnetsQuery.isError && !vnetsQuery.isLoading && (
-        <ErrorState message={`Failed to load VNets: ${(vnetsQuery.error as Error).message}`} />
-      )}
-
-      {!vnetsQuery.isLoading && !vnetsQuery.isError && count === 0 && (
-        <EmptyState
-          icon={<Globe24Regular />}
-          title={`No virtual networks in ${tenantId ?? 'this tenant'} yet`}
-          description="A virtual network is the isolated L3 boundary for your tenant. Create one first — subnets, bastions, and VMs attach to it."
-          action={
-            <PermissionTooltip when={!canWrite} reason="You need write access on this tenant to create VNets">
-              <Button
-                appearance="primary"
-                icon={<Add20Regular />}
-                onClick={() => setDrawerOpen(true)}
-                disabledFocusable={!canWrite}
-              >
-                Create VNet
-              </Button>
-            </PermissionTooltip>
-          }
-        />
-      )}
-
-      {!vnetsQuery.isLoading && !vnetsQuery.isError && count > 0 && (
-        <Card className={styles.tableCard}>
-          <Table size="small" aria-label="VNets">
-            <TableHeader>
-              <TableRow>
-                <TableHeaderCell>Name</TableHeaderCell>
-                <TableHeaderCell>Status</TableHeaderCell>
-                <TableHeaderCell>Address space</TableHeaderCell>
-                <TableHeaderCell>Region</TableHeaderCell>
-                <TableHeaderCell>Created</TableHeaderCell>
-                <TableHeaderCell style={{ width: 40 }}></TableHeaderCell>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {vnets.map((v) => (
-                <TableRow
-                  key={v.id}
-                  className={styles.rowClickable}
-                  onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/vnets/${v.id}`)}
+      <Stack spacing={3} sx={{ mt: 3 }}>
+        {created && (
+          <Alert
+            severity="info"
+            action={
+              <Stack direction="row" spacing={1}>
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/vnets/${created.vnetId}`)}
                 >
-                  <TableCell>
-                    <span className={styles.nameLink}>{v.name}</span>
-                    <div className={styles.tableMutedCell}>{v.id}</div>
-                  </TableCell>
-                  <TableCell>
-                    <StatusPill status={v.status} />
-                  </TableCell>
-                  <TableCell className={styles.tableMonoCell}>
-                    {v.address_space.join(', ')}
-                  </TableCell>
-                  <TableCell className={styles.tableMutedCell}>
-                    {v.zone ? `${v.region} · ${v.zone}` : v.region}
-                  </TableCell>
-                  <TableCell className={styles.tableMutedCell}>{fmtDate(v.created_at)}</TableCell>
-                  <TableCell>
-                    <RowActionsMenu>
-                      <MenuItem
-                        onClick={() => onDelete(v)}
-                        disabled={!canWrite || deleteMutation.isPending || v.status === 'DELETING'}
-                      >
-                        Delete
-                      </MenuItem>
-                    </RowActionsMenu>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Card>
-      )}
-    </div>
+                  View VNet
+                </Button>
+                <Button color="inherit" size="small" onClick={() => setCreated(null)}>
+                  Dismiss
+                </Button>
+              </Stack>
+            }
+          >
+            VNet <strong>{created.vnetName}</strong> is provisioning.
+          </Alert>
+        )}
+
+        {vnetsQuery.isLoading && <LoadingState label="Loading VNets…" />}
+
+        {vnetsQuery.isError && !vnetsQuery.isLoading && (
+          <ErrorState message={`Failed to load VNets: ${(vnetsQuery.error as Error).message}`} />
+        )}
+
+        {!vnetsQuery.isLoading && !vnetsQuery.isError && count === 0 && (
+          <EmptyState
+            icon={<Network />}
+            title="No virtual networks in this project yet"
+            description="A virtual network is the isolated L3 boundary for your tenant. Create one first — subnets, bastions, and VMs attach to it."
+            action={createButton}
+          />
+        )}
+
+        {!vnetsQuery.isLoading && !vnetsQuery.isError && count > 0 && (
+          <ListingTable.Container disablePaper>
+            <ListingTable variant="card" density="standard" aria-label="VNets">
+              <ListingTable.Head>
+                <ListingTable.Row>
+                  <ListingTable.Cell>Name</ListingTable.Cell>
+                  <ListingTable.Cell>Status</ListingTable.Cell>
+                  <ListingTable.Cell>Address space</ListingTable.Cell>
+                  <ListingTable.Cell>Region</ListingTable.Cell>
+                  <ListingTable.Cell>Created</ListingTable.Cell>
+                  <ListingTable.Cell align="right">Actions</ListingTable.Cell>
+                </ListingTable.Row>
+              </ListingTable.Head>
+              <ListingTable.Body>
+                {vnets.map((v) => (
+                  <ListingTable.Row
+                    key={v.id}
+                    variant="card"
+                    hover
+                    sx={{ cursor: 'pointer' }}
+                    onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/vnets/${v.id}`)}
+                  >
+                    <ListingTable.Cell>
+                      <ListingTable.CellIcon
+                        icon={
+                          <Box sx={{ display: 'flex', color: 'text.secondary' }}>
+                            <Network size={20} />
+                          </Box>
+                        }
+                        primary={v.name}
+                        secondary={v.id}
+                      />
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <StatusPill status={v.status} />
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
+                        {v.address_space.join(', ')}
+                      </Typography>
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Typography variant="body2" color="text.secondary">
+                        {v.zone ? `${v.region} · ${v.zone}` : v.region}
+                      </Typography>
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <Typography variant="body2" color="text.secondary">
+                        {fmtDate(v.created_at)}
+                      </Typography>
+                    </ListingTable.Cell>
+                    <ListingTable.Cell align="right">
+                      <RowActions label={`Actions for ${v.name}`}>
+                        <MenuItem
+                          onClick={() => void onDelete(v)}
+                          disabled={!canWrite || deleteMutation.isPending || v.status === 'DELETING'}
+                          sx={{ color: 'error.main' }}
+                        >
+                          Delete
+                        </MenuItem>
+                      </RowActions>
+                    </ListingTable.Cell>
+                  </ListingTable.Row>
+                ))}
+              </ListingTable.Body>
+            </ListingTable>
+          </ListingTable.Container>
+        )}
+      </Stack>
+
+      <VnetCreateDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} onCreated={(r) => setCreated(r)} />
+    </PageContent>
   );
 }

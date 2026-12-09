@@ -1,48 +1,29 @@
 import {
-  Body1,
-  Card,
-  Subtitle1,
-  Table,
-  TableBody,
-  TableCell,
-  TableHeader,
-  TableHeaderCell,
-  TableRow,
-  Title2,
-  makeStyles,
-  tokens,
-} from '@fluentui/react-components';
-import { ArrowClockwise20Regular, Image24Regular } from '@fluentui/react-icons';
+  Box,
+  Button,
+  ListingTable,
+  PageContent,
+  PageTitle,
+  Stack,
+} from '@wso2/oxygen-ui';
+import { Image as ImageIcon, RefreshCw } from '@wso2/oxygen-ui-icons-react';
 import { useQuery } from '@tanstack/react-query';
-import { Button } from '@fluentui/react-components';
 import { useParams } from 'react-router-dom';
 import { useApi } from '../api/useApi';
 import { EmptyState, ErrorState, LoadingState } from '../components/list/PageStates';
-import { useListPageStyles } from '../components/list/useListPageStyles';
 import StatusPill from '../components/StatusPill';
 
 /**
  * Images is intentionally a read-only catalog. Operators (cloud admins)
- * curate the image set out of band — via dcctl, TF, or direct calls
+ * curate the image set out of band — via dcctl, Terraform, or direct calls
  * to POST /v1/images. cloud-ui never writes to /v1/images. Users
  * picking an image during VM/cluster creation see only the curated
  * list; the underlying Harvester namespace is hidden.
  *
- * No upload, no delete, no kebab actions. If a tenant needs a new
- * image, that's a request to the cloud team, not a self-serve
+ * No upload, no delete, no row actions. If a tenant needs a new
+ * image, that's a request to the platform team, not a self-serve
  * operation.
  */
-
-const usePageStyles = makeStyles({
-  notice: {
-    backgroundColor: tokens.colorNeutralBackground2,
-    color: tokens.colorNeutralForeground3,
-    fontSize: tokens.fontSizeBase200,
-    border: `1px dashed ${tokens.colorNeutralStroke2}`,
-    borderRadius: tokens.borderRadiusMedium,
-    padding: tokens.spacingHorizontalL,
-  },
-});
 
 interface Image {
   id: string;
@@ -51,8 +32,6 @@ interface Image {
 }
 
 export default function ImagesPage() {
-  const styles = useListPageStyles();
-  const pageStyles = usePageStyles();
   const api = useApi();
   const { tenantId } = useParams<{ tenantId: string }>();
 
@@ -72,70 +51,89 @@ export default function ImagesPage() {
   const count = images.length;
 
   return (
-    <div className={styles.root}>
-      <div className={styles.header}>
-        <Title2>Images</Title2>
-        <Subtitle1 className={styles.subtitle}>
+    <PageContent>
+      <PageTitle>
+        <PageTitle.Header>Images</PageTitle.Header>
+        <PageTitle.SubHeader>
           {imagesQuery.isLoading
             ? 'Loading…'
             : `${count} image${count === 1 ? '' : 's'} available for VM and cluster creation`}
-        </Subtitle1>
-      </div>
+        </PageTitle.SubHeader>
+        <PageTitle.Actions>
+          <Button
+            variant="outlined"
+            startIcon={<RefreshCw size={18} />}
+            onClick={() => imagesQuery.refetch()}
+            disabled={imagesQuery.isFetching}
+          >
+            Refresh
+          </Button>
+        </PageTitle.Actions>
+      </PageTitle>
 
-      <div className={styles.cmdBar}>
-        <Button
-          appearance="subtle"
-          icon={<ArrowClockwise20Regular />}
-          onClick={() => imagesQuery.refetch()}
-          disabled={imagesQuery.isFetching}
+      <Stack spacing={3} sx={{ mt: 3 }}>
+        <Box
+          sx={{
+            p: 2,
+            border: 1,
+            borderStyle: 'dashed',
+            borderColor: 'divider',
+            borderRadius: 1,
+            bgcolor: 'action.hover',
+            color: 'text.secondary',
+            typography: 'body2',
+          }}
         >
-          Refresh
-        </Button>
-      </div>
+          Images are curated by the platform team. To request a new image, contact the platform
+          team — uploads aren&apos;t self-service.
+        </Box>
 
-      <div className={pageStyles.notice}>
-        Images are curated by the platform team. To request a new image, contact
-        the cloud operations team — uploads aren&apos;t self-service.
-      </div>
+        {imagesQuery.isLoading && <LoadingState label="Loading images…" />}
 
-      {imagesQuery.isLoading && <LoadingState label="Loading images…" />}
+        {imagesQuery.isError && !imagesQuery.isLoading && (
+          <ErrorState message={`Failed to load images: ${(imagesQuery.error as Error).message}`} />
+        )}
 
-      {imagesQuery.isError && !imagesQuery.isLoading && (
-        <ErrorState message={`Failed to load images: ${(imagesQuery.error as Error).message}`} />
-      )}
+        {!imagesQuery.isLoading && !imagesQuery.isError && count === 0 && (
+          <EmptyState
+            icon={<ImageIcon />}
+            title="No images yet"
+            description="The platform team hasn't published any images for this datacenter yet. Contact the platform team to get started."
+          />
+        )}
 
-      {!imagesQuery.isLoading && !imagesQuery.isError && count === 0 && (
-        <EmptyState
-          icon={<Image24Regular />}
-          title="No images yet"
-          description="The cloud team hasn't published any images for this datacenter yet. Contact cloud operations to get started."
-        />
-      )}
-
-      {!imagesQuery.isLoading && !imagesQuery.isError && count > 0 && (
-        <Card className={styles.tableCard}>
-          <Table size="small" aria-label="Images">
-            <TableHeader>
-              <TableRow>
-                <TableHeaderCell>Name</TableHeaderCell>
-                <TableHeaderCell>Status</TableHeaderCell>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {images.map((img) => (
-                <TableRow key={img.id}>
-                  <TableCell>
-                    <Body1 style={{ fontWeight: 600 }}>{img.display_name}</Body1>
-                  </TableCell>
-                  <TableCell>
-                    <StatusPill status="AVAILABLE" />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Card>
-      )}
-    </div>
+        {!imagesQuery.isLoading && !imagesQuery.isError && count > 0 && (
+          <ListingTable.Container disablePaper>
+            <ListingTable variant="card" density="standard" aria-label="Images">
+              <ListingTable.Head>
+                <ListingTable.Row>
+                  <ListingTable.Cell>Name</ListingTable.Cell>
+                  <ListingTable.Cell>Status</ListingTable.Cell>
+                </ListingTable.Row>
+              </ListingTable.Head>
+              <ListingTable.Body>
+                {images.map((img) => (
+                  <ListingTable.Row key={img.id} variant="card">
+                    <ListingTable.Cell>
+                      <ListingTable.CellIcon
+                        icon={
+                          <Box sx={{ display: 'flex', color: 'text.secondary' }}>
+                            <ImageIcon size={20} />
+                          </Box>
+                        }
+                        primary={img.display_name}
+                      />
+                    </ListingTable.Cell>
+                    <ListingTable.Cell>
+                      <StatusPill status="AVAILABLE" />
+                    </ListingTable.Cell>
+                  </ListingTable.Row>
+                ))}
+              </ListingTable.Body>
+            </ListingTable>
+          </ListingTable.Container>
+        )}
+      </Stack>
+    </PageContent>
   );
 }
