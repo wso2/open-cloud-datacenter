@@ -1,19 +1,16 @@
 import {
+  Alert,
+  Box,
   Button,
+  CircularProgress,
   Dialog,
   DialogActions,
-  DialogBody,
   DialogContent,
-  DialogSurface,
   DialogTitle,
-  Field,
-  Input,
-  Spinner,
-  Text,
-  Textarea,
-  makeStyles,
-  tokens,
-} from '@fluentui/react-components';
+  Stack,
+  TextField,
+  Typography,
+} from '@wso2/oxygen-ui';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
@@ -21,58 +18,44 @@ import { useApi } from '../api/useApi';
 
 const PROJECT_ID_RE = /^[a-z][a-z0-9-]{0,18}[a-z0-9]$/;
 
-const useStyles = makeStyles({
-  form: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-    paddingTop: tokens.spacingVerticalS,
-  },
-  error: {
-    color: tokens.colorPaletteRedForeground1,
-    fontSize: tokens.fontSizeBase200,
-  },
-  quotaRow: {
-    display: 'grid',
-    gridTemplateColumns: '1fr 1fr 1fr',
-    gap: tokens.spacingHorizontalM,
-  },
-  capCard: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalXS,
-    padding: tokens.spacingHorizontalM,
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    borderRadius: tokens.borderRadiusMedium,
-  },
-  capRow: {
-    display: 'grid',
-    gridTemplateColumns: '1fr 1fr 1fr',
-    gap: tokens.spacingHorizontalM,
-    fontSize: tokens.fontSizeBase200,
-  },
-  capLabel: {
-    color: tokens.colorNeutralForeground3,
-    fontSize: tokens.fontSizeBase100,
-    textTransform: 'uppercase',
-    letterSpacing: '0.04em',
-  },
-  capValueOK: {
-    fontFamily: tokens.fontFamilyMonospace,
-    fontWeight: tokens.fontWeightSemibold,
-  },
-  capValueOver: {
-    fontFamily: tokens.fontFamilyMonospace,
-    fontWeight: tokens.fontWeightSemibold,
-    color: tokens.colorPaletteRedForeground1,
-  },
-  capHeading: {
-    fontWeight: tokens.fontWeightSemibold,
-    fontSize: tokens.fontSizeBase300,
-    marginBottom: tokens.spacingVerticalXS,
-  },
+// The muted card that shows the tenant's capacity above the quota fields.
+const capCardSx = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 0.5,
+  p: 1.5,
+  bgcolor: 'action.hover',
+  border: '1px solid',
+  borderColor: 'divider',
+  borderRadius: 1,
+} as const;
+
+// One row of the tenant capacity card: three equal columns.
+const capRowSx = {
+  display: 'grid',
+  gridTemplateColumns: '1fr 1fr 1fr',
+  columnGap: 1.5,
+  typography: 'caption',
+} as const;
+
+// The "available" figures; red when the requested quota exceeds them.
+const capValueSx = (over: boolean) => ({
+  fontFamily: 'monospace',
+  fontWeight: 600,
+  color: over ? 'error.main' : undefined,
 });
+
+function CapLabel({ children }: { children: string }) {
+  return (
+    <Typography
+      variant="caption"
+      color="text.secondary"
+      sx={{ textTransform: 'uppercase', letterSpacing: '0.04em' }}
+    >
+      {children}
+    </Typography>
+  );
+}
 
 interface RegisterProjectDialogProps {
   open: boolean;
@@ -99,7 +82,6 @@ export default function RegisterProjectDialog({
   tenantId,
   onCreated,
 }: RegisterProjectDialogProps) {
-  const styles = useStyles();
   const api = useApi();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -256,9 +238,12 @@ export default function RegisterProjectDialog({
   const renderCapCard = () => {
     if (capQuery.isLoading) {
       return (
-        <div className={styles.capCard}>
-          <Spinner size="extra-tiny" label="Loading tenant capacity…" />
-        </div>
+        <Box sx={{ ...capCardSx, flexDirection: 'row', alignItems: 'center', gap: 1 }}>
+          <CircularProgress size={14} />
+          <Typography variant="caption" color="text.secondary">
+            Loading tenant capacity…
+          </Typography>
+        </Box>
       );
     }
     if (capQuery.isError || !capQuery.data) {
@@ -266,152 +251,155 @@ export default function RegisterProjectDialog({
     }
     const u = capQuery.data;
     return (
-      <div className={styles.capCard}>
-        <span className={styles.capHeading}>Tenant capacity</span>
-        <div className={styles.capRow}>
-          <span className={styles.capLabel}>CPU cores</span>
-          <span className={styles.capLabel}>Memory (GiB)</span>
-          <span className={styles.capLabel}>Storage (GiB)</span>
-        </div>
-        <div className={styles.capRow}>
+      <Box sx={capCardSx}>
+        <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>
+          Tenant capacity
+        </Typography>
+        <Box sx={capRowSx}>
+          <CapLabel>CPU cores</CapLabel>
+          <CapLabel>Memory (GiB)</CapLabel>
+          <CapLabel>Storage (GiB)</CapLabel>
+        </Box>
+        <Box sx={capRowSx}>
           <span>{`cap ${u.cap.cpu_cores}`}</span>
           <span>{`cap ${u.cap.memory_gb}`}</span>
           <span>{`cap ${u.cap.storage_gb}`}</span>
-        </div>
-        <div className={styles.capRow}>
+        </Box>
+        <Box sx={capRowSx}>
           <span>{`used ${u.allocated.cpu_cores}`}</span>
           <span>{`used ${u.allocated.memory_gb}`}</span>
           <span>{`used ${u.allocated.storage_gb}`}</span>
-        </div>
-        <div className={styles.capRow}>
-          <span className={overCpu ? styles.capValueOver : styles.capValueOK}>
+        </Box>
+        <Box sx={capRowSx}>
+          <Box component="span" sx={capValueSx(overCpu)}>
             {`available ${u.available.cpu_cores}`}
-          </span>
-          <span className={overMem ? styles.capValueOver : styles.capValueOK}>
+          </Box>
+          <Box component="span" sx={capValueSx(overMem)}>
             {`available ${u.available.memory_gb}`}
-          </span>
-          <span className={overSto ? styles.capValueOver : styles.capValueOK}>
+          </Box>
+          <Box component="span" sx={capValueSx(overSto)}>
             {`available ${u.available.storage_gb}`}
-          </span>
-        </div>
-      </div>
+          </Box>
+        </Box>
+      </Box>
     );
   };
 
   return (
     <Dialog
       open={open}
-      onOpenChange={(_, d) => {
-        if (!submitting) onOpenChange(d.open);
+      onClose={() => {
+        // Escape and backdrop clicks close without resetting the form; Cancel resets it.
+        if (!submitting) onOpenChange(false);
       }}
+      maxWidth="sm"
+      fullWidth
     >
-      <DialogSurface>
-        <DialogBody>
-          <DialogTitle>Create a project</DialogTitle>
-          <DialogContent>
-            <div className={styles.form}>
-              <Field
-                label="ID"
-                required
-                hint="Slug: lowercase letters, digits, hyphens. 2-20 chars. Example: prod-infra"
-                validationMessage={idError || undefined}
-                validationState={idError ? 'error' : 'none'}
-              >
-                <Input
-                  value={projectId}
-                  onChange={(_, d) => {
-                    setProjectId(d.value);
-                    if (idError) setIdError(validateId(d.value));
-                  }}
-                  placeholder="prod-infra"
-                  disabled={submitting}
-                />
-              </Field>
+      <DialogTitle>Create a project</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2.5}>
+          <TextField
+            label="ID"
+            labelPlacement="top"
+            required
+            fullWidth
+            autoFocus
+            value={projectId}
+            onChange={(e) => {
+              setProjectId(e.target.value);
+              if (idError) setIdError(validateId(e.target.value));
+            }}
+            placeholder="prod-infra"
+            disabled={submitting}
+            error={Boolean(idError)}
+            helperText={
+              idError || 'Slug: lowercase letters, digits, hyphens. 2-20 chars. Example: prod-infra'
+            }
+          />
 
-              <Field label="Name" hint="Display name. Defaults to id when blank.">
-                <Input
-                  value={projectName}
-                  onChange={(_, d) => setProjectName(d.value)}
-                  placeholder="Production Infrastructure"
-                  disabled={submitting}
-                />
-              </Field>
+          <TextField
+            label="Name"
+            labelPlacement="top"
+            optional
+            fullWidth
+            value={projectName}
+            onChange={(e) => setProjectName(e.target.value)}
+            placeholder="Production Infrastructure"
+            disabled={submitting}
+            helperText="Display name. Defaults to id when blank."
+          />
 
-              <Field label="Description" hint="Optional. Free text.">
-                <Textarea
-                  value={projectDesc}
-                  onChange={(_, d) => setProjectDesc(d.value)}
-                  placeholder="Core networking and compute for the platform team"
-                  disabled={submitting}
-                  rows={2}
-                />
-              </Field>
+          <TextField
+            label="Description"
+            labelPlacement="top"
+            optional
+            fullWidth
+            multiline
+            rows={2}
+            value={projectDesc}
+            onChange={(e) => setProjectDesc(e.target.value)}
+            placeholder="Core networking and compute for the platform team"
+            disabled={submitting}
+            helperText="Free text."
+          />
 
-              {renderCapCard()}
+          {renderCapCard()}
 
-              <div className={styles.quotaRow}>
-                <Field
-                  label="CPU cores"
-                  hint="vCPU quota"
-                  validationState={overCpu ? 'error' : 'none'}
-                  validationMessage={overCpu ? 'Exceeds available' : undefined}
-                >
-                  <Input
-                    type="number"
-                    value={cpuCores}
-                    onChange={(_, d) => setCpuCores(d.value)}
-                    min={1}
-                    disabled={submitting}
-                  />
-                </Field>
-                <Field
-                  label="Memory (GB)"
-                  hint="RAM quota"
-                  validationState={overMem ? 'error' : 'none'}
-                  validationMessage={overMem ? 'Exceeds available' : undefined}
-                >
-                  <Input
-                    type="number"
-                    value={memoryGb}
-                    onChange={(_, d) => setMemoryGb(d.value)}
-                    min={1}
-                    disabled={submitting}
-                  />
-                </Field>
-                <Field
-                  label="Storage (GB)"
-                  hint="Disk quota"
-                  validationState={overSto ? 'error' : 'none'}
-                  validationMessage={overSto ? 'Exceeds available' : undefined}
-                >
-                  <Input
-                    type="number"
-                    value={storageGb}
-                    onChange={(_, d) => setStorageGb(d.value)}
-                    min={1}
-                    disabled={submitting}
-                  />
-                </Field>
-              </div>
+          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 1.5 }}>
+            <TextField
+              label="CPU cores"
+              labelPlacement="top"
+              type="number"
+              fullWidth
+              value={cpuCores}
+              onChange={(e) => setCpuCores(e.target.value)}
+              disabled={submitting}
+              error={overCpu}
+              helperText={overCpu ? 'Exceeds available' : 'vCPU quota'}
+              slotProps={{ htmlInput: { min: 1 } }}
+            />
+            <TextField
+              label="Memory (GB)"
+              labelPlacement="top"
+              type="number"
+              fullWidth
+              value={memoryGb}
+              onChange={(e) => setMemoryGb(e.target.value)}
+              disabled={submitting}
+              error={overMem}
+              helperText={overMem ? 'Exceeds available' : 'RAM quota'}
+              slotProps={{ htmlInput: { min: 1 } }}
+            />
+            <TextField
+              label="Storage (GB)"
+              labelPlacement="top"
+              type="number"
+              fullWidth
+              value={storageGb}
+              onChange={(e) => setStorageGb(e.target.value)}
+              disabled={submitting}
+              error={overSto}
+              helperText={overSto ? 'Exceeds available' : 'Disk quota'}
+              slotProps={{ htmlInput: { min: 1 } }}
+            />
+          </Box>
 
-              {submitError && <Text className={styles.error}>{submitError}</Text>}
-            </div>
-          </DialogContent>
-          <DialogActions>
-            <Button appearance="subtle" disabled={submitting} onClick={close}>
-              Cancel
-            </Button>
-            <Button
-              appearance="primary"
-              onClick={() => void handleRegister()}
-              disabled={submitting || !projectId.trim()}
-              icon={submitting ? <Spinner size="tiny" /> : undefined}
-            >
-              {submitting ? 'Creating…' : 'Create'}
-            </Button>
-          </DialogActions>
-        </DialogBody>
-      </DialogSurface>
+          {submitError && <Alert severity="error">{submitError}</Alert>}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button variant="outlined" disabled={submitting} onClick={close}>
+          Cancel
+        </Button>
+        <Button
+          variant="contained"
+          onClick={() => void handleRegister()}
+          disabled={submitting || !projectId.trim()}
+          startIcon={submitting ? <CircularProgress size={16} color="inherit" /> : undefined}
+        >
+          {submitting ? 'Creating…' : 'Create'}
+        </Button>
+      </DialogActions>
     </Dialog>
   );
 }

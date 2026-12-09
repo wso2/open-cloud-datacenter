@@ -1,15 +1,7 @@
-import { Spinner, makeStyles, tokens } from '@fluentui/react-components';
+import { Box } from '@wso2/oxygen-ui';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import { LoadingState } from '../components/list/PageStates';
 import { useAuth } from './useAuth';
-
-const useStyles = makeStyles({
-  loading: {
-    minHeight: '100vh',
-    display: 'grid',
-    placeItems: 'center',
-    backgroundColor: tokens.colorNeutralBackground2,
-  },
-});
 
 /**
  * Layout route that gates its children on authentication. While the
@@ -19,15 +11,24 @@ const useStyles = makeStyles({
  * future return-to flow.
  */
 export default function RequireAuth() {
-  const styles = useStyles();
   const { user, loading } = useAuth();
   const location = useLocation();
 
   if (loading) {
     return (
-      <div className={styles.loading}>
-        <Spinner size="large" label="Restoring session..." />
-      </div>
+      <Box
+        sx={{
+          minHeight: '100vh',
+          display: 'grid',
+          placeItems: 'center',
+          bgcolor: 'background.default',
+          p: 3,
+        }}
+      >
+        <Box sx={{ width: '100%', maxWidth: 480 }}>
+          <LoadingState label="Restoring session..." />
+        </Box>
+      </Box>
     );
   }
 

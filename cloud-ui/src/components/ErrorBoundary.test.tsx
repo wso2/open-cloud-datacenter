@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { FluentProvider } from '@fluentui/react-components';
+import { OxygenTheme, OxygenUIThemeProvider } from '@wso2/oxygen-ui';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { ErrorBoundary, RouteErrorFallback } from './ErrorBoundary';
-import { brandLightTheme } from '../theme/themes';
 
 /** Renders fine until told to throw — the classic boundary probe. */
 function Boom(): never {
@@ -11,7 +10,7 @@ function Boom(): never {
 }
 
 function renderWithTheme(ui: React.ReactNode) {
-  return render(<FluentProvider theme={brandLightTheme}>{ui}</FluentProvider>);
+  return render(<OxygenUIThemeProvider theme={OxygenTheme}>{ui}</OxygenUIThemeProvider>);
 }
 
 describe('ErrorBoundary', () => {

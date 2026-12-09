@@ -1,267 +1,55 @@
 import {
   Avatar,
+  Box,
   Button,
+  ButtonBase,
   Card,
+  Chip,
+  CircularProgress,
   Dialog,
   DialogActions,
-  DialogBody,
   DialogContent,
-  DialogSurface,
   DialogTitle,
-  DialogTrigger,
-  Dropdown,
-  Field,
-  Input,
-  Menu,
+  DrawerPanel,
+  FormControl,
+  FormHelperText,
+  FormLabel,
+  ListingTable,
   MenuItem,
-  MenuList,
-  MenuPopover,
-  MenuTrigger,
-  Option,
-  OverlayDrawer,
-  DrawerBody,
-  DrawerFooter,
-  DrawerHeader,
-  DrawerHeaderTitle,
-  SearchBox,
-  Spinner,
-  Subtitle1,
+  PageContent,
+  PageTitle,
+  SearchBar,
+  Stack,
   Table,
   TableBody,
   TableCell,
-  TableHeader,
-  TableHeaderCell,
+  TableHead,
   TableRow,
-  Title2,
-  Toast,
-  ToastTitle,
-  Toaster,
-  makeStyles,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import {
-  Add20Regular,
-  ArrowClockwise20Regular,
-  Checkmark20Filled,
-  Dismiss24Regular,
-  MoreHorizontal20Regular,
-  PersonAdd20Regular,
-  ShieldPerson20Regular,
-} from '@fluentui/react-icons';
+  TextField,
+  Typography,
+} from '@wso2/oxygen-ui';
+import { Check, Plus, RefreshCw, ShieldUser, UserPlus } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useId, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { notifySessionExpiredOn401 } from '../api/client';
 import { useApi } from '../api/useApi';
 import { useConfirmDialog } from '../components/useConfirmDialog';
 import { EmptyState, ErrorState, LoadingState } from '../components/list/PageStates';
-import { useListPageStyles } from '../components/list/useListPageStyles';
+import { RowActions } from '../components/list/RowActions';
+import { PermissionTooltip } from '../components/PermissionTooltip';
+import { useToast } from '../components/toast/useToast';
 import { fmtDate } from '../lib/date';
 
 /** Action that gates managing access at this scope (inviting/removing). */
 const ACTION_ROLE_WRITE = 'authorization/roleAssignments/write';
-
-const usePageStyles = makeStyles({
-  rolePill: {
-    display: 'inline-block',
-    padding: `2px ${tokens.spacingHorizontalS}`,
-    borderRadius: tokens.borderRadiusCircular,
-    fontSize: tokens.fontSizeBase200,
-    fontWeight: tokens.fontWeightMedium,
-    whiteSpace: 'nowrap',
-  },
-  roleOwner: {
-    backgroundColor: tokens.colorBrandBackground2,
-    color: tokens.colorBrandForeground1,
-  },
-  roleContributor: {
-    backgroundColor: tokens.colorPaletteGreenBackground1,
-    color: tokens.colorPaletteGreenForeground2,
-  },
-  roleReader: {
-    backgroundColor: tokens.colorNeutralBackground3,
-    color: tokens.colorNeutralForeground2,
-  },
-  dialogForm: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-  },
-  /** Two-line dropdown option (role picker + directory suggestions):
-   *  primary text on top, secondary text underneath. */
-  roleOption: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '2px',
-  },
-  roleOptionDesc: {
-    fontSize: tokens.fontSizeBase200,
-    color: tokens.colorNeutralForeground3,
-  },
-  /** API error surfaced verbatim inside the invite dialog (422 copy is
-   *  written for end users). */
-  inviteError: {
-    color: tokens.colorPaletteRedForeground1,
-    fontSize: tokens.fontSizeBase200,
-  },
-  /** Two-line principal cell: alias on top, sub underneath in muted mono. */
-  principalCell: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '2px',
-  },
-  principalAlias: {
-    fontWeight: tokens.fontWeightSemibold,
-    fontSize: tokens.fontSizeBase300,
-  },
-  principalSub: {
-    fontSize: tokens.fontSizeBase100,
-    color: tokens.colorNeutralForeground3,
-    fontFamily: tokens.fontFamilyMonospace,
-  },
-
-  // ── Member-picker Drawer (Azure "Select members" pattern) ──────────────
-  picker: { width: '420px' },
-  /** The selected-identity row inside the dialog: avatar + email/sub, with a
-   *  "Select member" / "Change" button on the right. Reads like a chip. */
-  identityRow: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: tokens.spacingHorizontalM,
-    padding: tokens.spacingHorizontalS,
-    border: `1px solid ${tokens.colorNeutralStroke1}`,
-    borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: tokens.colorNeutralBackground1,
-  },
-  identityRowEmpty: {
-    color: tokens.colorNeutralForeground3,
-    fontSize: tokens.fontSizeBase300,
-  },
-  identityText: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '2px',
-    flex: 1,
-    minWidth: 0,
-  },
-  identityPrimary: {
-    fontWeight: tokens.fontWeightSemibold,
-    fontSize: tokens.fontSizeBase300,
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  },
-  identitySecondary: {
-    fontSize: tokens.fontSizeBase100,
-    color: tokens.colorNeutralForeground3,
-    fontFamily: tokens.fontFamilyMonospace,
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  },
-  pickerBody: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalM,
-    height: '100%',
-  },
-  pickerList: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalXXS,
-    overflowY: 'auto',
-    // Fill the Drawer body; header (search) and footer stay fixed.
-    flex: 1,
-    minHeight: 0,
-  },
-  /** A single selectable directory user — a full-width radio-style button. */
-  userRow: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: tokens.spacingHorizontalM,
-    width: '100%',
-    padding: tokens.spacingHorizontalS,
-    border: '1px solid transparent',
-    borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: 'transparent',
-    cursor: 'pointer',
-    textAlign: 'left',
-    ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover },
-    ':focus-visible': {
-      outline: `2px solid ${tokens.colorStrokeFocus2}`,
-      outlineOffset: '-2px',
-    },
-  },
-  userRowSelected: {
-    backgroundColor: tokens.colorBrandBackground2,
-    border: `1px solid ${tokens.colorBrandStroke1}`,
-    ':hover': { backgroundColor: tokens.colorBrandBackground2Hover },
-  },
-  userRowText: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '2px',
-    flex: 1,
-    minWidth: 0,
-  },
-  userRowName: {
-    fontWeight: tokens.fontWeightSemibold,
-    fontSize: tokens.fontSizeBase300,
-    color: tokens.colorNeutralForeground1,
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  },
-  userRowEmail: {
-    fontSize: tokens.fontSizeBase200,
-    color: tokens.colorNeutralForeground3,
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  },
-  userRowCheck: { color: tokens.colorBrandForeground1, flexShrink: 0 },
-  pickerStatus: {
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: tokens.spacingVerticalS,
-    padding: tokens.spacingVerticalXXL,
-    textAlign: 'center',
-    color: tokens.colorNeutralForeground3,
-    fontSize: tokens.fontSizeBase200,
-  },
-  pickerError: {
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    gap: tokens.spacingVerticalS,
-    padding: tokens.spacingVerticalL,
-    textAlign: 'center',
-    color: tokens.colorPaletteRedForeground1,
-    fontSize: tokens.fontSizeBase200,
-  },
-  pickerCount: {
-    fontSize: tokens.fontSizeBase100,
-    color: tokens.colorNeutralForeground3,
-    padding: `0 ${tokens.spacingHorizontalXS}`,
-  },
-  pickerFooter: {
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-    gap: tokens.spacingHorizontalS,
-  },
-  pickerLoadMore: { alignSelf: 'center', marginTop: tokens.spacingVerticalXS },
-});
 
 interface RoleAssignment {
   id: string;
   principal_type: string;
   principal_id: string;
   scope_id: string;
-  /** RBAC v2 role-definition key, e.g. "Contributor" or "VirtualMachineContributor". */
+  /** Role-definition key, e.g. "Contributor" or "VirtualMachineContributor". */
   role_definition: string;
   granted_at: string;
   granted_by: string;
@@ -282,24 +70,61 @@ interface DirectoryUser {
   display_name?: string;
 }
 
-/** Colour a role pill by its broad shape: Owner, read-only Reader, or anything
+/** Colour a role chip by its broad shape: Owner, read-only Reader, or anything
  *  that can change things (Contributor + the per-resource-type roles). */
-function RolePill({
-  roleKey,
-  label,
-  classes,
-}: {
-  roleKey: string;
-  label: string;
-  classes: ReturnType<typeof usePageStyles>;
-}) {
-  const cls =
-    roleKey === 'Owner'
-      ? classes.roleOwner
-      : roleKey === 'Reader'
-      ? classes.roleReader
-      : classes.roleContributor;
-  return <span className={`${classes.rolePill} ${cls}`}>{label}</span>;
+function RoleChip({ roleKey, label }: { roleKey: string; label: string }) {
+  const color = roleKey === 'Owner' ? 'primary' : roleKey === 'Reader' ? 'default' : 'success';
+  return <Chip size="small" variant="outlined" color={color} label={label} />;
+}
+
+const AVATAR_COLORS = ['primary', 'secondary', 'success', 'info', 'warning'] as const;
+
+/** A person's initials on a colour picked from their name, so the same person
+ *  always gets the same colour. Decorative: the name is shown next to it. */
+function NameAvatar({ name }: { name: string }) {
+  let hash = 0;
+  for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) | 0;
+  const color = AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const first = words[0]?.[0] ?? '';
+  const last = words.length > 1 ? (words[words.length - 1][0] ?? '') : '';
+  return (
+    <Avatar
+      aria-hidden
+      sx={{
+        width: 32,
+        height: 32,
+        fontSize: 14,
+        bgcolor: `${color}.main`,
+        color: `${color}.contrastText`,
+        flexShrink: 0,
+      }}
+    >
+      {(first + last).toUpperCase()}
+    </Avatar>
+  );
+}
+
+/** The User column: alias on top with the sub underneath in muted mono, or just
+ *  the sub in mono when no alias is set. */
+function PrincipalCell({ m }: { m: RoleAssignment }) {
+  if (!m.display_alias) {
+    return (
+      <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
+        {m.principal_id}
+      </Typography>
+    );
+  }
+  return (
+    <Stack spacing={0.25}>
+      <Typography variant="body2" sx={{ fontWeight: 600 }}>
+        {m.display_alias}
+      </Typography>
+      <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace' }}>
+        {m.principal_id}
+      </Typography>
+    </Stack>
+  );
 }
 
 /** A scope-agnostic JSON fetch for the role-assignment / permissions:check calls.
@@ -329,19 +154,18 @@ async function scopedJson(path: string, init?: RequestInit): Promise<unknown> {
 interface MembersPageProps {
   /** When set, the panel manages access at RESOURCE scope using this path prefix
    *  (e.g. /v1/tenants/acme/projects/p1/virtual-machines/<uuid>). Resource detail
-   *  pages pass it; the route-mounted tenant/project panel omits it. */
+   *  pages pass it and show the panel as their "Access control" tab; the
+   *  route-mounted tenant/project page omits it. */
   resourceBase?: string;
   /** Human label for the resource (e.g. "web-server-01"), shown in the copy. */
   scopeLabel?: string;
 }
 
 export default function MembersPage({ resourceBase, scopeLabel }: MembersPageProps = {}) {
-  const styles = useListPageStyles();
-  const pageStyles = usePageStyles();
   const api = useApi();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
+  const userLabelId = useId();
   const { tenantId, projectId } = useParams<{ tenantId: string; projectId?: string }>();
   const isResource = Boolean(resourceBase);
   const isProject = !isResource && Boolean(projectId);
@@ -351,9 +175,10 @@ export default function MembersPage({ resourceBase, scopeLabel }: MembersPagePro
 
   const [inviteOpen, setInviteOpen] = useState(false);
   // Identity to grant. When a directory is configured the picker resolves it to
-  // a sub (`pickedSub`) plus the chip's email/alias. In directory-dark
-  // deployments (probe 501) there is no directory to browse, so the field is a
-  // plain dual-mode Input: an email (contains "@") or a raw OIDC sub.
+  // a sub (`pickedSub`) plus the chip's email/alias. When no directory is
+  // configured ("directory-dark": the probe got 501) there is nothing to
+  // browse, so the field is a plain dual-mode input: an email (contains "@")
+  // or a raw OIDC sub.
   const [identity, setIdentity] = useState('');
   const [pickedSub, setPickedSub] = useState<string | null>(null);
   // Alias to send with a directory pick: the IdP display_name (falls back to
@@ -361,11 +186,11 @@ export default function MembersPage({ resourceBase, scopeLabel }: MembersPagePro
   const [pickedAlias, setPickedAlias] = useState('');
   const [roleDefinition, setRoleDefinition] = useState('Contributor');
 
-  // Member-picker Drawer (Azure "Select members"). Opens from inside the
-  // dialog; rendered as a sibling so its overlay sits above the modal dialog
-  // rather than fighting its focus trap.
+  // Member picker: a side panel listing the directory. Opens from inside the
+  // dialog; rendered as a sibling and stacked above the dialog, so the dialog
+  // stays open underneath while a member is picked.
   const [pickerOpen, setPickerOpen] = useState(false);
-  // The row highlighted inside the Drawer, confirmed on "Select".
+  // The row highlighted inside the panel, confirmed on "Select".
   const [draftUser, setDraftUser] = useState<DirectoryUser | null>(null);
   // Search box value, debounced into the browse query's filter.
   const [pickerSearch, setPickerSearch] = useState('');
@@ -436,7 +261,7 @@ export default function MembersPage({ resourceBase, scopeLabel }: MembersPagePro
 
   // Feature-detect the IdP directory once per tenant when the dialog opens.
   // 501 is the stable "no directory provider configured" signal — only that
-  // hides the type-ahead. A 502 (transient IdP failure) keeps it enabled.
+  // hides the member picker. A 502 (transient IdP failure) keeps it enabled.
   // Directory listing is tenant-level even when this dialog grants at
   // project/resource scope, so this always hits the tenant path.
   const directoryProbe = useQuery({
@@ -454,7 +279,7 @@ export default function MembersPage({ resourceBase, scopeLabel }: MembersPagePro
   const directoryDark = directoryProbe.data === false; // confirmed 501
   const directoryAvailable = directoryProbe.data === true;
 
-  // Browse the tenant directory inside the picker Drawer. Pagination uses a
+  // Browse the tenant directory inside the picker panel. Pagination uses a
   // growing window from offset 0 (limit = pages * pageSize): a fresh fetch
   // returns the full prefix the list should show, so "Load more" can never
   // interleave or clobber, and react-query's per-key cache makes back-paging
@@ -564,7 +389,7 @@ export default function MembersPage({ resourceBase, scopeLabel }: MembersPagePro
       }
     },
     onSuccess: () => {
-      dispatchToast(<Toast><ToastTitle>Member invited</ToastTitle></Toast>, { intent: 'success' });
+      toast.success('Member invited');
       queryClient.invalidateQueries({ queryKey: ['role-assignments', tenantId, scopeKey] });
       setInviteOpen(false);
       resetInviteForm();
@@ -586,6 +411,15 @@ export default function MembersPage({ resourceBase, scopeLabel }: MembersPagePro
     setPickerPages(1);
   }
 
+  // Closing the dialog (Cancel, Escape or a click outside it) drops any error,
+  // closes the picker and clears the form.
+  const closeInvite = () => {
+    setInviteOpen(false);
+    inviteMutation.reset();
+    setPickerOpen(false);
+    resetInviteForm();
+  };
+
   // Open the picker pre-seeded with the currently selected user (if any), so
   // re-opening "Change" keeps the highlight.
   const openPicker = () => {
@@ -596,7 +430,7 @@ export default function MembersPage({ resourceBase, scopeLabel }: MembersPagePro
     setPickerOpen(true);
   };
 
-  // Confirm the Drawer selection: pin the sub, show the email in the dialog
+  // Confirm the panel's selection: pin the sub, show the email in the dialog
   // chip, and carry the IdP display_name (or email fallback) as the alias.
   const confirmPicker = () => {
     if (!draftUser) return;
@@ -628,12 +462,10 @@ export default function MembersPage({ resourceBase, scopeLabel }: MembersPagePro
       }
     },
     onSuccess: () => {
-      dispatchToast(<Toast><ToastTitle>Member removed</ToastTitle></Toast>, { intent: 'success' });
+      toast.success('Member removed');
       queryClient.invalidateQueries({ queryKey: ['role-assignments', tenantId, scopeKey] });
     },
-    onError: (e: Error) => {
-      dispatchToast(<Toast><ToastTitle>Remove failed: {e.message}</ToastTitle></Toast>, { intent: 'error' });
-    },
+    onError: (e: Error) => toast.error(`Remove failed: ${e.message}`),
   });
 
   const onRemove = async (m: RoleAssignment) => {
@@ -652,71 +484,156 @@ export default function MembersPage({ resourceBase, scopeLabel }: MembersPagePro
   const members = membersQuery.data ?? [];
   const count = members.length;
 
-  return (
-    <div className={styles.root}>
-      <Toaster toasterId={toasterId} />
+  // ── Pieces shared by the page and the tab layouts ──────────────────────────
 
-      <div className={styles.header}>
-        <Title2>
-          {isResource
-            ? `Access control · ${scopeLabel ?? 'resource'}`
-            : isProject
-            ? `Access control · project ${projectId}`
-            : 'Access control'}
-        </Title2>
-        <Subtitle1 className={styles.subtitle}>
-          {isResource ? (
-            <>Roles granted on <strong>{scopeLabel ?? 'this resource'}</strong>.</>
-          ) : isProject ? (
-            <>Members of project <strong>{projectId}</strong> and their roles.</>
-          ) : (
-            <>Members of tenant <strong>{tenantId}</strong> and their roles.</>
-          )}
-          {!canManageAccess && canManageQuery.isSuccess && ' Read-only — you need permission to manage access here.'}
-        </Subtitle1>
-      </div>
+  const title = isResource
+    ? `Access control · ${scopeLabel ?? 'resource'}`
+    : isProject
+      ? `Access control · project ${projectId}`
+      : 'Access control';
 
-      <div className={styles.cmdBar}>
-        <Button
-          appearance="primary"
-          icon={<Add20Regular />}
-          onClick={() => setInviteOpen(true)}
-          disabled={!canManageAccess}
+  const subtitle = (
+    <>
+      {isResource ? (
+        <>Roles granted on <strong>{scopeLabel ?? 'this resource'}</strong>.</>
+      ) : isProject ? (
+        <>Members of project <strong>{projectId}</strong> and their roles.</>
+      ) : (
+        <>Members of tenant <strong>{tenantId}</strong> and their roles.</>
+      )}
+      {!canManageAccess && canManageQuery.isSuccess && ' Read-only — you need permission to manage access here.'}
+    </>
+  );
+
+  const addButton = (
+    <PermissionTooltip when={!canManageAccess} reason="You need permission to manage access here">
+      <Button
+        variant="contained"
+        startIcon={<Plus size={18} />}
+        onClick={() => setInviteOpen(true)}
+        disabled={!canManageAccess}
+      >
+        Add role assignment
+      </Button>
+    </PermissionTooltip>
+  );
+
+  const refreshButton = (
+    <Button
+      variant={isResource ? 'text' : 'outlined'}
+      startIcon={<RefreshCw size={18} />}
+      onClick={() => membersQuery.refetch()}
+      disabled={membersQuery.isFetching}
+    >
+      Refresh
+    </Button>
+  );
+
+  const rowActions = (m: RoleAssignment) =>
+    canManageAccess && (
+      <RowActions label={`Actions for ${m.display_alias ?? m.principal_id}`}>
+        <MenuItem
+          onClick={() => void onRemove(m)}
+          disabled={removeMutation.isPending}
+          sx={{ color: 'error.main' }}
         >
-          Add role assignment
-        </Button>
-        <Button
-          appearance="subtle"
-          icon={<ArrowClockwise20Regular />}
-          onClick={() => membersQuery.refetch()}
-          disabled={membersQuery.isFetching}
-        >
-          Refresh
-        </Button>
-      </div>
+          Remove
+        </MenuItem>
+      </RowActions>
+    );
 
+  const grantedCell = (m: RoleAssignment) => (
+    <Typography variant="body2" color="text.secondary">
+      {fmtDate(m.granted_at)}
+    </Typography>
+  );
+
+  const grantedByCell = (m: RoleAssignment) => (
+    <Typography variant="body2" color="text.secondary" sx={{ fontFamily: 'monospace' }}>
+      {m.granted_by}
+    </Typography>
+  );
+
+  // The tenant/project page lists members as cards, like the other list pages;
+  // the resource tab uses a plain table inside its card, like the other tabs.
+  const table = isResource ? (
+    <Table size="small" aria-label="Members">
+      <TableHead>
+        <TableRow>
+          <TableCell>User</TableCell>
+          <TableCell>Role</TableCell>
+          <TableCell>Granted</TableCell>
+          <TableCell>Granted by</TableCell>
+          <TableCell sx={{ width: 40 }} />
+        </TableRow>
+      </TableHead>
+      <TableBody>
+        {members.map((m) => (
+          <TableRow key={m.id}>
+            <TableCell>
+              <PrincipalCell m={m} />
+            </TableCell>
+            <TableCell>
+              <RoleChip roleKey={m.role_definition} label={displayNameFor(m.role_definition)} />
+            </TableCell>
+            <TableCell>{grantedCell(m)}</TableCell>
+            <TableCell>{grantedByCell(m)}</TableCell>
+            <TableCell>{rowActions(m)}</TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  ) : (
+    <ListingTable.Container disablePaper>
+      <ListingTable variant="card" density="standard" aria-label="Members">
+        <ListingTable.Head>
+          <ListingTable.Row>
+            <ListingTable.Cell>User</ListingTable.Cell>
+            <ListingTable.Cell>Role</ListingTable.Cell>
+            <ListingTable.Cell>Granted</ListingTable.Cell>
+            <ListingTable.Cell>Granted by</ListingTable.Cell>
+            <ListingTable.Cell align="right">Actions</ListingTable.Cell>
+          </ListingTable.Row>
+        </ListingTable.Head>
+        <ListingTable.Body>
+          {members.map((m) => (
+            <ListingTable.Row key={m.id} variant="card">
+              <ListingTable.Cell>
+                <PrincipalCell m={m} />
+              </ListingTable.Cell>
+              <ListingTable.Cell>
+                <RoleChip roleKey={m.role_definition} label={displayNameFor(m.role_definition)} />
+              </ListingTable.Cell>
+              <ListingTable.Cell>{grantedCell(m)}</ListingTable.Cell>
+              <ListingTable.Cell>{grantedByCell(m)}</ListingTable.Cell>
+              <ListingTable.Cell align="right">{rowActions(m)}</ListingTable.Cell>
+            </ListingTable.Row>
+          ))}
+        </ListingTable.Body>
+      </ListingTable>
+    </ListingTable.Container>
+  );
+
+  const content = (
+    <>
       {membersQuery.isLoading && <LoadingState label="Loading members…" />}
 
       {membersQuery.isError && !membersQuery.isLoading && (
-        <ErrorState
-          message={`Failed to load members: ${(membersQuery.error as Error).message}`}
-        />
+        <ErrorState message={`Failed to load members: ${(membersQuery.error as Error).message}`} />
       )}
 
       {!membersQuery.isLoading && !membersQuery.isError && count === 0 && (
         <EmptyState
-          icon={<ShieldPerson20Regular />}
-          title={isResource
-            ? `No roles granted on ${scopeLabel ?? 'this resource'} yet`
-            : `No members in ${(isProject ? projectId : tenantId) ?? (isProject ? 'this project' : 'this tenant')} yet`}
+          icon={<ShieldUser />}
+          title={
+            isResource
+              ? `No roles granted on ${scopeLabel ?? 'this resource'} yet`
+              : `No members in ${(isProject ? projectId : tenantId) ?? (isProject ? 'this project' : 'this tenant')} yet`
+          }
           description="Add a teammate by email (or by their OIDC subject) and grant them a role from the catalog. Roles range from Owner down to per-resource-type roles like Virtual Machine Contributor."
           action={
             canManageAccess ? (
-              <Button
-                appearance="primary"
-                icon={<Add20Regular />}
-                onClick={() => setInviteOpen(true)}
-              >
+              <Button variant="contained" startIcon={<Plus size={18} />} onClick={() => setInviteOpen(true)}>
                 Add role assignment
               </Button>
             ) : undefined
@@ -725,303 +642,370 @@ export default function MembersPage({ resourceBase, scopeLabel }: MembersPagePro
       )}
 
       {!membersQuery.isLoading && !membersQuery.isError && count === 1 && canManageAccess && (
-        <Subtitle1 style={{ color: tokens.colorNeutralForeground3, fontWeight: 400, fontSize: tokens.fontSizeBase200 }}>
-          You&apos;re the only one with a role on this {isResource ? 'resource' : isProject ? 'project' : 'tenant'}. Use the button above to add teammates.
-        </Subtitle1>
+        <Typography variant="body2" color="text.secondary">
+          You&apos;re the only one with a role on this {isResource ? 'resource' : isProject ? 'project' : 'tenant'}. Use
+          the button above to add teammates.
+        </Typography>
       )}
 
-      {!membersQuery.isLoading && !membersQuery.isError && count > 0 && (
-        <Card className={styles.tableCard}>
-          <Table size="small" aria-label="Members">
-            <TableHeader>
-              <TableRow>
-                <TableHeaderCell>User</TableHeaderCell>
-                <TableHeaderCell>Role</TableHeaderCell>
-                <TableHeaderCell>Granted</TableHeaderCell>
-                <TableHeaderCell>Granted by</TableHeaderCell>
-                <TableHeaderCell style={{ width: 40 }}></TableHeaderCell>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {members.map((m) => (
-                <TableRow key={m.id}>
-                  <TableCell>
-                    {m.display_alias ? (
-                      <div className={pageStyles.principalCell}>
-                        <span className={pageStyles.principalAlias}>{m.display_alias}</span>
-                        <span className={pageStyles.principalSub}>{m.principal_id}</span>
-                      </div>
-                    ) : (
-                      <span className={styles.tableMonoCell}>{m.principal_id}</span>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    <RolePill
-                      roleKey={m.role_definition}
-                      label={displayNameFor(m.role_definition)}
-                      classes={pageStyles}
-                    />
-                  </TableCell>
-                  <TableCell className={styles.tableMutedCell}>{fmtDate(m.granted_at)}</TableCell>
-                  <TableCell className={styles.tableMonoCell} style={{ color: tokens.colorNeutralForeground3 }}>
-                    {m.granted_by}
-                  </TableCell>
-                  <TableCell>
-                    {canManageAccess && (
-                      <Menu>
-                        <MenuTrigger disableButtonEnhancement>
-                          <Button appearance="subtle" icon={<MoreHorizontal20Regular />} aria-label="Actions" />
-                        </MenuTrigger>
-                        <MenuPopover>
-                          <MenuList>
-                            <MenuItem onClick={() => onRemove(m)} disabled={removeMutation.isPending}>
-                              Remove
-                            </MenuItem>
-                          </MenuList>
-                        </MenuPopover>
-                      </Menu>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Card>
-      )}
+      {!membersQuery.isLoading && !membersQuery.isError && count > 0 && table}
+    </>
+  );
 
-      <Dialog
-        open={inviteOpen}
-        onOpenChange={(_, d) => {
-          setInviteOpen(d.open);
-          if (!d.open) {
-            inviteMutation.reset();
-            setPickerOpen(false);
-            resetInviteForm();
-          }
-        }}
-      >
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>Add role assignment</DialogTitle>
-            <DialogContent>
-              <div className={pageStyles.dialogForm}>
-                <Field
-                  label="User"
-                  required
-                  hint={
-                    pickedSub ? (
-                      <>Selected from the directory · <code>{pickedSub}</code>.</>
-                    ) : directoryDark ? (
-                      <>Enter an email (looked up in the directory) or paste a raw OIDC `sub` — find it on the user&apos;s JWT.</>
-                    ) : (
-                      'Pick a teammate from the directory.'
-                    )
-                  }
-                >
-                  {directoryDark ? (
-                    // Directory-dark (probe 501): no directory to browse, so the
-                    // only path is a plain dual-mode Input (email or raw sub).
-                    <Input
-                      value={identity}
-                      onChange={(_, d) => {
-                        setIdentity(d.value);
-                        setPickedSub(null);
-                      }}
-                      placeholder="01abc123-0000-0000-0000-user000000001"
-                    />
-                  ) : pickedSub ? (
-                    // A directory member is selected — show it as a chip-like row.
-                    <div className={pageStyles.identityRow}>
-                      <Avatar name={identity} color="colorful" aria-hidden />
-                      <div className={pageStyles.identityText}>
-                        <span className={pageStyles.identityPrimary}>{identity}</span>
-                        <span className={pageStyles.identitySecondary}>{pickedSub}</span>
-                      </div>
-                      <Button appearance="subtle" size="small" onClick={openPicker}>
-                        Change
-                      </Button>
-                    </div>
-                  ) : (
-                    // Nothing chosen yet — the affordance to open the picker.
-                    <div className={pageStyles.identityRow}>
-                      <span className={pageStyles.identityRowEmpty}>No member selected</span>
-                      <Button
-                        appearance="primary"
-                        size="small"
-                        icon={<PersonAdd20Regular />}
-                        style={{ marginLeft: 'auto' }}
-                        onClick={openPicker}
-                      >
-                        Select member
-                      </Button>
-                    </div>
-                  )}
-                </Field>
-                <Field
-                  label="Role"
-                  required
-                  hint={catalogQuery.isError ? 'Could not load the role catalog.' : undefined}
-                  validationState={catalogQuery.isError ? 'error' : 'none'}
-                >
-                  <Dropdown
-                    value={displayNameFor(roleDefinition)}
-                    selectedOptions={[roleDefinition]}
-                    onOptionSelect={(_, d) => setRoleDefinition(d.optionValue ?? 'Contributor')}
-                    disabled={catalogQuery.isLoading}
-                    placeholder={catalogQuery.isLoading ? 'Loading roles…' : 'Select a role'}
-                  >
-                    {catalog.map((r) => (
-                      <Option key={r.key} value={r.key} text={r.display_name}>
-                        <div className={pageStyles.roleOption}>
-                          <span>{r.display_name}</span>
-                          <span className={pageStyles.roleOptionDesc}>{r.description}</span>
-                        </div>
-                      </Option>
-                    ))}
-                  </Dropdown>
-                </Field>
-                {inviteMutation.isError && (
-                  <div className={pageStyles.inviteError} role="alert">
-                    {(inviteMutation.error as Error).message}
-                  </div>
-                )}
-              </div>
-            </DialogContent>
-            <DialogActions>
-              <DialogTrigger disableButtonEnhancement>
-                <Button appearance="subtle" disabled={inviteMutation.isPending}>
-                  Cancel
-                </Button>
-              </DialogTrigger>
-              <Button
-                appearance="primary"
-                onClick={() => inviteMutation.mutate()}
-                disabled={!identity.trim() || !roleDefinition || inviteMutation.isPending}
-              >
-                {inviteMutation.isPending ? 'Assigning…' : 'Assign role'}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+  // ── Add-role-assignment dialog ─────────────────────────────────────────────
 
-      {/* Member picker — Azure "Select members" panel. Rendered as a sibling of
-          the dialog (not nested inside it) so its overlay layers above the modal
-          dialog cleanly. It only ever opens from the dialog's "Select member"
-          button, which is itself behind the page's permission gate. */}
-      <OverlayDrawer
-        open={pickerOpen}
-        onOpenChange={(_, d) => setPickerOpen(d.open)}
-        position="end"
-        className={pageStyles.picker}
-        aria-label="Select a member from the directory"
-      >
-        <DrawerHeader>
-          <DrawerHeaderTitle
-            action={
-              <Button
-                appearance="subtle"
-                icon={<Dismiss24Regular />}
-                onClick={() => setPickerOpen(false)}
-                aria-label="Close member picker"
-              />
-            }
-          >
-            Select member
-          </DrawerHeaderTitle>
-        </DrawerHeader>
+  const userHint = pickedSub ? (
+    <>
+      Selected from the directory · <code>{pickedSub}</code>.
+    </>
+  ) : directoryDark ? (
+    <>Enter an email (looked up in the directory) or paste a raw OIDC `sub` — find it on the user&apos;s JWT.</>
+  ) : (
+    'Pick a teammate from the directory.'
+  );
 
-        <DrawerBody className={pageStyles.pickerBody}>
-          <SearchBox
-            value={pickerSearch}
-            onChange={(_, d) => setPickerSearch(d.value)}
-            placeholder="Search by name or email"
-            aria-label="Search the directory"
-          />
+  // Shared look of the selected-identity row and its empty "Select member" row.
+  const identityRowSx = {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 1.5,
+    p: 1,
+    border: 1,
+    borderColor: 'divider',
+    borderRadius: 1,
+    bgcolor: 'background.paper',
+  } as const;
 
-          {/* First load (no placeholder data yet) */}
-          {browseQuery.isLoading && (
-            <div className={pageStyles.pickerStatus}>
-              <Spinner size="small" label="Loading the directory…" />
-            </div>
-          )}
+  const roleInCatalog = catalog.some((r) => r.key === roleDefinition);
 
-          {/* Non-fatal mid-browse failure (e.g. 502). The Drawer stays open and
-              offers retry. */}
-          {browseQuery.isError && !browseQuery.isLoading && (
-            <div className={pageStyles.pickerError} role="alert">
-              <span>Directory temporarily unavailable — try again.</span>
-              <Button size="small" onClick={() => browseQuery.refetch()}>
-                Try again
-              </Button>
-            </div>
-          )}
-
-          {/* Clean empty state */}
-          {!browseQuery.isLoading && !browseQuery.isError && browseUsers.length === 0 && (
-            <div className={pageStyles.pickerStatus}>
-              {pickerFilter
-                ? <span>No members match “{pickerFilter}”.</span>
-                : <span>No members found in the directory.</span>}
-            </div>
-          )}
-
-          {!browseQuery.isError && browseUsers.length > 0 && (
-            <>
-              <div className={pageStyles.pickerCount}>
-                {browseUsers.length} of {browseTotal}
-              </div>
-              <div
-                className={pageStyles.pickerList}
-                role="radiogroup"
-                aria-label="Directory members"
-              >
-                {browseUsers.map((u) => {
-                  const selected = draftUser?.sub === u.sub;
-                  return (
-                    <button
-                      key={u.sub}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      className={`${pageStyles.userRow} ${selected ? pageStyles.userRowSelected : ''}`}
-                      onClick={() => setDraftUser(u)}
-                      onDoubleClick={confirmPicker}
-                    >
-                      <Avatar name={u.display_name ?? u.email} color="colorful" aria-hidden />
-                      <span className={pageStyles.userRowText}>
-                        <span className={pageStyles.userRowName}>{u.display_name ?? u.email}</span>
-                        <span className={pageStyles.userRowEmail}>{u.email}</span>
-                      </span>
-                      {selected && <Checkmark20Filled className={pageStyles.userRowCheck} />}
-                    </button>
-                  );
-                })}
-                {hasMore && (
-                  <Button
-                    className={pageStyles.pickerLoadMore}
-                    appearance="subtle"
-                    size="small"
-                    disabled={browseQuery.isFetching}
-                    onClick={() => setPickerPages((p) => p + 1)}
-                  >
-                    {browseQuery.isFetching ? 'Loading…' : 'Load more'}
+  const inviteDialog = (
+    <Dialog open={inviteOpen} onClose={closeInvite} maxWidth="sm" fullWidth>
+      <DialogTitle>Add role assignment</DialogTitle>
+      <DialogContent>
+        <Stack spacing={3}>
+          {directoryDark ? (
+            // Directory-dark (probe 501): no directory to browse, so the only
+            // path is a plain dual-mode input (email or raw sub).
+            <TextField
+              label="User"
+              labelPlacement="top"
+              required
+              fullWidth
+              value={identity}
+              onChange={(e) => {
+                setIdentity(e.target.value);
+                setPickedSub(null);
+              }}
+              placeholder="01abc123-0000-0000-0000-user000000001"
+              helperText={userHint}
+            />
+          ) : (
+            <FormControl required fullWidth>
+              <FormLabel id={userLabelId}>User</FormLabel>
+              {pickedSub ? (
+                // A directory member is selected — show it as a chip-like row.
+                <Box role="group" aria-labelledby={userLabelId} sx={identityRowSx}>
+                  <NameAvatar name={identity} />
+                  <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
+                    <Typography variant="body2" noWrap sx={{ fontWeight: 600 }}>
+                      {identity}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" noWrap sx={{ fontFamily: 'monospace' }}>
+                      {pickedSub}
+                    </Typography>
+                  </Box>
+                  <Button variant="text" size="small" onClick={openPicker}>
+                    Change
                   </Button>
-                )}
-              </div>
-            </>
+                </Box>
+              ) : (
+                // Nothing chosen yet — the affordance to open the picker.
+                <Box role="group" aria-labelledby={userLabelId} sx={identityRowSx}>
+                  <Typography variant="body2" color="text.secondary">
+                    No member selected
+                  </Typography>
+                  <Button
+                    variant="contained"
+                    size="small"
+                    startIcon={<UserPlus size={16} />}
+                    sx={{ ml: 'auto' }}
+                    onClick={openPicker}
+                  >
+                    Select member
+                  </Button>
+                </Box>
+              )}
+              <FormHelperText>{userHint}</FormHelperText>
+            </FormControl>
           )}
-        </DrawerBody>
 
-        <DrawerFooter className={pageStyles.pickerFooter}>
-          <Button appearance="secondary" onClick={() => setPickerOpen(false)}>
-            Cancel
-          </Button>
-          <Button appearance="primary" disabled={!draftUser} onClick={confirmPicker}>
-            Select
-          </Button>
-        </DrawerFooter>
-      </OverlayDrawer>
-    </div>
+          <TextField
+            select
+            label="Role"
+            labelPlacement="top"
+            required
+            fullWidth
+            value={roleDefinition}
+            onChange={(e) => setRoleDefinition(e.target.value)}
+            disabled={catalogQuery.isLoading}
+            placeholder={catalogQuery.isLoading ? 'Loading roles…' : 'Select a role'}
+            error={catalogQuery.isError}
+            helperText={catalogQuery.isError ? 'Could not load the role catalog.' : undefined}
+            slotProps={{
+              select: {
+                renderValue: (v) => displayNameFor(String(v)),
+                MenuProps: { slotProps: { paper: { sx: { maxWidth: 560 } } } },
+              },
+            }}
+          >
+            {/* The default role is set before the catalog loads (and stays set
+                if it fails to load); a hidden option keeps it a valid value. */}
+            {!roleInCatalog && roleDefinition && (
+              <MenuItem value={roleDefinition} sx={{ display: 'none' }}>
+                {displayNameFor(roleDefinition)}
+              </MenuItem>
+            )}
+            {catalog.map((r) => (
+              <MenuItem key={r.key} value={r.key} sx={{ whiteSpace: 'normal' }}>
+                <Stack spacing={0.25}>
+                  <span>{r.display_name}</span>
+                  <Typography variant="caption" color="text.secondary">
+                    {r.description}
+                  </Typography>
+                </Stack>
+              </MenuItem>
+            ))}
+          </TextField>
+
+          {/* API error surfaced verbatim (the 422 copy is written for end users). */}
+          {inviteMutation.isError && (
+            <Typography variant="body2" color="error" role="alert">
+              {(inviteMutation.error as Error).message}
+            </Typography>
+          )}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button variant="outlined" onClick={closeInvite} disabled={inviteMutation.isPending}>
+          Cancel
+        </Button>
+        <Button
+          variant="contained"
+          onClick={() => inviteMutation.mutate()}
+          disabled={!identity.trim() || !roleDefinition || inviteMutation.isPending}
+        >
+          {inviteMutation.isPending ? 'Assigning…' : 'Assign role'}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+
+  // ── Member picker ──────────────────────────────────────────────────────────
+
+  const pickerStatus = (children: ReactNode) => (
+    <Stack
+      direction="row"
+      spacing={1}
+      sx={{ alignItems: 'center', justifyContent: 'center', p: 4, textAlign: 'center', color: 'text.secondary' }}
+    >
+      {children}
+    </Stack>
+  );
+
+  // Rendered as a sibling of the dialog (not nested inside it) and raised above
+  // it, so it slides in over the open dialog. It only ever opens from the
+  // dialog's "Select member" button, which is itself behind the page's
+  // permission gate.
+  const memberPicker = (
+    <DrawerPanel
+      open={pickerOpen}
+      onClose={() => setPickerOpen(false)}
+      width={420}
+      aria-label="Select a member from the directory"
+      sx={{ zIndex: (theme) => theme.zIndex.modal + 1 }}
+    >
+      <DrawerPanel.Header>
+        <DrawerPanel.Title>Select member</DrawerPanel.Title>
+        <DrawerPanel.Actions>
+          <DrawerPanel.CloseButton label="Close member picker" />
+        </DrawerPanel.Actions>
+      </DrawerPanel.Header>
+
+      {/* The search box stays put; only the list scrolls. */}
+      <DrawerPanel.Body sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, overflowY: 'hidden' }}>
+        <SearchBar
+          fullWidth
+          value={pickerSearch}
+          onChange={(e) => setPickerSearch(e.target.value)}
+          placeholder="Search by name or email"
+          aria-label="Search the directory"
+        />
+
+        {/* First load (no placeholder data yet) */}
+        {browseQuery.isLoading &&
+          pickerStatus(
+            <>
+              <CircularProgress size={20} />
+              <Typography variant="body2">Loading the directory…</Typography>
+            </>,
+          )}
+
+        {/* Non-fatal mid-browse failure (e.g. 502). The panel stays open and
+            offers retry. */}
+        {browseQuery.isError && !browseQuery.isLoading && (
+          <Stack role="alert" spacing={1} sx={{ alignItems: 'center', p: 3, textAlign: 'center' }}>
+            <Typography variant="body2" color="error">
+              Directory temporarily unavailable — try again.
+            </Typography>
+            <Button variant="outlined" size="small" onClick={() => browseQuery.refetch()}>
+              Try again
+            </Button>
+          </Stack>
+        )}
+
+        {/* Clean empty state */}
+        {!browseQuery.isLoading &&
+          !browseQuery.isError &&
+          browseUsers.length === 0 &&
+          pickerStatus(
+            <Typography variant="body2">
+              {pickerFilter ? <>No members match “{pickerFilter}”.</> : 'No members found in the directory.'}
+            </Typography>,
+          )}
+
+        {!browseQuery.isError && browseUsers.length > 0 && (
+          <>
+            <Typography variant="caption" color="text.secondary" sx={{ px: 0.5 }}>
+              {browseUsers.length} of {browseTotal}
+            </Typography>
+            <Box
+              role="radiogroup"
+              aria-label="Directory members"
+              sx={{ display: 'flex', flexDirection: 'column', gap: 0.25, overflowY: 'auto', flex: 1, minHeight: 0 }}
+            >
+              {browseUsers.map((u) => {
+                const selected = draftUser?.sub === u.sub;
+                return (
+                  <ButtonBase
+                    key={u.sub}
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => setDraftUser(u)}
+                    onDoubleClick={confirmPicker}
+                    sx={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'flex-start',
+                      gap: 1.5,
+                      width: '100%',
+                      p: 1,
+                      flexShrink: 0,
+                      textAlign: 'left',
+                      border: 1,
+                      borderColor: selected ? 'primary.main' : 'transparent',
+                      borderRadius: 1,
+                      bgcolor: selected ? 'action.selected' : 'transparent',
+                      '&:hover': { bgcolor: selected ? 'action.selected' : 'action.hover' },
+                      '&.Mui-focusVisible': {
+                        outline: (theme) => `2px solid ${(theme.vars ?? theme).palette.primary.main}`,
+                        outlineOffset: -2,
+                      },
+                    }}
+                  >
+                    <NameAvatar name={u.display_name ?? u.email} />
+                    <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
+                      <Typography variant="body2" noWrap sx={{ fontWeight: 600 }}>
+                        {u.display_name ?? u.email}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" noWrap>
+                        {u.email}
+                      </Typography>
+                    </Box>
+                    {selected && (
+                      <Box component="span" sx={{ display: 'flex', color: 'primary.main', flexShrink: 0 }}>
+                        <Check size={20} />
+                      </Box>
+                    )}
+                  </ButtonBase>
+                );
+              })}
+              {hasMore && (
+                <Button
+                  variant="text"
+                  size="small"
+                  sx={{ alignSelf: 'center', mt: 0.5, flexShrink: 0 }}
+                  disabled={browseQuery.isFetching}
+                  onClick={() => setPickerPages((p) => p + 1)}
+                >
+                  {browseQuery.isFetching ? 'Loading…' : 'Load more'}
+                </Button>
+              )}
+            </Box>
+          </>
+        )}
+      </DrawerPanel.Body>
+
+      <DrawerPanel.Footer>
+        <Button variant="outlined" onClick={() => setPickerOpen(false)}>
+          Cancel
+        </Button>
+        <Button variant="contained" disabled={!draftUser} onClick={confirmPicker}>
+          Select
+        </Button>
+      </DrawerPanel.Footer>
+    </DrawerPanel>
+  );
+
+  // ── Layout ─────────────────────────────────────────────────────────────────
+
+  // Resource detail pages already supply the page frame, the resource's name
+  // and the tab strip, so the tab is a card like the other detail tabs.
+  if (isResource) {
+    return (
+      <Card sx={{ p: 2 }}>
+        <Stack
+          direction="row"
+          spacing={2}
+          useFlexGap
+          sx={{ mb: 2, alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap' }}
+        >
+          <Box>
+            <Typography variant="subtitle1" component="h2" sx={{ fontWeight: 600 }}>
+              {title}
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              {subtitle}
+            </Typography>
+          </Box>
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+            {addButton}
+            {refreshButton}
+          </Stack>
+        </Stack>
+        <Stack spacing={2}>{content}</Stack>
+        {inviteDialog}
+        {memberPicker}
+      </Card>
+    );
+  }
+
+  return (
+    <PageContent>
+      <PageTitle>
+        <PageTitle.Header>{title}</PageTitle.Header>
+        <PageTitle.SubHeader>{subtitle}</PageTitle.SubHeader>
+        <PageTitle.Actions>
+          {refreshButton}
+          {addButton}
+        </PageTitle.Actions>
+      </PageTitle>
+
+      <Stack spacing={3} sx={{ mt: 3 }}>
+        {content}
+      </Stack>
+
+      {inviteDialog}
+      {memberPicker}
+    </PageContent>
   );
 }

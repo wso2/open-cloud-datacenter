@@ -1,19 +1,14 @@
 import {
+  Alert,
   Button,
+  CircularProgress,
   Dialog,
   DialogActions,
-  DialogBody,
   DialogContent,
-  DialogSurface,
   DialogTitle,
-  Field,
-  Input,
-  Spinner,
-  Text,
-  Textarea,
-  makeStyles,
-  tokens,
-} from '@fluentui/react-components';
+  Stack,
+  TextField,
+} from '@wso2/oxygen-ui';
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
@@ -21,7 +16,7 @@ import { useApi } from '../api/useApi';
 
 /**
  * Reusable "register a tenant" dialog. Opened from NoTenantsPage (first-tenant
- * onboarding), the TenantSwitcher dropdown ("+ Create tenant"), and the
+ * onboarding), the header's tenant switcher ("Register tenant"), and the
  * TenantPickerPage. Admin-only — the parent should gate visibility.
  *
  * onCreated: optional callback. When omitted, navigates to the new tenant's
@@ -30,19 +25,6 @@ import { useApi } from '../api/useApi';
  */
 
 const TENANT_ID_RE = /^[a-z][a-z0-9-]{0,30}[a-z0-9]$/;
-
-const useStyles = makeStyles({
-  form: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-    paddingTop: tokens.spacingVerticalS,
-  },
-  error: {
-    color: tokens.colorPaletteRedForeground1,
-    fontSize: tokens.fontSizeBase200,
-  },
-});
 
 interface RegisterTenantDialogProps {
   open: boolean;
@@ -55,7 +37,6 @@ export default function RegisterTenantDialog({
   onOpenChange,
   onCreated,
 }: RegisterTenantDialogProps) {
-  const styles = useStyles();
   const api = useApi();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -113,9 +94,10 @@ export default function RegisterTenantDialog({
 
       if (response.status === 201) {
         const newId = body.id;
-        // Invalidate tenants cache so every consumer (TenantSwitcher, picker,
-        // etc.) refreshes its list. The route navigation below also triggers
-        // a refetch via the route-key change, but invalidating is explicit.
+        // Invalidate tenants cache so every consumer (the header's tenant
+        // switcher, the picker, etc.) refreshes its list. The route navigation
+        // below also triggers a refetch via the route-key change, but
+        // invalidating is explicit.
         await queryClient.invalidateQueries({ queryKey: ['tenants'] });
         onOpenChange(false);
         setTimeout(reset, 150);
@@ -152,70 +134,77 @@ export default function RegisterTenantDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={(_, d) => {
-        if (!submitting) onOpenChange(d.open);
+      onClose={() => {
+        // Escape and backdrop clicks close without resetting the form; Cancel resets it.
+        if (!submitting) onOpenChange(false);
       }}
+      maxWidth="sm"
+      fullWidth
     >
-      <DialogSurface>
-        <DialogBody>
-          <DialogTitle>Register a tenant</DialogTitle>
-          <DialogContent>
-            <div className={styles.form}>
-              <Field
-                label="ID"
-                required
-                hint="Slug: lowercase letters, digits, hyphens. 2–32 chars. Example: cs-team"
-                validationMessage={idError || undefined}
-                validationState={idError ? 'error' : 'none'}
-              >
-                <Input
-                  value={tenantId}
-                  onChange={(_, d) => {
-                    setTenantId(d.value);
-                    if (idError) setIdError(validateId(d.value));
-                  }}
-                  placeholder="cs-team"
-                  disabled={submitting}
-                />
-              </Field>
+      <DialogTitle>Register a tenant</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2.5}>
+          <TextField
+            label="ID"
+            labelPlacement="top"
+            required
+            fullWidth
+            autoFocus
+            value={tenantId}
+            onChange={(e) => {
+              setTenantId(e.target.value);
+              if (idError) setIdError(validateId(e.target.value));
+            }}
+            placeholder="cs-team"
+            disabled={submitting}
+            error={Boolean(idError)}
+            helperText={
+              idError || 'Slug: lowercase letters, digits, hyphens. 2–32 chars. Example: cs-team'
+            }
+          />
 
-              <Field label="Name" hint="Display name. Defaults to id when blank.">
-                <Input
-                  value={tenantName}
-                  onChange={(_, d) => setTenantName(d.value)}
-                  placeholder="Customer Success"
-                  disabled={submitting}
-                />
-              </Field>
+          <TextField
+            label="Name"
+            labelPlacement="top"
+            optional
+            fullWidth
+            value={tenantName}
+            onChange={(e) => setTenantName(e.target.value)}
+            placeholder="Customer Success"
+            disabled={submitting}
+            helperText="Display name. Defaults to id when blank."
+          />
 
-              <Field label="Description" hint="Optional. Free text.">
-                <Textarea
-                  value={tenantDesc}
-                  onChange={(_, d) => setTenantDesc(d.value)}
-                  placeholder="SRE-managed support tenant"
-                  disabled={submitting}
-                  rows={3}
-                />
-              </Field>
+          <TextField
+            label="Description"
+            labelPlacement="top"
+            optional
+            fullWidth
+            multiline
+            rows={3}
+            value={tenantDesc}
+            onChange={(e) => setTenantDesc(e.target.value)}
+            placeholder="SRE-managed support tenant"
+            disabled={submitting}
+            helperText="Free text."
+          />
 
-              {submitError && <Text className={styles.error}>{submitError}</Text>}
-            </div>
-          </DialogContent>
-          <DialogActions>
-            <Button appearance="subtle" disabled={submitting} onClick={close}>
-              Cancel
-            </Button>
-            <Button
-              appearance="primary"
-              onClick={() => void handleRegister()}
-              disabled={submitting || !tenantId.trim()}
-              icon={submitting ? <Spinner size="tiny" /> : undefined}
-            >
-              {submitting ? 'Registering…' : 'Register'}
-            </Button>
-          </DialogActions>
-        </DialogBody>
-      </DialogSurface>
+          {submitError && <Alert severity="error">{submitError}</Alert>}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button variant="outlined" disabled={submitting} onClick={close}>
+          Cancel
+        </Button>
+        <Button
+          variant="contained"
+          onClick={() => void handleRegister()}
+          disabled={submitting || !tenantId.trim()}
+          startIcon={submitting ? <CircularProgress size={16} color="inherit" /> : undefined}
+        >
+          {submitting ? 'Registering…' : 'Register'}
+        </Button>
+      </DialogActions>
     </Dialog>
   );
 }

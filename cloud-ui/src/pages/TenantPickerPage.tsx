@@ -1,108 +1,88 @@
 import {
-  Body1,
+  Avatar,
+  Box,
   Card,
-  Spinner,
-  Subtitle2,
-  Title2,
-  makeStyles,
-  shorthands,
-  tokens,
-} from '@fluentui/react-components';
-import { Add24Regular, Building24Regular, ChevronRight24Regular } from '@fluentui/react-icons';
+  CardActionArea,
+  PageContent,
+  PageTitle,
+  Paper,
+  Stack,
+  Typography,
+} from '@wso2/oxygen-ui';
+import { Building2, ChevronRight, Plus } from '@wso2/oxygen-ui-icons-react';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useApi } from '../api/useApi';
 import { useAuth } from '../auth/useAuth';
+import { ErrorState, LoadingState } from '../components/list/PageStates';
 import RegisterTenantDialog from '../components/RegisterTenantDialog';
 
-const useStyles = makeStyles({
-  root: {
-    minHeight: '100vh',
-    backgroundColor: tokens.colorNeutralBackground2,
-    padding: tokens.spacingHorizontalXXL,
-  },
-  inner: {
-    maxWidth: '720px',
-    margin: '0 auto',
-    paddingTop: tokens.spacingVerticalXXXL,
-  },
-  header: {
-    marginBottom: tokens.spacingVerticalXL,
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalS,
-  },
-  headerSubtitle: {
-    color: tokens.colorNeutralForeground3,
-    fontWeight: 400,
-  },
-  list: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalS,
-  },
-  tenantCard: {
-    cursor: 'pointer',
-    padding: tokens.spacingHorizontalL,
-    transition: 'background-color 0.1s',
-    ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover },
-  },
-  tenantRow: {
-    display: 'grid',
-    gridTemplateColumns: 'auto 1fr auto',
-    alignItems: 'center',
-    gap: tokens.spacingHorizontalM,
-  },
-  iconWrap: {
-    width: '36px',
-    height: '36px',
-    borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: tokens.colorBrandBackground2,
-    color: tokens.colorBrandForeground1,
-    display: 'grid',
-    placeItems: 'center',
-  },
-  tenantTextStack: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalXXS,
-    minWidth: 0,
-  },
-  tenantName: { fontWeight: 600 },
-  rolesRow: {
-    color: tokens.colorNeutralForeground3,
-    fontSize: tokens.fontSizeBase200,
-  },
-  empty: {
-    padding: tokens.spacingHorizontalXXL,
-    textAlign: 'center',
-    color: tokens.colorNeutralForeground3,
-  },
-  createCard: {
-    cursor: 'pointer',
-    padding: tokens.spacingHorizontalL,
-    ...shorthands.borderStyle('dashed'),
-    transition: 'background-color 0.1s',
-    ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover },
-  },
-  createIconWrap: {
-    width: '36px',
-    height: '36px',
-    borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: tokens.colorBrandBackground2,
-    color: tokens.colorBrandForeground1,
-    display: 'grid',
-    placeItems: 'center',
-  },
-  createLabel: {
-    fontWeight: 600,
-    color: tokens.colorBrandForeground1,
-  },
-});
+/**
+ * One clickable row in the picker: icon, a title with up to a few muted lines
+ * under it, and a chevron. `create` draws the dashed "create new" variant.
+ */
+function PickerCard({
+  icon,
+  title,
+  lines,
+  onClick,
+  create = false,
+}: {
+  icon: ReactNode;
+  title: string;
+  lines: ReactNode[];
+  onClick: () => void;
+  create?: boolean;
+}) {
+  return (
+    <Card variant="outlined" sx={create ? { borderStyle: 'dashed' } : undefined}>
+      <CardActionArea onClick={onClick} sx={{ p: 2 }}>
+        <Box
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: 'auto 1fr auto',
+            alignItems: 'center',
+            gap: 1.5,
+          }}
+        >
+          <Avatar variant="light" color="primary" aria-hidden sx={{ width: 36, height: 36 }}>
+            {icon}
+          </Avatar>
+          <Stack spacing={0.25} sx={{ minWidth: 0 }}>
+            <Typography
+              variant="body1"
+              sx={{ fontWeight: 600, color: create ? 'primary.main' : undefined }}
+            >
+              {title}
+            </Typography>
+            {lines.map((line, i) => (
+              <Typography key={i} variant="body2" color="text.secondary">
+                {line}
+              </Typography>
+            ))}
+          </Stack>
+          <Box sx={{ display: 'flex', color: 'text.secondary' }}>
+            <ChevronRight size={20} />
+          </Box>
+        </Box>
+      </CardActionArea>
+    </Card>
+  );
+}
+
+/** A centred, muted message in an outlined panel. */
+function Notice({ children }: { children: ReactNode }) {
+  return (
+    <Paper variant="outlined">
+      <Typography variant="body1" color="text.secondary" sx={{ p: 4, textAlign: 'center' }}>
+        {children}
+      </Typography>
+    </Paper>
+  );
+}
 
 export default function TenantPickerPage() {
-  const styles = useStyles();
   const navigate = useNavigate();
   const api = useApi();
   const { user } = useAuth();
@@ -121,89 +101,57 @@ export default function TenantPickerPage() {
   });
 
   return (
-    <div className={styles.root}>
-      <div className={styles.inner}>
-        <div className={styles.header}>
-          <Title2>Select a tenant</Title2>
-          <Subtitle2 className={styles.headerSubtitle}>
+    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
+      <PageContent maxWidth={720}>
+        <PageTitle>
+          <PageTitle.Header>Select a tenant</PageTitle.Header>
+          <PageTitle.SubHeader>
             Choose the tenant you want to work in. Switch any time from the top bar.
-          </Subtitle2>
-        </div>
+          </PageTitle.SubHeader>
+        </PageTitle>
 
-        {!isAuthenticated && (
-          <Card>
-            <div className={styles.empty}>
-              <Body1>Not signed in. Go to /login to sign in first.</Body1>
-            </div>
-          </Card>
-        )}
+        <Box sx={{ mt: 3 }}>
+          {!isAuthenticated && <Notice>Not signed in. Go to /login to sign in first.</Notice>}
 
-        {isAuthenticated && tenantsQuery.isLoading && (
-          <Card>
-            <div className={styles.empty}>
-              <Spinner label="Loading tenants…" />
-            </div>
-          </Card>
-        )}
+          {isAuthenticated && tenantsQuery.isLoading && <LoadingState label="Loading tenants…" />}
 
-        {isAuthenticated && tenantsQuery.isError && (
-          <Card>
-            <div className={styles.empty}>
-              <Body1 style={{ color: tokens.colorPaletteRedForeground1 }}>
-                Failed to load tenants: {(tenantsQuery.error as Error).message}
-              </Body1>
-            </div>
-          </Card>
-        )}
+          {isAuthenticated && tenantsQuery.isError && (
+            <ErrorState
+              message={`Failed to load tenants: ${(tenantsQuery.error as Error).message}`}
+            />
+          )}
 
-        {isAuthenticated && tenantsQuery.data && tenantsQuery.data.length === 0 && !isAdmin && (
-          <Card>
-            <div className={styles.empty}>
-              <Body1>You don't have access to any tenants yet. Ask an owner to invite you.</Body1>
-            </div>
-          </Card>
-        )}
+          {isAuthenticated && tenantsQuery.data && tenantsQuery.data.length === 0 && !isAdmin && (
+            <Notice>You don't have access to any tenants yet. Ask an owner to invite you.</Notice>
+          )}
 
-        {isAuthenticated && tenantsQuery.data && (tenantsQuery.data.length > 0 || isAdmin) && (
-          <div className={styles.list}>
-            {tenantsQuery.data.map((t) => (
-              <Card
-                key={t.id}
-                className={styles.tenantCard}
-                onClick={() => navigate(`/tenants/${t.id}`)}
-              >
-                <div className={styles.tenantRow}>
-                  <div className={styles.iconWrap}>
-                    <Building24Regular />
-                  </div>
-                  <div className={styles.tenantTextStack}>
-                    <Body1 className={styles.tenantName}>{t.name}</Body1>
-                    <Body1 className={styles.rolesRow}>{t.roles.join(', ')}</Body1>
-                  </div>
-                  <ChevronRight24Regular style={{ color: tokens.colorNeutralForeground3 }} />
-                </div>
-              </Card>
-            ))}
+          {isAuthenticated && tenantsQuery.data && (tenantsQuery.data.length > 0 || isAdmin) && (
+            <Stack spacing={1}>
+              {tenantsQuery.data.map((t) => (
+                <PickerCard
+                  key={t.id}
+                  icon={<Building2 size={20} />}
+                  title={t.name}
+                  lines={[t.roles.join(', ')]}
+                  onClick={() => navigate(`/tenants/${t.id}`)}
+                />
+              ))}
 
-            {isAdmin && (
-              <Card className={styles.createCard} onClick={() => setDialogOpen(true)}>
-                <div className={styles.tenantRow}>
-                  <div className={styles.createIconWrap}>
-                    <Add24Regular />
-                  </div>
-                  <div className={styles.tenantTextStack}>
-                    <Body1 className={styles.createLabel}>Create new tenant</Body1>
-                    <Body1 className={styles.rolesRow}>Register a tenant and invite members afterwards</Body1>
-                  </div>
-                  <ChevronRight24Regular style={{ color: tokens.colorNeutralForeground3 }} />
-                </div>
-              </Card>
-            )}
-          </div>
-        )}
-      </div>
+              {isAdmin && (
+                <PickerCard
+                  create
+                  icon={<Plus size={20} />}
+                  title="Create new tenant"
+                  lines={['Register a tenant and invite members afterwards']}
+                  onClick={() => setDialogOpen(true)}
+                />
+              )}
+            </Stack>
+          )}
+        </Box>
+      </PageContent>
 
       <RegisterTenantDialog open={dialogOpen} onOpenChange={setDialogOpen} />
-    </div>
+    </Box>
   );
 }
