@@ -370,7 +370,7 @@ export default function DashboardPage() {
                 <Card key={kind.key} variant="outlined" sx={{ height: '100%' }}>
                   <CardActionArea
                     onClick={() => navigate(`../${routeFor(kind)}`)}
-                    aria-label={`${kind.label}: ${items.length}`}
+                    aria-label={`${kind.label}: ${q.isLoading ? 'loading' : q.isError ? 'unavailable' : items.length}`}
                     sx={{
                       height: '100%',
                       display: 'flex',

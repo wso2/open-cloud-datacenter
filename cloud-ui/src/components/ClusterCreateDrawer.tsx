@@ -39,6 +39,7 @@ import {
   workerPoolFormIsValid,
   type WorkerPoolFormValue,
 } from './workerPool/workerPoolTypes';
+import { useRadioGroupKeys } from './form/useRadioGroupKeys';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -166,6 +167,7 @@ export default function ClusterCreateDrawer({
   const [name, setName] = useState('');
   const [sysSize, setSysSize] = useState<Size>('large');
   const [sysCount, setSysCount] = useState<SystemCount>(3);
+  const sysCountRadio = useRadioGroupKeys(SYSTEM_COUNTS.map((c) => c.value), sysCount, setSysCount);
   const [sysDiskOverride, setSysDiskOverride] = useState(false);
   const [sysDiskGb, setSysDiskGb] = useState(80);
   const [workerPools, setWorkerPools] = useState<WorkerPoolEntry[]>([]);
@@ -594,7 +596,7 @@ export default function ClusterCreateDrawer({
                 aria-labelledby="cluster-system-count"
                 sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 1.5 }}
               >
-                {SYSTEM_COUNTS.map((c) => {
+                {SYSTEM_COUNTS.map((c, i) => {
                   const selected = sysCount === c.value;
                   return (
                     <Card
@@ -606,8 +608,7 @@ export default function ClusterCreateDrawer({
                       }}
                     >
                       <CardActionArea
-                        role="radio"
-                        aria-checked={selected}
+                        {...sysCountRadio(i)}
                         onClick={() => setSysCount(c.value)}
                         sx={{ p: 1.5, height: '100%', textAlign: 'center' }}
                       >

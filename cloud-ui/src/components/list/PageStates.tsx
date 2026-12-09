@@ -5,7 +5,7 @@ export function LoadingState({ label }: { label: string }) {
   return (
     <Paper variant="outlined">
       <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', justifyContent: 'center', py: 6 }}>
-        <CircularProgress size={20} />
+        <CircularProgress size={20} aria-label={label} />
         <Typography variant="body2" color="text.secondary">
           {label}
         </Typography>

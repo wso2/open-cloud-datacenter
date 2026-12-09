@@ -35,6 +35,7 @@ import {
   type PoolSize,
   type WorkerPoolFormValue,
 } from './workerPoolTypes';
+import { useRadioGroupKeys } from '../form/useRadioGroupKeys';
 
 interface SizeCardGridProps {
   /** Field label shown above the grid; the field is always required. */
@@ -48,6 +49,7 @@ interface SizeCardGridProps {
 /** The node size picker: one selectable card per size profile, two per row. */
 export function SizeCardGrid({ label, info, value, onChange }: SizeCardGridProps) {
   const labelId = useId();
+  const radio = useRadioGroupKeys(SIZES.map((s) => s.id), value, onChange);
   return (
     <Box>
       <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', mb: 1 }}>
@@ -65,7 +67,7 @@ export function SizeCardGrid({ label, info, value, onChange }: SizeCardGridProps
         aria-labelledby={labelId}
         sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}
       >
-        {SIZES.map((s) => {
+        {SIZES.map((s, i) => {
           const selected = value === s.id;
           return (
             <Card
@@ -77,8 +79,7 @@ export function SizeCardGrid({ label, info, value, onChange }: SizeCardGridProps
               }}
             >
               <CardActionArea
-                role="radio"
-                aria-checked={selected}
+                {...radio(i)}
                 onClick={() => onChange(s.id)}
                 sx={{ p: 2 }}
               >

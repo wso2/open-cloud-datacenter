@@ -29,6 +29,7 @@ import { PermissionTooltip } from './PermissionTooltip';
 import { SelectField } from './form/SelectField';
 import { CreateNewLink } from './form/CreateNewLink';
 import { useToast } from './toast/useToast';
+import { useRadioGroupKeys } from './form/useRadioGroupKeys';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -114,6 +115,7 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
 
   const [name, setName] = useState('');
   const [size, setSize] = useState<Size>('medium');
+  const sizeRadio = useRadioGroupKeys(SIZES.map((s) => s.id), size, setSize);
   const [diskGb, setDiskGb] = useState(40);
   const [imageId, setImageId] = useState<string>('');
   const [networkMode, setNetworkMode] = useState<'vpc' | 'legacy'>('vpc');
@@ -373,7 +375,7 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
                 aria-label="VM size"
                 sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}
               >
-                {SIZES.map((s) => {
+                {SIZES.map((s, i) => {
                   const selected = size === s.id;
                   return (
                     <Card
@@ -385,8 +387,7 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
                       }}
                     >
                       <CardActionArea
-                        role="radio"
-                        aria-checked={selected}
+                        {...sizeRadio(i)}
                         onClick={() => setSize(s.id)}
                         sx={{ p: 2 }}
                       >

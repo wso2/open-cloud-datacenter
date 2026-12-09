@@ -40,6 +40,7 @@ import { RowActions } from '../components/list/RowActions';
 import { PermissionTooltip } from '../components/PermissionTooltip';
 import { useToast } from '../components/toast/useToast';
 import { fmtDate } from '../lib/date';
+import { useRadioGroupKeys } from '../components/form/useRadioGroupKeys';
 
 /** Action that gates managing access at this scope (inviting/removing). */
 const ACTION_ROLE_WRITE = 'authorization/roleAssignments/write';
@@ -312,6 +313,7 @@ export default function MembersPage({ resourceBase, scopeLabel }: MembersPagePro
     },
   });
   const browseUsers = browseQuery.data?.users ?? [];
+  const userRadio = useRadioGroupKeys(browseUsers, draftUser, setDraftUser, (a, b) => a.sub === b.sub);
   const browseTotal = browseQuery.data?.total ?? 0;
   const hasMore = browseUsers.length < browseTotal;
 
@@ -838,7 +840,7 @@ export default function MembersPage({ resourceBase, scopeLabel }: MembersPagePro
           value={pickerSearch}
           onChange={(e) => setPickerSearch(e.target.value)}
           placeholder="Search by name or email"
-          aria-label="Search the directory"
+          slotProps={{ htmlInput: { 'aria-label': 'Search the directory' } }}
         />
 
         {/* First load (no placeholder data yet) */}
@@ -883,13 +885,12 @@ export default function MembersPage({ resourceBase, scopeLabel }: MembersPagePro
               aria-label="Directory members"
               sx={{ display: 'flex', flexDirection: 'column', gap: 0.25, overflowY: 'auto', flex: 1, minHeight: 0 }}
             >
-              {browseUsers.map((u) => {
+              {browseUsers.map((u, i) => {
                 const selected = draftUser?.sub === u.sub;
                 return (
                   <ButtonBase
                     key={u.sub}
-                    role="radio"
-                    aria-checked={selected}
+                    {...userRadio(i)}
                     onClick={() => setDraftUser(u)}
                     onDoubleClick={confirmPicker}
                     sx={{
