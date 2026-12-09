@@ -1,86 +1,30 @@
 import {
-  Body1,
-  Breadcrumb,
-  BreadcrumbButton,
-  BreadcrumbDivider,
-  BreadcrumbItem,
+  Alert,
+  AlertTitle,
+  Box,
   Button,
-  Card,
-  Spinner,
-  Subtitle1,
+  PageContent,
+  PageTitle,
+  Stack,
   Tab,
-  TabList,
-  Title2,
-  Toast,
-  ToastTitle,
-  Toaster,
-  Tooltip,
-  makeStyles,
-  shorthands,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import {
-  ArrowClockwise20Regular,
-  Delete20Regular,
-} from '@fluentui/react-icons';
+  Tabs,
+  Typography,
+} from '@wso2/oxygen-ui';
+import { RefreshCw, Trash2 } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import { useApi } from '../api/useApi';
 import { detailErrorMessage } from '../lib/apiError';
+import { fmtDate } from '../lib/date';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { useConfirmDialog } from '../components/useConfirmDialog';
+import { ErrorState, LoadingState } from '../components/list/PageStates';
+import { PropertyGrid } from '../components/detail/PropertyGrid';
 import PeeringsTab from '../components/PeeringsTab';
 import StatusPill from '../components/StatusPill';
 import SubnetsTab from '../components/SubnetsTab';
-
-const useStyles = makeStyles({
-  root: {
-    padding: tokens.spacingHorizontalXXL,
-    maxWidth: '1400px',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-  },
-  header: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS },
-  titleRow: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalM },
-  subRow: { color: tokens.colorNeutralForeground3 },
-  cmdBar: {
-    display: 'flex',
-    gap: tokens.spacingHorizontalS,
-    paddingTop: tokens.spacingVerticalS,
-    paddingBottom: tokens.spacingVerticalS,
-    ...shorthands.borderTop('1px', 'solid', tokens.colorNeutralStroke2),
-    ...shorthands.borderBottom('1px', 'solid', tokens.colorNeutralStroke2),
-  },
-  cmdSpacer: { flex: 1 },
-  card: { padding: tokens.spacingHorizontalXXL },
-  cardHeader: {
-    fontWeight: tokens.fontWeightSemibold,
-    marginBottom: tokens.spacingVerticalM,
-  },
-  kvList: {
-    display: 'grid',
-    gridTemplateColumns: '180px 1fr',
-    rowGap: tokens.spacingVerticalS,
-    columnGap: tokens.spacingHorizontalL,
-    margin: 0,
-  },
-  kvKey: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 },
-  kvValue: { fontSize: tokens.fontSizeBase200 },
-  mono: { fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase200 },
-  noteCard: {
-    padding: tokens.spacingHorizontalL,
-    backgroundColor: tokens.colorNeutralBackground2,
-    color: tokens.colorNeutralForeground3,
-    fontSize: tokens.fontSizeBase200,
-    border: `1px dashed ${tokens.colorNeutralStroke2}`,
-    borderRadius: tokens.borderRadiusMedium,
-  },
-  notFound: { padding: tokens.spacingHorizontalXXXL, textAlign: 'center' },
-});
+import { useToast } from '../components/toast/useToast';
 
 interface VNet {
   id: string;
@@ -97,24 +41,18 @@ interface VNet {
   updated_at: string;
 }
 
-function fmtDate(iso: string): string {
-  const d = new Date(iso);
-  return isNaN(d.getTime()) ? iso : d.toLocaleString();
-}
+type VNetTab = 'overview' | 'subnets' | 'peerings' | 'route-tables';
 
 export default function VNetDetailPage() {
-  const styles = useStyles();
   const api = useApi();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId, vnetId } = useParams<{ tenantId: string; vnetId: string }>();
   const { projectId } = useActiveProject();
   const confirmDialog = useConfirmDialog();
-  const [tab, setTab] = useState<'overview' | 'subnets' | 'peerings' | 'route-tables'>(
-    'overview'
-  );
+  const [tab, setTab] = useState<VNetTab>('overview');
+  const listPath = `/tenants/${tenantId}/projects/${projectId}/vnets`;
 
   const vnetQuery = useQuery({
     queryKey: ['vnet', tenantId, vnetId],
@@ -140,13 +78,11 @@ export default function VNetDetailPage() {
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
     },
     onSuccess: () => {
-      dispatchToast(<Toast><ToastTitle>VNet delete requested</ToastTitle></Toast>, { intent: 'success' });
+      toast.success('VNet delete requested');
       queryClient.invalidateQueries({ queryKey: ['vnets'] });
-      navigate(`/tenants/${tenantId}/projects/${projectId}/vnets`);
+      navigate(listPath);
     },
-    onError: (e: Error) => {
-      dispatchToast(<Toast><ToastTitle>Delete failed: {e.message}</ToastTitle></Toast>, { intent: 'error' });
-    },
+    onError: (e: Error) => toast.error(`Delete failed: ${e.message}`),
   });
 
   const onDelete = async () => {
@@ -161,171 +97,128 @@ export default function VNetDetailPage() {
     deleteMutation.mutate();
   };
 
-  if (!vnetId) return <div className={styles.root}>No VNet ID in URL</div>;
+  const backButton = (
+    <PageTitle.BackButton component={<RouterLink to={listPath} />}>Back to VNets</PageTitle.BackButton>
+  );
+
+  if (!vnetId) {
+    return (
+      <PageContent>
+        <ErrorState message="No VNet ID in URL" />
+      </PageContent>
+    );
+  }
 
   if (vnetQuery.isLoading) {
     return (
-      <div className={styles.root}>
-        <Card>
-          <div style={{ padding: tokens.spacingHorizontalXXL, textAlign: 'center' }}>
-            <Spinner label="Loading VNet…" />
-          </div>
-        </Card>
-      </div>
+      <PageContent>
+        <LoadingState label="Loading VNet…" />
+      </PageContent>
     );
   }
 
-  if (vnetQuery.isError) {
+  if (vnetQuery.isError || !vnetQuery.data) {
     return (
-      <div className={styles.root}>
-        <Card>
-          <div className={styles.notFound}>
-            <Subtitle1>VNet not found</Subtitle1>
-            <Body1
-              style={{ color: tokens.colorNeutralForeground3, marginTop: tokens.spacingVerticalS }}
-            >
-              {detailErrorMessage(vnetQuery.error, 'VNet')}
-            </Body1>
-            <Button
-              appearance="primary"
-              style={{ marginTop: tokens.spacingVerticalL }}
-              onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/vnets`)}
-            >
-              Back to VNets
-            </Button>
-          </div>
-        </Card>
-      </div>
+      <PageContent>
+        <PageTitle>
+          {backButton}
+          <PageTitle.Header>VNet</PageTitle.Header>
+        </PageTitle>
+        <Alert severity="error">
+          <AlertTitle>VNet not found</AlertTitle>
+          {detailErrorMessage(vnetQuery.error, 'VNet')}
+        </Alert>
+      </PageContent>
     );
   }
 
-  const v = vnetQuery.data!;
+  const v = vnetQuery.data;
 
   return (
-    <div className={styles.root}>
-      <Toaster toasterId={toasterId} />
-
-      <Breadcrumb>
-        <BreadcrumbItem>
-          <BreadcrumbButton onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/vnets`)}>
-            VNets
-          </BreadcrumbButton>
-        </BreadcrumbItem>
-        <BreadcrumbDivider />
-        <BreadcrumbItem>
-          <BreadcrumbButton current>{v.name}</BreadcrumbButton>
-        </BreadcrumbItem>
-      </Breadcrumb>
-
-      <div className={styles.header}>
-        <div className={styles.titleRow}>
-          <Title2>{v.name}</Title2>
+    <PageContent>
+      <PageTitle>
+        {backButton}
+        <PageTitle.Header>{v.name}</PageTitle.Header>
+        <PageTitle.SubHeader>
           <StatusPill status={v.status} />
-        </div>
-        <div className={styles.subRow}>
-          <span className={styles.mono}>{v.id}</span>
-          {' · created '}
-          {fmtDate(v.created_at)}
-        </div>
-      </div>
-
-      <div className={styles.cmdBar}>
-        <Tooltip content="Refetch VNet" relationship="label">
+        </PageTitle.SubHeader>
+        <PageTitle.Actions>
           <Button
-            appearance="subtle"
-            icon={<ArrowClockwise20Regular />}
+            variant="outlined"
+            startIcon={<RefreshCw size={18} />}
             onClick={() => vnetQuery.refetch()}
             disabled={vnetQuery.isFetching}
           >
             Refresh
           </Button>
-        </Tooltip>
-        <div className={styles.cmdSpacer} />
-        <Button
-          appearance="subtle"
-          icon={<Delete20Regular />}
-          onClick={onDelete}
-          disabled={deleteMutation.isPending || v.status === 'DELETING'}
-          style={{ color: tokens.colorPaletteRedForeground1 }}
-        >
-          {v.status === 'DELETING' ? 'Deleting…' : 'Delete'}
-        </Button>
-      </div>
+          <Button
+            variant="outlined"
+            color="error"
+            startIcon={<Trash2 size={18} />}
+            onClick={onDelete}
+            disabled={deleteMutation.isPending || v.status === 'DELETING'}
+          >
+            {v.status === 'DELETING' ? 'Deleting…' : 'Delete'}
+          </Button>
+        </PageTitle.Actions>
+      </PageTitle>
 
-      <TabList selectedValue={tab} onTabSelect={(_, d) => setTab(d.value as typeof tab)}>
-        <Tab value="overview">Overview</Tab>
-        <Tab value="subnets">Subnets</Tab>
-        <Tab value="peerings">Peerings</Tab>
-        <Tab value="route-tables">Route tables</Tab>
-      </TabList>
+      <Stack spacing={3}>
+        <Tabs value={tab} onChange={(_e, value: VNetTab) => setTab(value)} variant="scrollable">
+          <Tab value="overview" label="Overview" />
+          <Tab value="subnets" label="Subnets" />
+          <Tab value="peerings" label="Peerings" />
+          <Tab value="route-tables" label="Route tables" />
+        </Tabs>
 
-      {tab === 'overview' && (
-        <Card className={styles.card}>
-          <div className={styles.cardHeader}>General</div>
-          <dl className={styles.kvList}>
-            <dt className={styles.kvKey}>Resource ID</dt>
-            <dd className={`${styles.kvValue} ${styles.mono}`}>{v.id}</dd>
-            <dt className={styles.kvKey}>Tenant</dt>
-            <dd className={styles.kvValue}>{v.tenant_id}</dd>
-            <dt className={styles.kvKey}>Status</dt>
-            <dd className={styles.kvValue}><StatusPill status={v.status} /></dd>
-            <dt className={styles.kvKey}>Region</dt>
-            <dd className={styles.kvValue}>{v.region}</dd>
-            {v.zone && (
-              <>
-                <dt className={styles.kvKey}>Zone</dt>
-                <dd className={styles.kvValue}>{v.zone}</dd>
-              </>
-            )}
-            <dt className={styles.kvKey}>Address space</dt>
-            <dd className={`${styles.kvValue} ${styles.mono}`}>
-              {v.address_space.map((c, i) => (
-                <span key={i} style={{ display: 'block' }}>{c}</span>
-              ))}
-            </dd>
-            {v.description && (
-              <>
-                <dt className={styles.kvKey}>Description</dt>
-                <dd className={styles.kvValue}>{v.description}</dd>
-              </>
-            )}
-            <dt className={styles.kvKey}>Created</dt>
-            <dd className={styles.kvValue}>{fmtDate(v.created_at)}</dd>
-            {v.message && (
-              <>
-                <dt className={styles.kvKey}>Message</dt>
-                <dd className={styles.kvValue}>{v.message}</dd>
-              </>
-            )}
-          </dl>
-        </Card>
-      )}
+        {tab === 'overview' && (
+          <PropertyGrid
+            items={[
+              { label: 'Resource ID', value: v.id, mono: true },
+              { label: 'Tenant', value: v.tenant_id },
+              { label: 'Status', value: <StatusPill status={v.status} /> },
+              { label: 'Region', value: v.region },
+              v.zone && { label: 'Zone', value: v.zone },
+              {
+                label: 'Address space',
+                mono: true,
+                value: v.address_space.map((c, i) => (
+                  <Box component="span" key={i} sx={{ display: 'block' }}>
+                    {c}
+                  </Box>
+                )),
+              },
+              v.description && { label: 'Description', value: v.description },
+              { label: 'Created', value: fmtDate(v.created_at) },
+              v.message && { label: 'Message', value: v.message },
+            ]}
+          />
+        )}
 
-      {tab === 'subnets' && (
-        <Card className={styles.card}>
-          <div className={styles.cardHeader}>Subnets</div>
-          <SubnetsTab vnetId={v.id} vnetAddressSpace={v.address_space} />
-        </Card>
-      )}
+        {tab === 'subnets' && <SubnetsTab vnetId={v.id} vnetAddressSpace={v.address_space} />}
 
-      {tab === 'peerings' && (
-        <Card className={styles.card}>
-          <div className={styles.cardHeader}>Peerings</div>
-          <PeeringsTab vnetId={v.id} tenantId={tenantId!} projectId={projectId!} />
-        </Card>
-      )}
+        {tab === 'peerings' && <PeeringsTab vnetId={v.id} tenantId={tenantId!} projectId={projectId!} />}
 
-      {tab === 'route-tables' && (
-        <Card className={styles.card}>
-          <div className={styles.cardHeader}>Route tables</div>
-          <div className={styles.noteCard}>
-            Route tables become available once the platform exposes a managed
-            VPN gateway / bastion to route traffic through (tracked as F10 in
-            FOLLOWUPS.md). Today, all subnets in a VNet share the default
-            VPC-wide routing — there&apos;s nothing meaningful to route to yet.
-          </div>
-        </Card>
-      )}
-    </div>
+        {tab === 'route-tables' && (
+          <Box
+            sx={{
+              p: 3,
+              border: 1,
+              borderStyle: 'dashed',
+              borderColor: 'divider',
+              borderRadius: 1,
+              bgcolor: 'action.hover',
+              color: 'text.secondary',
+            }}
+          >
+            <Typography variant="body2">
+              Route tables become available once the platform offers a managed VPN gateway or bastion to
+              route traffic through. Today, all subnets in a VNet share the default VPC-wide routing, so
+              there is nothing to route to yet.
+            </Typography>
+          </Box>
+        )}
+      </Stack>
+    </PageContent>
   );
 }

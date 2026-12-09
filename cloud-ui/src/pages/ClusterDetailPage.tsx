@@ -1,131 +1,45 @@
 import {
-  Body1,
-  Body2,
-  Breadcrumb,
-  BreadcrumbButton,
-  BreadcrumbDivider,
-  BreadcrumbItem,
+  Alert,
+  AlertTitle,
+  Box,
   Button,
   Card,
-  Spinner,
-  Subtitle1,
+  CardContent,
+  CodeBlock,
+  PageContent,
+  PageTitle,
+  Stack,
   Tab,
-  TabList,
-  Title2,
-  Toast,
-  ToastTitle,
-  Toaster,
+  Tabs,
   Tooltip,
-  makeStyles,
-  shorthands,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import {
-  ArrowClockwise20Regular,
-  ArrowDownload20Regular,
-  Copy20Regular,
-  Delete20Regular,
-} from '@fluentui/react-icons';
+  Typography,
+} from '@wso2/oxygen-ui';
+import { Copy, Download, RefreshCw, Trash2 } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import { useApi } from '../api/useApi';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { useConfirmDialog } from '../components/useConfirmDialog';
 import NodePoolsTab from '../components/NodePoolsTab';
 import StatusPill from '../components/StatusPill';
+import { LoadingState } from '../components/list/PageStates';
+import { PropertyGrid } from '../components/detail/PropertyGrid';
+import { useToast } from '../components/toast/useToast';
 import { fmtDate } from '../lib/date';
 import { detailErrorMessage } from '../lib/apiError';
 import MembersPage from './MembersPage';
 
-const useStyles = makeStyles({
-  root: {
-    padding: tokens.spacingHorizontalXXL,
-    maxWidth: '1400px',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-  },
-  header: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS },
-  titleRow: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalM },
-  subRow: { color: tokens.colorNeutralForeground3 },
-  cmdBar: {
-    display: 'flex',
-    gap: tokens.spacingHorizontalS,
-    paddingTop: tokens.spacingVerticalS,
-    paddingBottom: tokens.spacingVerticalS,
-    ...shorthands.borderTop('1px', 'solid', tokens.colorNeutralStroke2),
-    ...shorthands.borderBottom('1px', 'solid', tokens.colorNeutralStroke2),
-  },
-  cmdSpacer: { flex: 1 },
-  card: { padding: tokens.spacingHorizontalXXL },
-  cardHeader: {
-    fontWeight: tokens.fontWeightSemibold,
-    marginBottom: tokens.spacingVerticalM,
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  kvList: {
-    display: 'grid',
-    gridTemplateColumns: '180px 1fr',
-    rowGap: tokens.spacingVerticalS,
-    columnGap: tokens.spacingHorizontalL,
-    margin: 0,
-  },
-  kvKey: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 },
-  kvValue: { fontSize: tokens.fontSizeBase200 },
-  mono: { fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase200 },
-  codeBlock: {
-    fontFamily: tokens.fontFamilyMonospace,
-    fontSize: tokens.fontSizeBase200,
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    borderRadius: tokens.borderRadiusMedium,
-    padding: tokens.spacingHorizontalM,
-    whiteSpace: 'pre-wrap',
-    wordBreak: 'break-all',
-    position: 'relative',
-    maxHeight: '500px',
-    overflowY: 'auto',
-  },
-  copyBtn: {
-    position: 'absolute',
-    top: tokens.spacingVerticalXS,
-    right: tokens.spacingHorizontalXS,
-  },
-  noteCard: {
-    padding: tokens.spacingHorizontalL,
-    backgroundColor: tokens.colorNeutralBackground2,
-    color: tokens.colorNeutralForeground3,
-    fontSize: tokens.fontSizeBase200,
-    border: `1px dashed ${tokens.colorNeutralStroke2}`,
-    borderRadius: tokens.borderRadiusMedium,
-  },
-  notFound: { padding: tokens.spacingHorizontalXXXL, textAlign: 'center' },
-  poolSummary: {
-    display: 'flex',
-    gap: tokens.spacingHorizontalL,
-    flexWrap: 'wrap',
-  },
-  poolSummaryItem: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalXS,
-  },
-  poolSummaryLabel: {
-    fontSize: tokens.fontSizeBase100,
-    color: tokens.colorNeutralForeground3,
-    textTransform: 'uppercase',
-    letterSpacing: '0.05em',
-  },
-  poolSummaryValue: {
-    fontWeight: tokens.fontWeightSemibold,
-    fontSize: tokens.fontSizeBase300,
-  },
-});
+// A muted note for states that are not errors, e.g. "available once Active".
+const noteSx = {
+  p: 2,
+  bgcolor: 'action.hover',
+  color: 'text.secondary',
+  typography: 'body2',
+  border: '1px dashed',
+  borderColor: 'divider',
+  borderRadius: 1,
+} as const;
 
 interface NodePool {
   name: string;
@@ -149,19 +63,35 @@ interface Cluster {
   total_node_count: number;
 }
 
+function PoolStat({ label, value }: { label: string; value: string | number }) {
+  return (
+    <Stack spacing={0.5}>
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}
+      >
+        {label}
+      </Typography>
+      <Typography variant="body1" sx={{ fontWeight: 600 }}>
+        {value}
+      </Typography>
+    </Stack>
+  );
+}
+
 export default function ClusterDetailPage() {
-  const styles = useStyles();
   const api = useApi();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId, clusterId } = useParams<{ tenantId: string; clusterId: string }>();
   const { projectId } = useActiveProject();
   const confirmDialog = useConfirmDialog();
   const [tab, setTab] = useState<'overview' | 'node-pools' | 'kubeconfig' | 'activity' | 'access'>(
     'overview',
   );
+  const listPath = `/tenants/${tenantId}/projects/${projectId}/clusters`;
 
   const clusterQuery = useQuery({
     queryKey: ['cluster', tenantId, projectId, clusterId],
@@ -210,16 +140,11 @@ export default function ClusterDetailPage() {
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
     },
     onSuccess: () => {
-      dispatchToast(<Toast><ToastTitle>Delete requested</ToastTitle></Toast>, { intent: 'success' });
+      toast.success('Delete requested');
       queryClient.invalidateQueries({ queryKey: ['clusters', tenantId, projectId] });
-      navigate(`/tenants/${tenantId}/projects/${projectId}/clusters`);
+      navigate(listPath);
     },
-    onError: (e: Error) => {
-      dispatchToast(
-        <Toast><ToastTitle>Delete failed: {e.message}</ToastTitle></Toast>,
-        { intent: 'error' },
-      );
-    },
+    onError: (e: Error) => toast.error(`Delete failed: ${e.message}`),
   });
 
   const onDelete = async () => {
@@ -236,10 +161,7 @@ export default function ClusterDetailPage() {
 
   const onCopy = (text: string) => {
     void navigator.clipboard.writeText(text);
-    dispatchToast(
-      <Toast><ToastTitle>Copied to clipboard</ToastTitle></Toast>,
-      { intent: 'success' },
-    );
+    toast.success('Copied to clipboard');
   };
 
   const onDownloadKubeconfig = () => {
@@ -253,265 +175,227 @@ export default function ClusterDetailPage() {
     URL.revokeObjectURL(url);
   };
 
-  if (!clusterId) return <div className={styles.root}>No cluster ID in URL</div>;
+  const backButton = (
+    <PageTitle.BackButton component={<RouterLink to={listPath} />}>Back to clusters</PageTitle.BackButton>
+  );
+
+  if (!clusterId) {
+    return (
+      <PageContent>
+        <Typography variant="body1">No cluster ID in URL</Typography>
+      </PageContent>
+    );
+  }
 
   if (clusterQuery.isLoading) {
     return (
-      <div className={styles.root}>
-        <Card>
-          <div style={{ padding: tokens.spacingHorizontalXXL, textAlign: 'center' }}>
-            <Spinner label="Loading cluster…" />
-          </div>
-        </Card>
-      </div>
+      <PageContent>
+        <LoadingState label="Loading cluster…" />
+      </PageContent>
     );
   }
 
-  if (clusterQuery.isError) {
+  if (clusterQuery.isError || !clusterQuery.data) {
     return (
-      <div className={styles.root}>
-        <Card>
-          <div className={styles.notFound}>
-            <Subtitle1>Cluster not found</Subtitle1>
-            <Body1
-              style={{ color: tokens.colorNeutralForeground3, marginTop: tokens.spacingVerticalS }}
-            >
-              {detailErrorMessage(clusterQuery.error, 'cluster')}
-            </Body1>
-            <Button
-              appearance="primary"
-              style={{ marginTop: tokens.spacingVerticalL }}
-              onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/clusters`)}
-            >
-              Back to clusters
-            </Button>
-          </div>
-        </Card>
-      </div>
+      <PageContent>
+        <PageTitle>
+          {backButton}
+          <PageTitle.Header>Cluster</PageTitle.Header>
+        </PageTitle>
+        <Alert severity="error">
+          <AlertTitle>Cluster not found</AlertTitle>
+          {detailErrorMessage(clusterQuery.error, 'cluster')}
+        </Alert>
+      </PageContent>
     );
   }
 
-  const cluster = clusterQuery.data!;
+  const cluster = clusterQuery.data;
   const sysPool = cluster.system_pool;
   const sysPoolSummary = sysPool
     ? `${sysPool.count} × ${sysPool.size}`
     : '—';
+  const isDeleting = cluster.status === 'DELETING';
 
   return (
-    <div className={styles.root}>
-      <Toaster toasterId={toasterId} />
-
-      <Breadcrumb>
-        <BreadcrumbItem>
-          <BreadcrumbButton
-            onClick={() => navigate(`/tenants/${tenantId}/projects/${projectId}/clusters`)}
-          >
-            Clusters
-          </BreadcrumbButton>
-        </BreadcrumbItem>
-        <BreadcrumbDivider />
-        <BreadcrumbItem>
-          <BreadcrumbButton current>{cluster.name}</BreadcrumbButton>
-        </BreadcrumbItem>
-      </Breadcrumb>
-
-      <div className={styles.header}>
-        <div className={styles.titleRow}>
-          <Title2>{cluster.name}</Title2>
-          <StatusPill status={cluster.status} />
-        </div>
-        <div className={styles.subRow}>
-          <span className={styles.mono}>{cluster.id}</span>
-          {' · created '}
-          {fmtDate(cluster.created_at)}
-        </div>
-      </div>
-
-      <div className={styles.cmdBar}>
-        <Tooltip content="Refetch cluster" relationship="label">
+    <PageContent>
+      <PageTitle>
+        {backButton}
+        <PageTitle.Header>{cluster.name}</PageTitle.Header>
+        <PageTitle.SubHeader>
+          <Stack component="span" direction="row" spacing={1.5} sx={{ alignItems: 'center', display: 'inline-flex' }}>
+            <StatusPill status={cluster.status} />
+            <span>
+              <Box component="span" sx={{ fontFamily: 'monospace' }}>
+                {cluster.id}
+              </Box>
+              {' · created '}
+              {fmtDate(cluster.created_at)}
+            </span>
+          </Stack>
+        </PageTitle.SubHeader>
+        <PageTitle.Actions>
+          {/* The span lets the tooltip show while the button is disabled. */}
+          <Tooltip title="Refetch cluster">
+            <span style={{ display: 'inline-flex' }}>
+              <Button
+                variant="outlined"
+                startIcon={<RefreshCw size={18} />}
+                onClick={() => clusterQuery.refetch()}
+                disabled={clusterQuery.isFetching}
+              >
+                Refresh
+              </Button>
+            </span>
+          </Tooltip>
           <Button
-            appearance="subtle"
-            icon={<ArrowClockwise20Regular />}
-            onClick={() => clusterQuery.refetch()}
-            disabled={clusterQuery.isFetching}
+            variant="outlined"
+            color="error"
+            startIcon={<Trash2 size={18} />}
+            onClick={onDelete}
+            disabled={deleteMutation.isPending || isDeleting}
           >
-            Refresh
+            {isDeleting ? 'Deleting…' : 'Delete'}
           </Button>
-        </Tooltip>
-        <div className={styles.cmdSpacer} />
-        <Button
-          appearance="subtle"
-          icon={<Delete20Regular />}
-          onClick={onDelete}
-          disabled={deleteMutation.isPending || cluster.status === 'DELETING'}
-          style={{ color: tokens.colorPaletteRedForeground1 }}
-        >
-          {cluster.status === 'DELETING' ? 'Deleting…' : 'Delete'}
-        </Button>
-      </div>
+        </PageTitle.Actions>
+      </PageTitle>
 
-      <TabList
-        selectedValue={tab}
-        onTabSelect={(_, d) => setTab(d.value as typeof tab)}
-      >
-        <Tab value="overview">Overview</Tab>
-        <Tab value="node-pools">Node pools</Tab>
-        <Tab value="kubeconfig">Kubeconfig</Tab>
-        <Tab value="activity">Activity</Tab>
-        <Tab value="access">Access control</Tab>
-      </TabList>
+      <Stack spacing={3}>
+        <Tabs value={tab} onChange={(_e, value: typeof tab) => setTab(value)} variant="scrollable">
+          <Tab value="overview" label="Overview" />
+          <Tab value="node-pools" label="Node pools" />
+          <Tab value="kubeconfig" label="Kubeconfig" />
+          <Tab value="activity" label="Activity" />
+          <Tab value="access" label="Access control" />
+        </Tabs>
 
-      {tab === 'overview' && (
-        <Card className={styles.card}>
-          <div className={styles.cardHeader}>General</div>
-          <dl className={styles.kvList}>
-            <dt className={styles.kvKey}>Resource ID</dt>
-            <dd className={`${styles.kvValue} ${styles.mono}`}>{cluster.id}</dd>
-            <dt className={styles.kvKey}>Tenant</dt>
-            <dd className={styles.kvValue}>{cluster.tenant_id}</dd>
-            <dt className={styles.kvKey}>Status</dt>
-            <dd className={styles.kvValue}>
-              <StatusPill status={cluster.status} />
-            </dd>
-            <dt className={styles.kvKey}>System pool</dt>
-            <dd className={styles.kvValue}>{sysPoolSummary}</dd>
-            <dt className={styles.kvKey}>Worker pools</dt>
-            <dd className={styles.kvValue}>{cluster.worker_pool_count}</dd>
-            <dt className={styles.kvKey}>Total nodes</dt>
-            <dd className={styles.kvValue}>{cluster.total_node_count}</dd>
-            <dt className={styles.kvKey}>Created</dt>
-            <dd className={styles.kvValue}>{fmtDate(cluster.created_at)}</dd>
-            {cluster.message && (
-              <>
-                <dt className={styles.kvKey}>Message</dt>
-                <dd className={styles.kvValue}>{cluster.message}</dd>
-              </>
+        {tab === 'overview' && (
+          <>
+            <PropertyGrid
+              items={[
+                { label: 'Resource ID', value: cluster.id, mono: true },
+                { label: 'Tenant', value: cluster.tenant_id },
+                { label: 'Status', value: <StatusPill status={cluster.status} /> },
+                { label: 'System pool', value: sysPoolSummary },
+                { label: 'Worker pools', value: cluster.worker_pool_count },
+                { label: 'Total nodes', value: cluster.total_node_count },
+                { label: 'Created', value: fmtDate(cluster.created_at) },
+                cluster.message && { label: 'Message', value: cluster.message },
+              ]}
+            />
+
+            {sysPool && (
+              <Card>
+                <CardContent>
+                  <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1.5 }}>
+                    System pool
+                  </Typography>
+                  <Stack direction="row" spacing={3} useFlexGap sx={{ flexWrap: 'wrap' }}>
+                    <PoolStat label="Size" value={sysPool.size} />
+                    <PoolStat label="Nodes" value={sysPool.count} />
+                    {sysPool.disk_gb && <PoolStat label="Disk" value={`${sysPool.disk_gb} GB`} />}
+                    <PoolStat label="Pool status" value={sysPool.status} />
+                  </Stack>
+                </CardContent>
+              </Card>
             )}
-          </dl>
-          {sysPool && (
-            <>
-              <div
-                className={styles.cardHeader}
-                style={{ marginTop: tokens.spacingVerticalXL }}
+          </>
+        )}
+
+        {tab === 'node-pools' && (
+          <NodePoolsTab clusterId={clusterId} clusterStatus={cluster.status} />
+        )}
+
+        {tab === 'kubeconfig' && (
+          <Card>
+            <CardContent>
+              <Stack
+                direction="row"
+                spacing={2}
+                sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}
               >
-                System pool
-              </div>
-              <div className={styles.poolSummary}>
-                <div className={styles.poolSummaryItem}>
-                  <span className={styles.poolSummaryLabel}>Size</span>
-                  <span className={styles.poolSummaryValue}>{sysPool.size}</span>
-                </div>
-                <div className={styles.poolSummaryItem}>
-                  <span className={styles.poolSummaryLabel}>Nodes</span>
-                  <span className={styles.poolSummaryValue}>{sysPool.count}</span>
-                </div>
-                {sysPool.disk_gb && (
-                  <div className={styles.poolSummaryItem}>
-                    <span className={styles.poolSummaryLabel}>Disk</span>
-                    <span className={styles.poolSummaryValue}>{sysPool.disk_gb} GB</span>
-                  </div>
+                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                  Kubeconfig
+                </Typography>
+                {kubeconfigQuery.data && (
+                  <Stack direction="row" spacing={1}>
+                    <Button
+                      variant="contained"
+                      startIcon={<Download size={18} />}
+                      onClick={onDownloadKubeconfig}
+                    >
+                      Download
+                    </Button>
+                    <Button
+                      variant="text"
+                      startIcon={<Copy size={18} />}
+                      onClick={() => onCopy(kubeconfigQuery.data!)}
+                    >
+                      Copy
+                    </Button>
+                  </Stack>
                 )}
-                <div className={styles.poolSummaryItem}>
-                  <span className={styles.poolSummaryLabel}>Pool status</span>
-                  <span className={styles.poolSummaryValue}>{sysPool.status}</span>
-                </div>
-              </div>
-            </>
-          )}
-        </Card>
-      )}
+              </Stack>
+              {cluster.status !== 'ACTIVE' ? (
+                <Box sx={noteSx}>
+                  Kubeconfig is downloadable once the cluster is Active. Currently {cluster.status}.
+                </Box>
+              ) : kubeconfigQuery.isLoading ? (
+                <LoadingState label="Fetching kubeconfig…" />
+              ) : kubeconfigQuery.isError ? (
+                <Alert severity="error">
+                  Failed to fetch kubeconfig: {(kubeconfigQuery.error as Error).message}
+                </Alert>
+              ) : (
+                <>
+                  <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                    Use this kubeconfig with kubectl to access the cluster.
+                  </Typography>
+                  {/* CodeBlock has no YAML grammar; 'markup' leaves the YAML
+                      uncoloured. Long lines (certificate data) wrap, and the
+                      block scrolls past 500px. */}
+                  <Box
+                    sx={{
+                      '& pre': { maxHeight: 500, whiteSpace: 'pre-wrap', wordBreak: 'break-all' },
+                    }}
+                  >
+                    <CodeBlock language="markup" code={kubeconfigQuery.data ?? ''} />
+                  </Box>
+                </>
+              )}
+            </CardContent>
+          </Card>
+        )}
 
-      {tab === 'node-pools' && (
-        <NodePoolsTab clusterId={clusterId} clusterStatus={cluster.status} />
-      )}
+        {tab === 'activity' && (
+          <Card>
+            <CardContent>
+              <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1.5 }}>
+                Audit timeline
+              </Typography>
+              <Typography variant="body1">
+                Provisioning requested at <strong>{fmtDate(cluster.created_at)}</strong> · current
+                status <StatusPill status={cluster.status} />
+              </Typography>
+              {cluster.message && (
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                  {cluster.message}
+                </Typography>
+              )}
+              <Box sx={{ ...noteSx, mt: 2 }}>
+                Full audit timeline arrives once dc-api exposes <code>GET /v1/audit-events</code>.
+              </Box>
+            </CardContent>
+          </Card>
+        )}
 
-      {tab === 'kubeconfig' && (
-        <Card className={styles.card}>
-          <div className={styles.cardHeader}>
-            <span>Kubeconfig</span>
-            {kubeconfigQuery.data && (
-              <div style={{ display: 'flex', gap: tokens.spacingHorizontalS }}>
-                <Button
-                  appearance="primary"
-                  icon={<ArrowDownload20Regular />}
-                  onClick={onDownloadKubeconfig}
-                >
-                  Download
-                </Button>
-                <Button
-                  appearance="subtle"
-                  icon={<Copy20Regular />}
-                  onClick={() => onCopy(kubeconfigQuery.data!)}
-                >
-                  Copy
-                </Button>
-              </div>
-            )}
-          </div>
-          {cluster.status !== 'ACTIVE' ? (
-            <div className={styles.noteCard}>
-              Kubeconfig is downloadable once the cluster is Active. Currently {cluster.status}.
-            </div>
-          ) : kubeconfigQuery.isLoading ? (
-            <div
-              style={{ display: 'flex', justifyContent: 'center', padding: tokens.spacingHorizontalXXL }}
-            >
-              <Spinner label="Fetching kubeconfig…" />
-            </div>
-          ) : kubeconfigQuery.isError ? (
-            <div
-              className={styles.noteCard}
-              style={{ color: tokens.colorPaletteRedForeground1 }}
-            >
-              Failed to fetch kubeconfig: {(kubeconfigQuery.error as Error).message}
-            </div>
-          ) : (
-            <>
-              <Body2
-                style={{
-                  color: tokens.colorNeutralForeground3,
-                  display: 'block',
-                  marginBottom: tokens.spacingVerticalS,
-                }}
-              >
-                Use this kubeconfig with kubectl to access the cluster.
-              </Body2>
-              <div className={styles.codeBlock}>{kubeconfigQuery.data}</div>
-            </>
-          )}
-        </Card>
-      )}
-
-      {tab === 'activity' && (
-        <Card className={styles.card}>
-          <div className={styles.cardHeader}>Audit timeline</div>
-          <Body1>
-            Provisioning requested at <strong>{fmtDate(cluster.created_at)}</strong> · current
-            status <StatusPill status={cluster.status} />
-          </Body1>
-          {cluster.message && (
-            <Body2
-              style={{
-                color: tokens.colorNeutralForeground3,
-                display: 'block',
-                marginTop: tokens.spacingVerticalS,
-              }}
-            >
-              {cluster.message}
-            </Body2>
-          )}
-          <div className={styles.noteCard} style={{ marginTop: tokens.spacingVerticalL }}>
-            Full audit timeline arrives once dc-api exposes <code>GET /v1/audit-events</code>.
-          </div>
-        </Card>
-      )}
-
-      {tab === 'access' && (
-        <MembersPage
-          resourceBase={`/v1/tenants/${tenantId}/projects/${projectId}/clusters/${clusterId}`}
-          scopeLabel={cluster.name}
-        />
-      )}
-    </div>
+        {tab === 'access' && (
+          <MembersPage
+            resourceBase={`/v1/tenants/${tenantId}/projects/${projectId}/clusters/${clusterId}`}
+            scopeLabel={cluster.name}
+          />
+        )}
+      </Stack>
+    </PageContent>
   );
 }
