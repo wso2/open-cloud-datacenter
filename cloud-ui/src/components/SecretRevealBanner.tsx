@@ -1,6 +1,7 @@
 import { Alert, AlertTitle, Box, Button, IconButton, Stack, Typography } from '@wso2/oxygen-ui';
 import { Copy, Download, Eye, EyeOff, KeyRound, X } from '@wso2/oxygen-ui-icons-react';
 import { useState } from 'react';
+import { useToast } from './toast/useToast';
 
 /**
  * "Shown-once" secrets banner — used after VM create (SSH key + console
@@ -23,6 +24,7 @@ interface SecretRevealBannerProps {
   description: string;
   secrets: Secret[];
   onDismiss: () => void;
+  /** Called once a secret is on the clipboard; a failed copy shows an error instead. */
   onCopy: (label: string) => void;
 }
 
@@ -38,6 +40,7 @@ export default function SecretRevealBanner({
   onDismiss,
   onCopy,
 }: SecretRevealBannerProps) {
+  const toast = useToast();
   // Per-label visibility. Default to all-hidden; the user explicitly clicks
   // Show on the value they need to inspect, then can Hide again. Copy and
   // Download work regardless — they pull the real value, not the displayed
@@ -46,9 +49,13 @@ export default function SecretRevealBanner({
   const isShown = (label: string) => Boolean(shown[label]);
   const toggle = (label: string) => setShown((prev) => ({ ...prev, [label]: !prev[label] }));
 
-  const handleCopy = (s: Secret) => {
-    void navigator.clipboard.writeText(s.value);
-    onCopy(s.label);
+  const handleCopy = async (s: Secret) => {
+    try {
+      await navigator.clipboard.writeText(s.value);
+      onCopy(s.label);
+    } catch {
+      toast.error('Copy failed. Select the text and copy it yourself.');
+    }
   };
 
   const handleDownload = (s: Secret) => {
@@ -116,7 +123,7 @@ export default function SecretRevealBanner({
                     Download
                   </Button>
                 )}
-                <Button size="small" startIcon={<Copy size={16} />} onClick={() => handleCopy(s)}>
+                <Button size="small" startIcon={<Copy size={16} />} onClick={() => void handleCopy(s)}>
                   Copy
                 </Button>
               </Stack>

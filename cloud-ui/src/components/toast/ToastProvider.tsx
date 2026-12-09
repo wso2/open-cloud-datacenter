@@ -40,7 +40,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         open={Boolean(current) && open}
         autoHideDuration={current?.severity === 'error' ? 8000 : 5000}
         onClose={(_e, reason) => reason !== 'clickaway' && setOpen(false)}
-        slotProps={{ transition: { onExited: () => setQueue((q) => q.slice(1)) } }}
+        slotProps={{
+          transition: {
+            // Show the next queued toast, if any: with an empty queue there
+            // is no current toast, so the Snackbar stays closed.
+            onExited: () => {
+              setQueue((q) => q.slice(1));
+              setOpen(true);
+            },
+          },
+        }}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
       >
         <Alert severity={current?.severity} variant="filled" onClose={() => setOpen(false)}>

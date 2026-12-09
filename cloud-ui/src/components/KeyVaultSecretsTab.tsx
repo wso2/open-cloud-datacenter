@@ -28,6 +28,7 @@ import { useConfirmDialog } from './useConfirmDialog';
 import { EmptyState, ErrorState, LoadingState } from './list/PageStates';
 import { RowActions } from './list/RowActions';
 import { useToast } from './toast/useToast';
+import { useCopyToClipboard } from './toast/useCopyToClipboard';
 import { fmtDate } from '../lib/date';
 
 interface SecretSummary {
@@ -230,10 +231,8 @@ export default function KeyVaultSecretsTab({ vaultId }: Props) {
     deleteMutation.mutate(key);
   };
 
-  const onCopyValue = (val: string) => {
-    void navigator.clipboard.writeText(val);
-    toast.success('Copied to clipboard');
-  };
+  const copy = useCopyToClipboard();
+  const onCopyValue = (text: string) => void copy(text);
 
   const addNameValid = SECRET_NAME_RE.test(addName);
   const addNameInvalid = Boolean(addName) && !addNameValid;
