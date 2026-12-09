@@ -201,8 +201,8 @@ sealed secrets, image pins). `ImageUpdateAutomation` rolls new images as CI
 publishes them. See [`flux/DEPLOY.md`](flux/DEPLOY.md) and
 [`flux/README.md`](flux/README.md).
 
-- The `dc-api/deploy/*.yaml` and `cloud-ui/deploy/*.yaml` files are **legacy
-  skeletons** — they are NOT applied to any cluster; editing them changes nothing.
+- The `cloud-ui/deploy/*.yaml` files are **legacy skeletons** — they are NOT
+  applied to any cluster; editing them changes nothing.
 - **Don't hand-edit live Secrets or manifests** (`kubectl edit secret …`). Change
   them through the consumer's Flux overlay (sealed secrets) — a manual edit is
   reverted on the next reconcile.

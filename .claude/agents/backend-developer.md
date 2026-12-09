@@ -108,7 +108,7 @@ For deeper Harvester/Rancher/KubeOVN behaviour questions, defer to the rancher-h
 ## Operational gotchas
 
 - When you modify a Kubernetes Secret/ConfigMap consumed via `env_from`, running pods do NOT pick up new values automatically — the Deployment spec must change for kubelet to restart the pod.
-- Deployment is Flux GitOps-driven; the `dc-api/deploy/*.yaml` files are legacy skeletons that are never applied. Don't "fix" them expecting a live effect.
+- Deployment is Flux GitOps-driven (`flux/platform/`).
 
 ## What You Produce
 
