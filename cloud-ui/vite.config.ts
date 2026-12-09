@@ -31,6 +31,9 @@ export default defineConfig(({ mode }) => {
       globals: true,
       setupFiles: ['./src/test/setup.ts'],
       css: false,
+      // Oxygen UI's packages import their own CSS; let Vite transform them
+      // so tests don't load .css files through Node.
+      server: { deps: { inline: [/@wso2\/oxygen-ui/] } },
     },
   };
 });

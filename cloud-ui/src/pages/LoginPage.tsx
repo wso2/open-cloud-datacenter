@@ -1,76 +1,11 @@
-import {
-  Body1,
-  Button,
-  Card,
-  Subtitle2,
-  Title1,
-  makeStyles,
-  tokens,
-} from '@fluentui/react-components';
-import { ArrowRight24Regular } from '@fluentui/react-icons';
+import { Box, Button, Chip, Paper, Stack, Typography } from '@wso2/oxygen-ui';
+import { ArrowRight } from '@wso2/oxygen-ui-icons-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
-import wso2LogoBlack from '../assets/wso2-logo-black.webp';
-
-const useStyles = makeStyles({
-  root: {
-    minHeight: '100vh',
-    display: 'grid',
-    placeItems: 'center',
-    backgroundColor: tokens.colorNeutralBackground2,
-    padding: tokens.spacingHorizontalXXL,
-  },
-  card: {
-    width: '100%',
-    maxWidth: '420px',
-    padding: tokens.spacingHorizontalXXL,
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalXL,
-  },
-  brand: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: tokens.spacingHorizontalM,
-  },
-  brandLogo: {
-    height: '24px',
-    display: 'block',
-  },
-  brandText: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalXXS,
-    lineHeight: 1.2,
-  },
-  brandSub: {
-    color: tokens.colorNeutralForeground3,
-  },
-  headingBlock: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalS,
-  },
-  headingDescription: {
-    color: tokens.colorNeutralForeground2,
-  },
-  buttonStack: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalS,
-  },
-  footer: {
-    color: tokens.colorNeutralForeground3,
-    fontSize: tokens.fontSizeBase200,
-    display: 'flex',
-    justifyContent: 'space-between',
-    paddingTop: tokens.spacingVerticalM,
-    borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
-  },
-});
+import BrandLogo from '../components/BrandLogo';
+import { ENV_LABEL, PRODUCT_NAME } from '../brand';
 
 export default function LoginPage() {
-  const styles = useStyles();
   const navigate = useNavigate();
   const { user, login } = useAuth();
 
@@ -86,44 +21,55 @@ export default function LoginPage() {
   };
 
   return (
-    <div className={styles.root}>
-      <Card className={styles.card}>
-        <div className={styles.brand}>
-          <img className={styles.brandLogo} src={wso2LogoBlack} alt="WSO2" />
-          <div className={styles.brandText}>
-            <Subtitle2>Infrastructure Platform</Subtitle2>
-            <Body1 className={styles.brandSub}>Datacenter control plane (lk-dev)</Body1>
-          </div>
-        </div>
+    <Box
+      sx={{
+        minHeight: '100vh',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        bgcolor: 'background.default',
+        p: 2,
+      }}
+    >
+      <Paper variant="outlined" sx={{ width: '100%', maxWidth: 440, p: 5 }}>
+        <Stack spacing={4}>
+          <Stack spacing={1.5}>
+            <BrandLogo height={28} />
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+              <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                {PRODUCT_NAME}
+              </Typography>
+              {ENV_LABEL && <Chip label={ENV_LABEL} size="small" variant="outlined" />}
+            </Stack>
+          </Stack>
 
-        <div className={styles.headingBlock}>
-          <Title1>Sign in</Title1>
-          <Body1 className={styles.headingDescription}>
-            Use your WSO2 identity to access the lk-dev control plane. Access is limited to
-            engineering and SRE personnel.
-          </Body1>
-        </div>
+          <Stack spacing={1}>
+            <Typography variant="h4">Sign in</Typography>
+            <Typography variant="body2" color="text.secondary">
+              Use your organization account to manage your infrastructure.
+            </Typography>
+          </Stack>
 
-        <div className={styles.buttonStack}>
-          <Button
-            appearance="primary"
-            size="large"
-            icon={<ArrowRight24Regular />}
-            iconPosition="after"
-            onClick={onSignIn}
-          >
-            {user ? 'Continue to console' : 'Sign in with Asgardeo'}
-          </Button>
-          <Button appearance="subtle" size="large" disabled>
-            Sign in with service account
-          </Button>
-        </div>
+          <Stack spacing={1}>
+            <Button variant="contained" size="large" endIcon={<ArrowRight size={20} />} onClick={onSignIn}>
+              {user ? 'Continue to console' : 'Sign in with Asgardeo'}
+            </Button>
+            <Button variant="text" size="large" disabled>
+              Sign in with service account
+            </Button>
+          </Stack>
 
-        <div className={styles.footer}>
-          <span>WSO2 Infrastructure Platform · lk-dev</span>
-          <span>v0.1.0</span>
-        </div>
-      </Card>
-    </div>
+          <Stack direction="row" sx={{ justifyContent: 'space-between' }}>
+            <Typography variant="caption" color="text.secondary">
+              {PRODUCT_NAME}
+              {ENV_LABEL ? ` · ${ENV_LABEL}` : ''}
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              v0.1.0
+            </Typography>
+          </Stack>
+        </Stack>
+      </Paper>
+    </Box>
   );
 }

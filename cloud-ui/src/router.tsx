@@ -30,12 +30,7 @@ import VmsListPage from './pages/VmsListPage';
 import DashboardPage from './pages/DashboardPage';
 import ActivityPage from './pages/ActivityPage';
 
-interface BuildRouterArgs {
-  isDark: boolean;
-  onToggleDark: (next: boolean) => void;
-}
-
-export function buildRouter({ isDark, onToggleDark }: BuildRouterArgs) {
+export function buildRouter() {
   // Project-scoped routes — every resource that lives under /projects/:projectId/
   const projectScopedChildren: RouteObject[] = [
     { index: true, element: <Navigate to="dashboard" replace /> },
@@ -83,7 +78,7 @@ export function buildRouter({ isDark, onToggleDark }: BuildRouterArgs) {
             { path: '/tenants', element: <TenantPickerPage /> },
             {
               path: '/tenants/:tenantId',
-              element: <AppShell isDark={isDark} onToggleDark={onToggleDark} />,
+              element: <AppShell />,
               children: [
                 // Tenant root → project picker
                 { index: true, element: <ProjectPickerPage /> },

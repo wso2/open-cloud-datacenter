@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { FluentProvider } from '@fluentui/react-components';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { ErrorBoundary, RouteErrorFallback } from './ErrorBoundary';
-import { wso2LightTheme } from '../theme/themes';
+import { brandLightTheme } from '../theme/themes';
 
 /** Renders fine until told to throw — the classic boundary probe. */
 function Boom(): never {
@@ -11,7 +11,7 @@ function Boom(): never {
 }
 
 function renderWithTheme(ui: React.ReactNode) {
-  return render(<FluentProvider theme={wso2LightTheme}>{ui}</FluentProvider>);
+  return render(<FluentProvider theme={brandLightTheme}>{ui}</FluentProvider>);
 }
 
 describe('ErrorBoundary', () => {

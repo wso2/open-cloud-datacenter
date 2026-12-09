@@ -1,28 +1,13 @@
 import {
-  Body1,
-  Body2,
+  Alert,
+  Box,
   Button,
-  Dropdown,
-  DrawerBody,
-  DrawerFooter,
-  DrawerHeader,
-  DrawerHeaderTitle,
-  Field,
-  Input,
-  MessageBar,
-  MessageBarBody,
-  Option,
-  OverlayDrawer,
-  Textarea,
-  Toast,
-  ToastTitle,
-  Toaster,
-  makeStyles,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import { Dismiss24Regular, Info20Regular } from '@fluentui/react-icons';
+  DrawerPanel,
+  Stack,
+  TextField,
+  Typography,
+} from '@wso2/oxygen-ui';
+import { Network, Plus } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -31,8 +16,10 @@ import { useActiveProject } from '../hooks/useActiveProject';
 import { useRegionsQuery } from '../api/regions';
 import { findReservedOverlap, validateCidr } from '../lib/cidr';
 import { ReviewSummary } from './wizard/ReviewSummary';
-import { useWizard } from './wizard/CreateWizard';
-import type { ValidationIssue } from './wizard/CreateWizard';
+import { useCreateWizard, type ValidationIssue } from './wizard/useCreateWizard';
+import { SelectField } from './form/SelectField';
+import { CidrPreview } from './form/CidrPreview';
+import { useToast } from './toast/useToast';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -40,37 +27,9 @@ const STEP_BASICS = 'basics';
 const STEP_ADDRESS = 'address';
 
 // Region "lk" is the only one seeded in dc-api's regions table today
-// (see dc-api/internal/db/schema.sql). Multi-region needs F12 — replace
-// with GET /v1/regions when EU/US datacenters launch.
+// (see dc-api/internal/db/schema.sql). Replace with a region picker fed by
+// GET /v1/regions once more regions exist.
 const HARDCODED_REGION = 'lk';
-
-// ── Styles ────────────────────────────────────────────────────────────────────
-
-const useStyles = makeStyles({
-  drawer: { width: '600px' },
-  subtitle: { color: tokens.colorNeutralForeground3 },
-  body: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-  },
-  footer: { justifyContent: 'space-between' },
-  cidrPreview: {
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    borderRadius: tokens.borderRadiusMedium,
-    padding: tokens.spacingHorizontalM,
-    fontSize: tokens.fontSizeBase200,
-    display: 'grid',
-    gridTemplateColumns: '120px 1fr',
-    rowGap: tokens.spacingVerticalXXS,
-    fontFamily: tokens.fontFamilyMonospace,
-  },
-  cidrPreviewKey: { color: tokens.colorNeutralForeground3 },
-  cidrRow: { display: 'flex', gap: tokens.spacingHorizontalS, alignItems: 'flex-start' },
-  cidrAdd: { alignSelf: 'flex-start' },
-  monoBlock: { fontFamily: tokens.fontFamilyMonospace },
-});
 
 // ── Local types ───────────────────────────────────────────────────────────────
 
@@ -93,11 +52,9 @@ interface VnetCreateDrawerProps {
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export default function VnetCreateDrawer({ open, onClose, onCreated }: VnetCreateDrawerProps) {
-  const styles = useStyles();
   const api = useApi();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
 
@@ -150,14 +107,7 @@ export default function VnetCreateDrawer({ open, onClose, onCreated }: VnetCreat
       wizardResetRef.current();
       onClose();
     },
-    onError: (e: Error) => {
-      dispatchToast(
-        <Toast>
-          <ToastTitle>Create failed: {e.message}</ToastTitle>
-        </Toast>,
-        { intent: 'error' },
-      );
-    },
+    onError: (e: Error) => toast.error(`Create failed: ${e.message}`),
   });
 
   // ── Reset ─────────────────────────────────────────────────────────────────
@@ -225,87 +175,78 @@ export default function VnetCreateDrawer({ open, onClose, onCreated }: VnetCreat
             value: (
               <>
                 {cidrInputs.map((c, i) => (
-                  <span key={i} className={styles.monoBlock} style={{ display: 'block' }}>
+                  <Box key={i} component="span" sx={{ display: 'block', fontFamily: 'monospace' }}>
                     {c}
-                  </span>
+                  </Box>
                 ))}
               </>
             ),
           },
         ]}
       />
-      <Body2 className={styles.subtitle}>
+      <Typography variant="body2" color="text.secondary">
         You&apos;ll add subnets to this VNet from its detail page after it&apos;s Active.
-      </Body2>
+      </Typography>
     </>
   );
 
   // ── Wizard ────────────────────────────────────────────────────────────────
 
-  const wizard = useWizard({
+  const wizard = useCreateWizard({
     steps: [
       {
         id: STEP_BASICS,
         title: 'Basics',
         content: (
           <>
-            <Field
+            <TextField
               label="Name"
+              labelPlacement="top"
               required
-              hint="Lowercase letters, numbers, hyphens. Must be unique within the tenant."
-              validationState={name && !nameValid ? 'error' : 'none'}
-              validationMessage={
+              fullWidth
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+              placeholder="e.g. prod-vnet"
+              error={Boolean(name) && !nameValid}
+              helperText={
                 name && !nameValid
                   ? 'Must start with a letter; only lowercase letters, numbers, hyphens.'
-                  : undefined
+                  : 'Lowercase letters, numbers, hyphens. Must be unique within the tenant.'
               }
-            >
-              <Input
-                value={name}
-                onChange={(_, d) => setName(d.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
-                placeholder="e.g. prod-vnet"
-                autoFocus
-              />
-            </Field>
-            <Field label="Description" hint="Optional, max 256 chars.">
-              <Textarea
-                value={description}
-                onChange={(_, d) => setDescription(d.value)}
-                placeholder="Production tier VPC"
-                rows={2}
-              />
-            </Field>
-            <Field label="Region">
-              <Input value={HARDCODED_REGION} disabled />
-            </Field>
-            <Field
+            />
+            <TextField
+              label="Description"
+              labelPlacement="top"
+              optional
+              fullWidth
+              multiline
+              minRows={2}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Production tier VPC"
+              helperText="Max 256 chars."
+            />
+            <TextField label="Region" labelPlacement="top" fullWidth value={HARDCODED_REGION} disabled />
+            <SelectField
               label="Zone"
-              hint="Availability zone to place this VNet in. Subnets and other resources inherit it. Leave as Default to use the control plane's local zone."
-            >
-              <Dropdown
-                value={zone || 'Default (local zone)'}
-                selectedOptions={[zone]}
-                onOptionSelect={(_, d) => setZone(d.optionValue ?? '')}
-                disabled={regionsQuery.isLoading}
-                placeholder={regionsQuery.isLoading ? 'Loading zones…' : 'Default (local zone)'}
-              >
-                <Option value="" text="Default (local zone)">
-                  Default (local zone)
-                </Option>
-                {zones.map((z) => (
-                  <Option key={z.name} value={z.name} text={z.name}>
-                    {z.name}
-                    {z.status !== 'up' ? ` (${z.status})` : ''}
-                  </Option>
-                ))}
-              </Dropdown>
-            </Field>
-            <MessageBar intent="info" icon={<Info20Regular />}>
-              <MessageBarBody>
-                Only <code>{HARDCODED_REGION}</code> is available today. Multi-region selection
-                comes when EU/US datacenters launch.
-              </MessageBarBody>
-            </MessageBar>
+              helperText="Availability zone to place this VNet in. Subnets and other resources inherit it. Leave as Default to use the control plane's local zone."
+              placeholder={regionsQuery.isLoading ? 'Loading zones…' : 'Default (local zone)'}
+              disabled={regionsQuery.isLoading}
+              value={zone}
+              onChange={setZone}
+              options={[
+                { value: '', label: 'Default (local zone)' },
+                ...zones.map((z) => ({
+                  value: z.name,
+                  label: `${z.name}${z.status !== 'up' ? ` (${z.status})` : ''}`,
+                })),
+              ]}
+            />
+            <Alert severity="info">
+              Only <code>{HARDCODED_REGION}</code> is available today. Region selection comes when
+              more regions are added.
+            </Alert>
           </>
         ),
       },
@@ -314,63 +255,46 @@ export default function VnetCreateDrawer({ open, onClose, onCreated }: VnetCreat
         title: 'Address space',
         content: (
           <>
-            <Field
-              label="Address space"
-              hint="One or more RFC1918 CIDRs (10.x, 172.16-31.x, 192.168.x). /8 to /28. Max 5."
-            >
-              <></>
-            </Field>
+            <Box>
+              <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                Address space
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                One or more RFC1918 CIDRs (10.x, 172.16-31.x, 192.168.x). /8 to /28. Max 5.
+              </Typography>
+            </Box>
             {cidrInputs.map((cidr, idx) => {
               const v = cidrValidations[idx];
-              const parsed = v.ok ? v.parsed : null;
               return (
-                <div key={idx}>
-                  <div className={styles.cidrRow}>
-                    <Field
-                      style={{ flex: 1 }}
-                      validationState={cidr && !v.ok ? 'error' : 'none'}
-                      validationMessage={cidr && !v.ok ? v.reason : undefined}
-                    >
-                      <Input
-                        value={cidr}
-                        onChange={(_, d) => setCidr(idx, d.value)}
-                        placeholder="10.10.0.0/16"
-                      />
-                    </Field>
+                <Box key={idx}>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
+                    <TextField
+                      fullWidth
+                      size="small"
+                      value={cidr}
+                      onChange={(e) => setCidr(idx, e.target.value)}
+                      placeholder="10.10.0.0/16"
+                      aria-label={`Address space CIDR ${idx + 1}`}
+                      error={Boolean(cidr) && !v.ok}
+                      helperText={cidr && !v.ok ? v.reason : undefined}
+                      slotProps={{ htmlInput: { style: { fontFamily: 'monospace' } } }}
+                    />
                     {cidrInputs.length > 1 && (
-                      <Button
-                        appearance="subtle"
-                        onClick={() => removeCidr(idx)}
-                        style={{ marginTop: '4px' }}
-                      >
+                      <Button variant="text" onClick={() => removeCidr(idx)}>
                         Remove
                       </Button>
                     )}
-                  </div>
-                  {parsed && (
-                    <div
-                      className={styles.cidrPreview}
-                      style={{ marginTop: tokens.spacingVerticalXS }}
-                    >
-                      <span className={styles.cidrPreviewKey}>Network</span>
-                      <span>
-                        {parsed.network}/{parsed.prefix}
-                      </span>
-                      <span className={styles.cidrPreviewKey}>First host</span>
-                      <span>{parsed.firstHost ?? '—'}</span>
-                      <span className={styles.cidrPreviewKey}>Last host</span>
-                      <span>{parsed.lastHost ?? '—'}</span>
-                      <span className={styles.cidrPreviewKey}>Total IPs</span>
-                      <span>{parsed.totalAddresses.toLocaleString()}</span>
-                    </div>
-                  )}
-                </div>
+                  </Stack>
+                  {v.ok && <CidrPreview parsed={v.parsed} />}
+                </Box>
               );
             })}
             {cidrInputs.length < 5 && (
-              <Button appearance="subtle" onClick={addCidr} className={styles.cidrAdd}>
-                + Add CIDR
-              </Button>
+              <Box>
+                <Button variant="text" startIcon={<Plus size={16} />} onClick={addCidr}>
+                  Add CIDR
+                </Button>
+              </Box>
             )}
           </>
         ),
@@ -403,41 +327,21 @@ export default function VnetCreateDrawer({ open, onClose, onCreated }: VnetCreat
   // ── Render ────────────────────────────────────────────────────────────────
 
   return (
-    <OverlayDrawer
-      open={open}
-      onOpenChange={(_, d) => !d.open && onCloseInternal()}
-      position="end"
-      className={styles.drawer}
-    >
-      <Toaster toasterId={toasterId} />
-
-      <DrawerHeader>
-        <DrawerHeaderTitle
-          action={
-            <Button
-              appearance="subtle"
-              icon={<Dismiss24Regular />}
-              onClick={onCloseInternal}
-              aria-label="Close"
-            />
-          }
-        >
-          Create virtual network
-        </DrawerHeaderTitle>
-        <Body1 className={styles.subtitle}>
-          A VNet is the top-level network scope. Subnets, peerings, and route tables live inside
-          it.
-        </Body1>
+    <DrawerPanel open={open} onClose={onCloseInternal} width={600} aria-label="Create virtual network">
+      <DrawerPanel.Header>
+        <DrawerPanel.Title icon={<Network size={20} />}>Create virtual network</DrawerPanel.Title>
+        <DrawerPanel.Actions>
+          <DrawerPanel.CloseButton />
+        </DrawerPanel.Actions>
+      </DrawerPanel.Header>
+      <DrawerPanel.Body>
+        <Typography variant="body2" color="text.secondary">
+          A VNet is the top-level network scope. Subnets, peerings, and route tables live inside it.
+        </Typography>
         {wizard.tabList}
-      </DrawerHeader>
-
-      <DrawerBody className={styles.body}>
-        {wizard.stepContent}
-      </DrawerBody>
-
-      <DrawerFooter className={styles.footer}>
-        {wizard.footer}
-      </DrawerFooter>
-    </OverlayDrawer>
+        <Box sx={{ mt: 3 }}>{wizard.stepContent}</Box>
+      </DrawerPanel.Body>
+      <DrawerPanel.Footer>{wizard.footer}</DrawerPanel.Footer>
+    </DrawerPanel>
   );
 }

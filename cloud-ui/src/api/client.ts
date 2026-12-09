@@ -4,7 +4,7 @@ import type { paths } from './generated/types';
 // Empty default → relative paths → caught by the Vite dev proxy in
 // vite.config.ts (which forwards /v1/* to the deployed dc-api).
 // In production, set VITE_API_BASE to the full dc-api host
-// (e.g. https://dcapi.lk.internal.wso2.com) so calls go cross-origin.
+// (e.g. https://dcapi.example.com) so calls go cross-origin.
 const DEFAULT_BASE_URL = '';
 
 const baseUrl =
