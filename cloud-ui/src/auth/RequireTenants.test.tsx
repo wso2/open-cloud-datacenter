@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
-import { FluentProvider } from '@fluentui/react-components';
+import { OxygenTheme, OxygenUIThemeProvider } from '@wso2/oxygen-ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import RequireTenants from './RequireTenants';
 import { AuthContext, type AuthContextValue, type AuthUser } from './context';
 import { ApiContext } from '../api/context';
 import type { ApiClient } from '../api/client';
-import { brandLightTheme } from '../theme/themes';
 
 const ADMIN: AuthUser = {
   sub: 'admin-sub',
@@ -41,7 +40,7 @@ function makeFakeApi(tenants: unknown[]): ApiClient {
 
 function renderGate(client: ApiClient, queryClient: QueryClient) {
   return render(
-    <FluentProvider theme={brandLightTheme}>
+    <OxygenUIThemeProvider theme={OxygenTheme}>
       <QueryClientProvider client={queryClient}>
         <AuthContext.Provider value={authValue(ADMIN)}>
           <ApiContext.Provider value={client}>
@@ -55,7 +54,7 @@ function renderGate(client: ApiClient, queryClient: QueryClient) {
           </ApiContext.Provider>
         </AuthContext.Provider>
       </QueryClientProvider>
-    </FluentProvider>
+    </OxygenUIThemeProvider>
   );
 }
 

@@ -1,34 +1,19 @@
-import { Button, Card, Spinner, Text, makeStyles, tokens } from '@fluentui/react-components';
+import { Box, Button, Paper, Stack, Typography } from '@wso2/oxygen-ui';
 import { useQuery } from '@tanstack/react-query';
 import { Outlet } from 'react-router-dom';
 import { useApi } from '../api/useApi';
+import { LoadingState } from '../components/list/PageStates';
 import { useAuth } from './useAuth';
 import NoTenantsPage from '../pages/NoTenantsPage';
 
-const useStyles = makeStyles({
-  loading: {
-    minHeight: '100vh',
-    display: 'grid',
-    placeItems: 'center',
-    backgroundColor: tokens.colorNeutralBackground2,
-  },
-  errorWrap: {
-    minHeight: '100vh',
-    display: 'grid',
-    placeItems: 'center',
-    backgroundColor: tokens.colorNeutralBackground2,
-    padding: tokens.spacingHorizontalXXL,
-  },
-  errorCard: {
-    maxWidth: '480px',
-    width: '100%',
-    padding: `${tokens.spacingVerticalXXL} ${tokens.spacingHorizontalXXL}`,
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-    boxShadow: tokens.shadow16,
-  },
-});
+// Full-page backdrop that centres the loading and error cards.
+const pageSx = {
+  minHeight: '100vh',
+  display: 'grid',
+  placeItems: 'center',
+  bgcolor: 'background.default',
+  p: 3,
+} as const;
 
 /**
  * Layout route that gates its children on the user having at least one
@@ -39,14 +24,13 @@ const useStyles = makeStyles({
  * the first tenant, not fall through to an empty TenantPickerPage.
  *
  * The tenant list is read through the shared react-query ['tenants'] cache —
- * the same key TenantPickerPage and TenantSwitcher use. That coupling is
- * deliberate: RegisterTenantDialog invalidates ['tenants'] after a successful
- * create, which makes this gate refetch and flip empty → ready in place. So a
- * freshly registered first tenant resolves its Outlet immediately, without the
- * user having to reload the page.
+ * the same key TenantPickerPage and the header's tenant switcher use. That
+ * coupling is deliberate: RegisterTenantDialog invalidates ['tenants'] after a
+ * successful create, which makes this gate refetch and flip empty → ready in
+ * place. So a freshly registered first tenant resolves its Outlet immediately,
+ * without the user having to reload the page.
  */
 export default function RequireTenants() {
-  const styles = useStyles();
   const { user } = useAuth();
   const api = useApi();
 
@@ -66,23 +50,29 @@ export default function RequireTenants() {
 
   if (tenantsQuery.isLoading) {
     return (
-      <div className={styles.loading}>
-        <Spinner size="large" label="Loading tenants…" />
-      </div>
+      <Box sx={pageSx}>
+        <Box sx={{ width: '100%', maxWidth: 480 }}>
+          <LoadingState label="Loading tenants…" />
+        </Box>
+      </Box>
     );
   }
 
   if (tenantsQuery.isError) {
     return (
-      <div className={styles.errorWrap}>
-        <Card className={styles.errorCard}>
-          <Text weight="semibold" size={500}>Could not load tenants</Text>
-          <Text>There was a problem reaching the API. Check your connection and try again.</Text>
-          <Button appearance="primary" onClick={() => void tenantsQuery.refetch()}>
-            Retry
-          </Button>
-        </Card>
-      </div>
+      <Box sx={pageSx}>
+        <Paper variant="outlined" sx={{ width: '100%', maxWidth: 480, p: 3 }}>
+          <Stack spacing={1.5}>
+            <Typography variant="h6">Could not load tenants</Typography>
+            <Typography variant="body1">
+              There was a problem reaching the API. Check your connection and try again.
+            </Typography>
+            <Button variant="contained" onClick={() => void tenantsQuery.refetch()}>
+              Retry
+            </Button>
+          </Stack>
+        </Paper>
+      </Box>
     );
   }
 

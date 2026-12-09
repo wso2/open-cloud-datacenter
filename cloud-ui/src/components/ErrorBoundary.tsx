@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { Button, Text, Title2, makeStyles, tokens } from '@fluentui/react-components';
-import { ErrorCircle48Regular } from '@fluentui/react-icons';
+import { Box, Button, Paper, Stack, Typography } from '@wso2/oxygen-ui';
+import { CircleAlert } from '@wso2/oxygen-ui-icons-react';
 import { isRouteErrorResponse, useRouteError } from 'react-router-dom';
 
 /**
@@ -20,73 +20,62 @@ import { isRouteErrorResponse, useRouteError } from 'react-router-dom';
  *    and delegates all presentation to the same themed function component.
  */
 
-const useStyles = makeStyles({
-  root: {
-    minHeight: '100vh',
-    display: 'grid',
-    placeItems: 'center',
-    backgroundColor: tokens.colorNeutralBackground2,
-    padding: tokens.spacingHorizontalXXL,
-  },
-  card: {
-    maxWidth: '480px',
-    width: '100%',
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    textAlign: 'center',
-    gap: tokens.spacingVerticalL,
-    padding: `${tokens.spacingVerticalXXL} ${tokens.spacingHorizontalXXL}`,
-    borderRadius: tokens.borderRadiusXLarge,
-    backgroundColor: tokens.colorNeutralBackground1,
-    boxShadow: tokens.shadow16,
-  },
-  icon: {
-    color: tokens.colorStatusDangerForeground1,
-  },
-  details: {
-    width: '100%',
-    textAlign: 'left',
-  },
-  summary: {
-    cursor: 'pointer',
-    fontSize: tokens.fontSizeBase200,
-    color: tokens.colorNeutralForeground3,
-  },
-  message: {
-    marginTop: tokens.spacingVerticalS,
-    marginBottom: 0,
-    padding: tokens.spacingHorizontalM,
-    borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: tokens.colorNeutralBackground3,
-    color: tokens.colorNeutralForeground2,
-    fontFamily: tokens.fontFamilyMonospace,
-    fontSize: tokens.fontSizeBase200,
-    whiteSpace: 'pre-wrap',
-    overflowWrap: 'anywhere',
-  },
-});
-
 function ErrorFallback({ error }: { error: Error }) {
-  const styles = useStyles();
   return (
-    <div className={styles.root} role="alert">
-      <div className={styles.card}>
-        <ErrorCircle48Regular className={styles.icon} />
-        <Title2>Something went wrong</Title2>
-        <Text>
-          The console hit an unexpected error. Reload to continue — if it keeps happening, share the
-          details below with the platform team.
-        </Text>
-        <details className={styles.details}>
-          <summary className={styles.summary}>Error details</summary>
-          <pre className={styles.message}>{error.message}</pre>
-        </details>
-        <Button appearance="primary" onClick={() => window.location.reload()}>
-          Reload
-        </Button>
-      </div>
-    </div>
+    <Box
+      role="alert"
+      sx={{
+        minHeight: '100vh',
+        display: 'grid',
+        placeItems: 'center',
+        bgcolor: 'background.default',
+        p: 3,
+      }}
+    >
+      <Paper variant="outlined" sx={{ width: '100%', maxWidth: 480, p: 3 }}>
+        <Stack spacing={1.5} sx={{ alignItems: 'center', textAlign: 'center' }}>
+          <Box sx={{ display: 'flex', color: 'error.main' }}>
+            <CircleAlert size={48} />
+          </Box>
+          <Typography variant="h5">Something went wrong</Typography>
+          <Typography variant="body1">
+            The console hit an unexpected error. Reload to continue — if it keeps happening, share
+            the details below with the platform team.
+          </Typography>
+          <Box component="details" sx={{ width: '100%', textAlign: 'left' }}>
+            <Typography
+              component="summary"
+              variant="caption"
+              color="text.secondary"
+              sx={{ cursor: 'pointer', display: 'list-item' }}
+            >
+              Error details
+            </Typography>
+            <Typography
+              component="pre"
+              variant="caption"
+              sx={{
+                display: 'block',
+                mt: 1,
+                mb: 0,
+                p: 1.5,
+                borderRadius: 1,
+                bgcolor: 'action.hover',
+                color: 'text.secondary',
+                fontFamily: 'monospace',
+                whiteSpace: 'pre-wrap',
+                overflowWrap: 'anywhere',
+              }}
+            >
+              {error.message}
+            </Typography>
+          </Box>
+          <Button variant="contained" onClick={() => window.location.reload()}>
+            Reload
+          </Button>
+        </Stack>
+      </Paper>
+    </Box>
   );
 }
 

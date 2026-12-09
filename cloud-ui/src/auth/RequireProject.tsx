@@ -1,33 +1,18 @@
-import { Button, Card, Spinner, Text, makeStyles, tokens } from '@fluentui/react-components';
+import { Box, Button, Paper, Stack, Typography } from '@wso2/oxygen-ui';
 import { useEffect, useReducer, useRef } from 'react';
 import { Outlet, useNavigate, useParams } from 'react-router-dom';
 import { makeApiClient } from '../api/client';
+import { LoadingState } from '../components/list/PageStates';
 import { useAuth } from './useAuth';
 
-const useStyles = makeStyles({
-  loading: {
-    minHeight: '100vh',
-    display: 'grid',
-    placeItems: 'center',
-    backgroundColor: tokens.colorNeutralBackground2,
-  },
-  errorWrap: {
-    minHeight: '100vh',
-    display: 'grid',
-    placeItems: 'center',
-    backgroundColor: tokens.colorNeutralBackground2,
-    padding: tokens.spacingHorizontalXXL,
-  },
-  errorCard: {
-    maxWidth: '480px',
-    width: '100%',
-    padding: `${tokens.spacingVerticalXXL} ${tokens.spacingHorizontalXXL}`,
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-    boxShadow: tokens.shadow16,
-  },
-});
+// Full-page backdrop that centres the loading and error cards.
+const pageSx = {
+  minHeight: '100vh',
+  display: 'grid',
+  placeItems: 'center',
+  bgcolor: 'background.default',
+  p: 3,
+} as const;
 
 type GateState =
   | { status: 'loading'; attempt: number }
@@ -57,7 +42,6 @@ function gateReducer(state: GateState, action: GateAction): GateState {
  * Ready → render the project-scoped Outlet.
  */
 export default function RequireProject() {
-  const styles = useStyles();
   const { user } = useAuth();
   const { tenantId } = useParams<{ tenantId: string }>();
   const navigate = useNavigate();
@@ -100,23 +84,29 @@ export default function RequireProject() {
 
   if (gate.status === 'loading') {
     return (
-      <div className={styles.loading}>
-        <Spinner size="large" label="Loading project…" />
-      </div>
+      <Box sx={pageSx}>
+        <Box sx={{ width: '100%', maxWidth: 480 }}>
+          <LoadingState label="Loading project…" />
+        </Box>
+      </Box>
     );
   }
 
   if (gate.status === 'error') {
     return (
-      <div className={styles.errorWrap}>
-        <Card className={styles.errorCard}>
-          <Text weight="semibold" size={500}>Could not load project</Text>
-          <Text>There was a problem reaching the API. Check your connection and try again.</Text>
-          <Button appearance="primary" onClick={() => dispatch({ type: 'retry' })}>
-            Retry
-          </Button>
-        </Card>
-      </div>
+      <Box sx={pageSx}>
+        <Paper variant="outlined" sx={{ width: '100%', maxWidth: 480, p: 3 }}>
+          <Stack spacing={1.5}>
+            <Typography variant="h6">Could not load project</Typography>
+            <Typography variant="body1">
+              There was a problem reaching the API. Check your connection and try again.
+            </Typography>
+            <Button variant="contained" onClick={() => dispatch({ type: 'retry' })}>
+              Retry
+            </Button>
+          </Stack>
+        </Paper>
+      </Box>
     );
   }
 
