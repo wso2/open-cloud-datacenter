@@ -1,44 +1,14 @@
-import {
-  Body1,
-  Button,
-  DrawerBody,
-  DrawerFooter,
-  DrawerHeader,
-  DrawerHeaderTitle,
-  Field,
-  Input,
-  MessageBar,
-  MessageBarBody,
-  OverlayDrawer,
-  SpinButton,
-  Toast,
-  ToastTitle,
-  Toaster,
-  makeStyles,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import { Dismiss24Regular } from '@fluentui/react-icons';
+import { Alert, Box, DrawerPanel, TextField, Typography } from '@wso2/oxygen-ui';
+import { Lock } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useApi } from '../api/useApi';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { ReviewSummary } from './wizard/ReviewSummary';
-import { useWizard } from './wizard/CreateWizard';
-import type { ValidationIssue } from './wizard/CreateWizard';
-
-const useStyles = makeStyles({
-  drawer: { width: '480px' },
-  hint: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 },
-  body: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-  },
-  footer: { justifyContent: 'space-between' },
-});
+import { useCreateWizard, type ValidationIssue } from './wizard/useCreateWizard';
+import { NumberField } from './form/NumberField';
+import { useToast } from './toast/useToast';
 
 export interface KeyVaultCreated {
   id: string;
@@ -54,11 +24,9 @@ interface Props {
 const STEP_BASICS = 'basics';
 
 export default function KeyVaultCreateDrawer({ open, onClose, onCreated }: Props) {
-  const styles = useStyles();
   const api = useApi();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
 
@@ -110,14 +78,7 @@ export default function KeyVaultCreateDrawer({ open, onClose, onCreated }: Props
       wizardResetRef.current();
       onClose();
     },
-    onError: (e: Error) => {
-      dispatchToast(
-        <Toast>
-          <ToastTitle>Create failed: {e.message}</ToastTitle>
-        </Toast>,
-        { intent: 'error' },
-      );
-    },
+    onError: (e: Error) => toast.error(`Create failed: ${e.message}`),
   });
 
   // ── Review summary ────────────────────────────────────────────────────────
@@ -130,67 +91,58 @@ export default function KeyVaultCreateDrawer({ open, onClose, onCreated }: Props
           { key: 'Soft-delete (days)', value: String(softDeleteDays) },
         ]}
       />
-      <MessageBar intent="info">
-        <MessageBarBody>
-          After the vault becomes <strong>Active</strong>, retrieve its AppRole credentials
-          from the vault detail page. The credentials are shown <em>once</em> — save them
-          into your workload&apos;s secret store immediately.
-        </MessageBarBody>
-      </MessageBar>
+      <Alert severity="info">
+        After the vault becomes <strong>Active</strong>, retrieve its AppRole credentials from the
+        vault detail page. The credentials are shown <em>once</em> — save them into your
+        workload&apos;s secret store immediately.
+      </Alert>
     </>
   );
 
   // ── Wizard ────────────────────────────────────────────────────────────────
 
-  const wizard = useWizard({
+  const wizard = useCreateWizard({
     steps: [
       {
         id: STEP_BASICS,
         title: 'Basics',
         content: (
           <>
-            <Body1 className={styles.hint}>
-              A key vault provides per-project secret storage. First vault in a tenant takes
-              ~2-3 minutes to provision (cluster bootstrap); subsequent vaults are seconds.
-            </Body1>
+            <Typography variant="body2" color="text.secondary">
+              A key vault provides per-project secret storage. First vault in a tenant takes ~2-3
+              minutes to provision (cluster bootstrap); subsequent vaults are seconds.
+            </Typography>
 
-            <Field
+            <TextField
               label="Name"
+              labelPlacement="top"
               required
-              hint="Lowercase + hyphens, 2-32 chars. Unique within the project."
-              validationState={name && !nameValid ? 'error' : 'none'}
-              validationMessage={
-                name && !nameValid ? 'Must match [a-z0-9][a-z0-9-]*[a-z0-9].' : undefined
+              fullWidth
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+              placeholder="e.g. billing-secrets"
+              error={Boolean(name) && !nameValid}
+              helperText={
+                name && !nameValid
+                  ? 'Must match [a-z0-9][a-z0-9-]*[a-z0-9].'
+                  : 'Lowercase + hyphens, 2-32 chars. Unique within the project.'
               }
-            >
-              <Input
-                value={name}
-                onChange={(_, d) => setName(d.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
-                placeholder="e.g. billing-secrets"
-                autoFocus
-              />
-            </Field>
+            />
 
-            <Field
+            <NumberField
               label="Soft-delete (days)"
-              required
-              hint="How long a deleted secret version is recoverable before being purged. 1-90."
-              validationState={!softDeleteValid ? 'error' : 'none'}
-              validationMessage={!softDeleteValid ? 'Must be between 1 and 90.' : undefined}
-            >
-              <SpinButton
-                value={softDeleteDays}
-                onChange={(_, d) => {
-                  if (typeof d.value === 'number') setSoftDeleteDays(d.value);
-                  else if (d.displayValue) {
-                    const n = parseInt(d.displayValue, 10);
-                    if (!Number.isNaN(n)) setSoftDeleteDays(n);
-                  }
-                }}
-                min={1}
-                max={90}
-              />
-            </Field>
+              helperText={
+                !softDeleteValid
+                  ? 'Must be between 1 and 90.'
+                  : 'How long a deleted secret version is recoverable before being purged. 1-90.'
+              }
+              error={!softDeleteValid}
+              min={1}
+              max={90}
+              value={softDeleteDays}
+              onChange={setSoftDeleteDays}
+            />
           </>
         ),
       },
@@ -220,37 +172,18 @@ export default function KeyVaultCreateDrawer({ open, onClose, onCreated }: Props
   // ── Render ────────────────────────────────────────────────────────────────
 
   return (
-    <OverlayDrawer
-      open={open}
-      onOpenChange={(_, d) => !d.open && onCloseInternal()}
-      position="end"
-      className={styles.drawer}
-    >
-      <Toaster toasterId={toasterId} />
-
-      <DrawerHeader>
-        <DrawerHeaderTitle
-          action={
-            <Button
-              appearance="subtle"
-              icon={<Dismiss24Regular />}
-              onClick={onCloseInternal}
-              aria-label="Close"
-            />
-          }
-        >
-          Create key vault
-        </DrawerHeaderTitle>
+    <DrawerPanel open={open} onClose={onCloseInternal} width={600} aria-label="Create key vault">
+      <DrawerPanel.Header>
+        <DrawerPanel.Title icon={<Lock size={20} />}>Create key vault</DrawerPanel.Title>
+        <DrawerPanel.Actions>
+          <DrawerPanel.CloseButton />
+        </DrawerPanel.Actions>
+      </DrawerPanel.Header>
+      <DrawerPanel.Body>
         {wizard.tabList}
-      </DrawerHeader>
-
-      <DrawerBody className={styles.body}>
-        {wizard.stepContent}
-      </DrawerBody>
-
-      <DrawerFooter className={styles.footer}>
-        {wizard.footer}
-      </DrawerFooter>
-    </OverlayDrawer>
+        <Box sx={{ mt: 3 }}>{wizard.stepContent}</Box>
+      </DrawerPanel.Body>
+      <DrawerPanel.Footer>{wizard.footer}</DrawerPanel.Footer>
+    </DrawerPanel>
   );
 }

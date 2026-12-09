@@ -8,51 +8,92 @@
  * All types, constants, and validation helpers live in workerPoolTypes.ts to
  * keep this file a pure-component module (react-refresh requirement).
  *
- * Size card styles are imported from useSizeCardStyles so both this form
- * and the ClusterCreateDrawer system-pool step share an identical card grid.
+ * SizeCardGrid is exported so this form and the ClusterCreateDrawer
+ * system-pool step share an identical size card grid.
  */
 import {
-  Body1,
-  Body2,
-  Field,
-  InfoLabel,
-  Input,
-  makeStyles,
-  mergeClasses,
+  Box,
+  Card,
+  CardActionArea,
+  FormControlLabel,
+  FormLabel,
+  IconButton,
   Slider,
+  Stack,
   Switch,
-  tokens,
-} from '@fluentui/react-components';
+  TextField,
+  Tooltip,
+  Typography,
+} from '@wso2/oxygen-ui';
+import { Info } from '@wso2/oxygen-ui-icons-react';
+import { useId } from 'react';
 import { LabelEditor } from './LabelEditor';
 import { TaintEditor } from './TaintEditor';
-import { useSizeCardStyles } from './useSizeCardStyles';
 import {
   SIZES,
   validateWorkerPoolForm,
+  type PoolSize,
   type WorkerPoolFormValue,
 } from './workerPoolTypes';
 
-const useStyles = makeStyles({
-  form: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-  },
-  sliderRow: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: tokens.spacingHorizontalM,
-  },
-  sliderValue: {
-    minWidth: '80px',
-    fontWeight: tokens.fontWeightSemibold,
-  },
-  specsHint: {
-    fontSize: tokens.fontSizeBase200,
-    color: tokens.colorNeutralForeground3,
-    marginTop: tokens.spacingVerticalXS,
-  },
-});
+interface SizeCardGridProps {
+  /** Field label shown above the grid; the field is always required. */
+  label: string;
+  /** Extra explanation, shown in a tooltip next to the label. */
+  info: string;
+  value: PoolSize;
+  onChange: (size: PoolSize) => void;
+}
+
+/** The node size picker: one selectable card per size profile, two per row. */
+export function SizeCardGrid({ label, info, value, onChange }: SizeCardGridProps) {
+  const labelId = useId();
+  return (
+    <Box>
+      <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', mb: 1 }}>
+        <FormLabel component="div" required id={labelId}>
+          {label}
+        </FormLabel>
+        <Tooltip title={info} arrow>
+          <IconButton size="small" aria-label={`About ${label.toLowerCase()}`} sx={{ p: 0.25 }}>
+            <Info size={16} />
+          </IconButton>
+        </Tooltip>
+      </Stack>
+      <Box
+        role="radiogroup"
+        aria-labelledby={labelId}
+        sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}
+      >
+        {SIZES.map((s) => {
+          const selected = value === s.id;
+          return (
+            <Card
+              key={s.id}
+              variant="outlined"
+              sx={{
+                borderColor: selected ? 'primary.main' : 'divider',
+                bgcolor: selected ? 'action.selected' : 'background.paper',
+              }}
+            >
+              <CardActionArea
+                role="radio"
+                aria-checked={selected}
+                onClick={() => onChange(s.id)}
+                sx={{ p: 2 }}
+              >
+                <Typography variant="body1" sx={{ fontWeight: 600 }}>
+                  {s.label}
+                </Typography>
+                <Typography variant="body2">{s.specs}</Typography>
+              </CardActionArea>
+            </Card>
+          );
+        })}
+      </Box>
+    </Box>
+  );
+}
 
 interface WorkerPoolFormProps {
   value: WorkerPoolFormValue;
@@ -69,97 +110,91 @@ export function WorkerPoolForm({
   existingNames,
   showErrors = false,
 }: WorkerPoolFormProps) {
-  const styles = useStyles();
-  const cardStyles = useSizeCardStyles();
   const errors = showErrors ? validateWorkerPoolForm(value, existingNames) : {};
+  const countLabelId = useId();
+  const diskLabelId = useId();
 
   return (
-    <div className={styles.form}>
-      <Field
+    <Stack spacing={2.5}>
+      <TextField
         label="Pool name"
+        labelPlacement="top"
         required
-        hint='Lowercase, hyphens allowed. Must start with a letter, max 40 chars. "system" is reserved.'
-        validationState={errors.name ? 'error' : 'none'}
-        validationMessage={errors.name}
-      >
-        <Input
-          value={value.name}
-          onChange={(_, d) =>
-            onChange({ name: d.value.toLowerCase().replace(/[^a-z0-9-]/g, '') })
-          }
-          placeholder="workers-01"
-          autoFocus
-        />
-      </Field>
+        fullWidth
+        autoFocus
+        value={value.name}
+        onChange={(e) => onChange({ name: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '') })}
+        placeholder="workers-01"
+        error={Boolean(errors.name)}
+        helperText={
+          errors.name ??
+          'Lowercase, hyphens allowed. Must start with a letter, max 40 chars. "system" is reserved.'
+        }
+      />
 
-      <div>
-        <InfoLabel info="Each node in this pool uses this size profile." required>
-          Node size
-        </InfoLabel>
-      </div>
-      <div className={cardStyles.sizeGrid}>
-        {SIZES.map((s) => (
-          <div
-            key={s.id}
-            className={mergeClasses(
-              cardStyles.sizeCard,
-              value.size === s.id && cardStyles.sizeCardSelected,
-            )}
-            onClick={() => onChange({ size: s.id })}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => e.key === 'Enter' && onChange({ size: s.id })}
-          >
-            <Body1 className={cardStyles.sizeCardName}>{s.label}</Body1>
-            <Body2 className={cardStyles.sizeCardSpecs}>{s.specs}</Body2>
-          </div>
-        ))}
-      </div>
+      <SizeCardGrid
+        label="Node size"
+        info="Each node in this pool uses this size profile."
+        value={value.size}
+        onChange={(size) => onChange({ size })}
+      />
 
-      <Field
-        label="Node count"
-        hint="1 to 50 nodes."
-        validationState={errors.count ? 'error' : 'none'}
-        validationMessage={errors.count}
-      >
-        <div className={styles.sliderRow}>
+      <Box>
+        <FormLabel component="div" id={countLabelId}>
+          Node count
+        </FormLabel>
+        <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
           <Slider
             min={1}
             max={50}
             step={1}
             value={value.count}
-            onChange={(_, d) => onChange({ count: d.value })}
-            style={{ flex: 1 }}
+            onChange={(_e, v) => onChange({ count: v as number })}
+            aria-labelledby={countLabelId}
+            sx={{ flex: 1 }}
           />
-          <span className={styles.sliderValue}>
+          <Typography variant="body2" sx={{ minWidth: 80, fontWeight: 600 }}>
             {value.count} {value.count === 1 ? 'node' : 'nodes'}
-          </span>
-        </div>
-      </Field>
+          </Typography>
+        </Stack>
+        <Typography variant="caption" color={errors.count ? 'error.main' : 'text.secondary'}>
+          {errors.count ?? '1 to 50 nodes.'}
+        </Typography>
+      </Box>
 
-      <Field label="Override disk size">
-        <Switch
-          checked={value.diskOverride}
-          onChange={(_, d) => onChange({ diskOverride: d.checked })}
+      <Box>
+        <FormLabel component="div" id={diskLabelId}>
+          Override disk size
+        </FormLabel>
+        <FormControlLabel
+          control={
+            <Switch
+              checked={value.diskOverride}
+              onChange={(e) => onChange({ diskOverride: e.target.checked })}
+            />
+          }
           label={value.diskOverride ? 'Custom disk size' : 'Use size default'}
         />
         {value.diskOverride && (
-          <div className={styles.sliderRow} style={{ marginTop: tokens.spacingVerticalS }}>
+          <Stack direction="row" spacing={2} sx={{ alignItems: 'center', mt: 1 }}>
             <Slider
               min={40}
               max={500}
               step={10}
               value={value.diskGb}
-              onChange={(_, d) => onChange({ diskGb: d.value })}
-              style={{ flex: 1 }}
+              onChange={(_e, v) => onChange({ diskGb: v as number })}
+              aria-labelledby={diskLabelId}
+              sx={{ flex: 1 }}
             />
-            <span className={styles.sliderValue}>{value.diskGb} GB</span>
-          </div>
+            <Typography variant="body2" sx={{ minWidth: 80, fontWeight: 600 }}>
+              {value.diskGb} GB
+            </Typography>
+          </Stack>
         )}
-      </Field>
+      </Box>
 
       <TaintEditor taints={value.taints} onChange={(taints) => onChange({ taints })} />
       <LabelEditor labels={value.labels} onChange={(labels) => onChange({ labels })} />
-    </div>
+    </Stack>
   );
 }

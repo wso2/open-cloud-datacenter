@@ -1,51 +1,28 @@
 import {
-  Body1,
-  Button,
-  DrawerBody,
-  DrawerFooter,
-  DrawerHeader,
-  DrawerHeaderTitle,
-  Dropdown,
-  Field,
-  Input,
-  Link,
-  MessageBar,
-  MessageBarBody,
-  Option,
-  OverlayDrawer,
+  Alert,
+  Box,
+  DrawerPanel,
+  FormControlLabel,
+  FormLabel,
   Radio,
   RadioGroup,
-  SpinButton,
-  Toast,
-  ToastTitle,
-  Toaster,
-  makeStyles,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import { Dismiss24Regular } from '@fluentui/react-icons';
+  TextField,
+  Typography,
+} from '@wso2/oxygen-ui';
+import { Database } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useApi } from '../api/useApi';
 import { useActiveProject } from '../hooks/useActiveProject';
-import SubnetCreateDrawer from './legacy/FluentSubnetCreateDrawer';
-import VnetCreateDrawer from './legacy/FluentVnetCreateDrawer';
+import SubnetCreateDrawer from './SubnetCreateDrawer';
+import VnetCreateDrawer from './VnetCreateDrawer';
 import { ReviewSummary } from './wizard/ReviewSummary';
-import { useWizard } from './wizard/CreateWizard';
-import type { ValidationIssue } from './wizard/CreateWizard';
-
-const useStyles = makeStyles({
-  drawer: { width: '480px' },
-  hint: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 },
-  body: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-  },
-  footer: { justifyContent: 'space-between' },
-});
+import { useCreateWizard, type ValidationIssue } from './wizard/useCreateWizard';
+import { SelectField } from './form/SelectField';
+import { CreateNewLink } from './form/CreateNewLink';
+import { NumberField } from './form/NumberField';
+import { useToast } from './toast/useToast';
 
 // RDS-style instance classes supported by the dbaas controller.
 const INSTANCE_CLASSES = [
@@ -101,11 +78,9 @@ const STEP_BASICS = 'basics';
 const STEP_NETWORK = 'network';
 
 export default function DatabaseCreateDrawer({ open, onClose, onCreated }: Props) {
-  const styles = useStyles();
   const api = useApi();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
 
@@ -240,12 +215,7 @@ export default function DatabaseCreateDrawer({ open, onClose, onCreated }: Props
       wizardResetRef.current();
       onClose();
     },
-    onError: (e: Error) => {
-      dispatchToast(
-        <Toast><ToastTitle>Create failed: {e.message}</ToastTitle></Toast>,
-        { intent: 'error' },
-      );
-    },
+    onError: (e: Error) => toast.error(`Create failed: ${e.message}`),
   });
 
   // ── Review summary ─────────────────────────────────────────────────────────
@@ -273,79 +243,71 @@ export default function DatabaseCreateDrawer({ open, onClose, onCreated }: Props
               ]),
         ]}
       />
-      <MessageBar intent="info">
-        <MessageBarBody>
-          After the database becomes <strong>Active</strong>, retrieve its master credentials
-          from the database detail page. The credentials are shown <em>once</em> — save them
-          immediately.
-        </MessageBarBody>
-      </MessageBar>
+      <Alert severity="info">
+        After the database becomes <strong>Active</strong>, retrieve its master credentials from
+        the database detail page. The credentials are shown <em>once</em> — save them immediately.
+      </Alert>
     </>
   );
 
+  const vnetLabel = (v: VNet) =>
+    `${v.name} (${v.address_space.join(', ')})${v.status === 'ACTIVE' ? '' : ' (provisioning…)'}`;
+  const subnetLabel = (s: Subnet) =>
+    `${s.name} (${s.cidr})${s.status === 'ACTIVE' ? '' : ' (provisioning…)'}`;
+
   // ── Wizard ─────────────────────────────────────────────────────────────────
 
-  const wizard = useWizard({
+  const wizard = useCreateWizard({
     steps: [
       {
         id: STEP_BASICS,
         title: 'Basics',
         content: (
           <>
-            <Body1 className={styles.hint}>
-              Creates a managed PostgreSQL database on a dedicated VM. Provisioning takes
-              2–5 minutes; the page refreshes automatically while the database is starting up.
-            </Body1>
+            <Typography variant="body2" color="text.secondary">
+              Creates a managed PostgreSQL database on a dedicated VM. Provisioning takes 2–5
+              minutes; the page refreshes automatically while the database is starting up.
+            </Typography>
 
-            <Field
+            <TextField
               label="Name"
+              labelPlacement="top"
               required
-              hint="Lowercase + hyphens, 2–32 chars. Unique within the project."
-              validationState={name && !nameValid ? 'error' : 'none'}
-              validationMessage={
-                name && !nameValid ? 'Must match [a-z0-9][a-z0-9-]*[a-z0-9].' : undefined
+              fullWidth
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+              placeholder="e.g. orders-db"
+              error={Boolean(name) && !nameValid}
+              helperText={
+                name && !nameValid
+                  ? 'Must match [a-z0-9][a-z0-9-]*[a-z0-9].'
+                  : 'Lowercase + hyphens, 2–32 chars. Unique within the project.'
               }
-            >
-              <Input
-                value={name}
-                onChange={(_, d) => setName(d.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
-                placeholder="e.g. orders-db"
-                autoFocus
-              />
-            </Field>
+            />
 
-            <Field label="Instance class" required hint="Controls CPU and memory allocated to the database VM.">
-              <Dropdown
-                value={instanceClass}
-                selectedOptions={[instanceClass]}
-                onOptionSelect={(_, d) => setInstanceClass((d.optionValue ?? 'db.t3.medium') as InstanceClass)}
-              >
-                {INSTANCE_CLASSES.map((cls) => (
-                  <Option key={cls} value={cls}>{cls}</Option>
-                ))}
-              </Dropdown>
-            </Field>
-
-            <Field
-              label="Storage (GB)"
+            <SelectField
+              label="Instance class"
               required
-              hint="Data volume size. Cannot be reduced after creation."
-              validationState={!storageValid ? 'error' : 'none'}
-              validationMessage={!storageValid ? 'Must be at least 1 GB.' : undefined}
-            >
-              <SpinButton
-                value={storageGb}
-                onChange={(_, d) => {
-                  if (typeof d.value === 'number') setStorageGb(d.value);
-                  else if (d.displayValue) {
-                    const n = parseInt(d.displayValue, 10);
-                    if (!Number.isNaN(n)) setStorageGb(n);
-                  }
-                }}
-                min={1}
-                max={16000}
-              />
-            </Field>
+              helperText="Controls CPU and memory allocated to the database VM."
+              value={instanceClass}
+              onChange={(v) => setInstanceClass(v as InstanceClass)}
+              options={INSTANCE_CLASSES.map((cls) => ({ value: cls, label: cls }))}
+            />
+
+            <NumberField
+              label="Storage (GB)"
+              helperText={
+                !storageValid
+                  ? 'Must be at least 1 GB.'
+                  : 'Data volume size. Cannot be reduced after creation.'
+              }
+              error={!storageValid}
+              min={1}
+              max={16000}
+              value={storageGb}
+              onChange={setStorageGb}
+            />
           </>
         ),
       },
@@ -354,138 +316,87 @@ export default function DatabaseCreateDrawer({ open, onClose, onCreated }: Props
         title: 'Network',
         content: (
           <>
-            <Field label="Network mode" required hint="Where does this database live in the network?">
+            <Box>
+              <FormLabel component="div" required id="db-network-mode">
+                Network mode
+              </FormLabel>
               <RadioGroup
+                row
+                aria-labelledby="db-network-mode"
                 value={networkMode}
-                onChange={(_, d) => {
-                  setNetworkMode(d.value as 'vpc' | 'legacy');
+                onChange={(e) => {
+                  setNetworkMode(e.target.value as 'vpc' | 'legacy');
                   setVnetId('');
                   setSubnetId('');
                   setNadRef('');
                 }}
-                layout="horizontal"
               >
-                <Radio value="vpc" label="VPC (recommended)" />
-                <Radio value="legacy" label="Legacy bridge network" />
+                <FormControlLabel value="vpc" control={<Radio />} label="VPC (recommended)" />
+                <FormControlLabel value="legacy" control={<Radio />} label="Legacy bridge network" />
               </RadioGroup>
-            </Field>
+              <Typography variant="caption" color="text.secondary">
+                Where does this database live in the network?
+              </Typography>
+            </Box>
 
             {networkMode === 'vpc' && (
               <>
-                <div>
-                  <Field
+                <Box>
+                  <SelectField
                     label="VNet"
-                    hint="Optional — leave blank to auto-select the project default. Freshly-created VNets show as provisioning until ready."
-                  >
-                    <Dropdown
-                      placeholder={
-                        vnetsQuery.isLoading
-                          ? 'Loading VNets…'
-                          : vnets.length === 0
-                            ? 'No VNets yet — use Create new below'
-                            : 'Auto-select (recommended)'
-                      }
-                      value={
-                        selectedVnet
-                          ? `${selectedVnet.name} (${selectedVnet.address_space.join(', ')})${selectedVnet.status === 'ACTIVE' ? '' : ' (provisioning…)'}`
-                          : ''
-                      }
-                      selectedOptions={vnetId ? [vnetId] : []}
-                      onOptionSelect={(_, d) => {
-                        setVnetId(d.optionValue ?? '');
-                        setSubnetId('');
-                      }}
-                    >
-                      {vnets.map((v) => (
-                        <Option
-                          key={v.id}
-                          value={v.id}
-                          text={`${v.name} (${v.address_space.join(', ')})`}
-                        >
-                          {`${v.name} (${v.address_space.join(', ')})${v.status === 'ACTIVE' ? '' : ' (provisioning…)'}`}
-                        </Option>
-                      ))}
-                    </Dropdown>
-                  </Field>
-                  <Link
-                    as="button"
-                    type="button"
-                    onClick={() => setCreateVnetOpen(true)}
-                    style={{ fontSize: tokens.fontSizeBase200, marginTop: tokens.spacingVerticalXS }}
-                  >
-                    Create new
-                  </Link>
-                </div>
+                    helperText="Optional — leave blank to auto-select the project default. Freshly-created VNets show as provisioning until ready."
+                    placeholder={
+                      vnetsQuery.isLoading
+                        ? 'Loading VNets…'
+                        : vnets.length === 0
+                          ? 'No VNets yet — use Create new below'
+                          : 'Auto-select (recommended)'
+                    }
+                    value={vnetId}
+                    onChange={(v) => {
+                      setVnetId(v);
+                      setSubnetId('');
+                    }}
+                    options={vnets.map((v) => ({ value: v.id, label: vnetLabel(v) }))}
+                  />
+                  <CreateNewLink onClick={() => setCreateVnetOpen(true)} />
+                </Box>
 
-                <div>
-                  <Field
+                <Box>
+                  <SelectField
                     label="Subnet"
-                    hint="Optional — leave blank to auto-select. Freshly-created subnets show as provisioning until ready."
-                  >
-                    <Dropdown
-                      placeholder={
-                        !vnetId
-                          ? 'Pick a VNet first'
-                          : selectedVnet?.status !== 'ACTIVE'
-                            ? 'Waiting for VNet to be Active…'
-                            : subnetsQuery.isLoading
-                              ? 'Loading subnets…'
-                              : subnets.length === 0
-                                ? 'No subnets yet — use Create new below'
-                                : 'Auto-select (recommended)'
-                      }
-                      value={
-                        selectedSubnet
-                          ? selectedSubnet.status === 'ACTIVE'
-                            ? `${selectedSubnet.name} (${selectedSubnet.cidr})`
-                            : `${selectedSubnet.name} (${selectedSubnet.cidr}) (provisioning…)`
-                          : ''
-                      }
-                      selectedOptions={subnetId ? [subnetId] : []}
-                      onOptionSelect={(_, d) => setSubnetId(d.optionValue ?? '')}
-                      disabled={!vnetId || selectedVnet?.status !== 'ACTIVE'}
-                    >
-                      {subnets.map((s) => (
-                        <Option key={s.id} value={s.id} text={`${s.name} (${s.cidr})`}>
-                          {s.status === 'ACTIVE'
-                            ? `${s.name} (${s.cidr})`
-                            : `${s.name} (${s.cidr}) (provisioning…)`}
-                        </Option>
-                      ))}
-                    </Dropdown>
-                  </Field>
-                  <Link
-                    as="button"
-                    type="button"
-                    onClick={() => setCreateSubnetOpen(true)}
+                    helperText="Optional — leave blank to auto-select. Freshly-created subnets show as provisioning until ready."
+                    placeholder={
+                      !vnetId
+                        ? 'Pick a VNet first'
+                        : selectedVnet?.status !== 'ACTIVE'
+                          ? 'Waiting for VNet to be Active…'
+                          : subnetsQuery.isLoading
+                            ? 'Loading subnets…'
+                            : subnets.length === 0
+                              ? 'No subnets yet — use Create new below'
+                              : 'Auto-select (recommended)'
+                    }
+                    value={subnetId}
+                    onChange={setSubnetId}
                     disabled={!vnetId || selectedVnet?.status !== 'ACTIVE'}
-                    style={{ fontSize: tokens.fontSizeBase200, marginTop: tokens.spacingVerticalXS }}
-                  >
-                    Create new
-                  </Link>
-                </div>
+                    options={subnets.map((s) => ({ value: s.id, label: subnetLabel(s) }))}
+                  />
+                  <CreateNewLink onClick={() => setCreateSubnetOpen(true)} disabled={!vnetId || selectedVnet?.status !== 'ACTIVE'} />
+                </Box>
               </>
             )}
 
             {networkMode === 'legacy' && (
-              <Field
+              <SelectField
                 label="Bridge network"
                 required
-                hint="Pre-provisioned bridge network (Multus NAD). Most new databases should use VPC instead."
-              >
-                <Dropdown
-                  placeholder={networksQuery.isLoading ? 'Loading networks…' : 'Select a network'}
-                  value={selectedNetwork?.display_name ?? ''}
-                  selectedOptions={nadRef ? [nadRef] : []}
-                  onOptionSelect={(_, d) => setNadRef(d.optionValue ?? '')}
-                >
-                  {networksQuery.data?.map((n) => (
-                    <Option key={n.id} value={n.id} text={n.display_name}>
-                      {n.display_name}
-                    </Option>
-                  ))}
-                </Dropdown>
-              </Field>
+                helperText="Pre-provisioned bridge network (Multus NAD). Most new databases should use VPC instead."
+                placeholder={networksQuery.isLoading ? 'Loading networks…' : 'Select a network'}
+                value={nadRef}
+                onChange={setNadRef}
+                options={(networksQuery.data ?? []).map((n) => ({ value: n.id, label: n.display_name }))}
+              />
             )}
           </>
         ),
@@ -514,37 +425,20 @@ export default function DatabaseCreateDrawer({ open, onClose, onCreated }: Props
   // ── Render ─────────────────────────────────────────────────────────────────
 
   return (
-    <OverlayDrawer
-      open={open}
-      onOpenChange={(_, d) => !d.open && onCloseInternal()}
-      position="end"
-      className={styles.drawer}
-    >
-      <Toaster toasterId={toasterId} />
-
-      <DrawerHeader>
-        <DrawerHeaderTitle
-          action={
-            <Button
-              appearance="subtle"
-              icon={<Dismiss24Regular />}
-              onClick={onCloseInternal}
-              aria-label="Close"
-            />
-          }
-        >
-          Create database
-        </DrawerHeaderTitle>
-        {wizard.tabList}
-      </DrawerHeader>
-
-      <DrawerBody className={styles.body}>
-        {wizard.stepContent}
-      </DrawerBody>
-
-      <DrawerFooter className={styles.footer}>
-        {wizard.footer}
-      </DrawerFooter>
+    <>
+      <DrawerPanel open={open} onClose={onCloseInternal} width={600} aria-label="Create database">
+        <DrawerPanel.Header>
+          <DrawerPanel.Title icon={<Database size={20} />}>Create database</DrawerPanel.Title>
+          <DrawerPanel.Actions>
+            <DrawerPanel.CloseButton />
+          </DrawerPanel.Actions>
+        </DrawerPanel.Header>
+        <DrawerPanel.Body>
+          {wizard.tabList}
+          <Box sx={{ mt: 3 }}>{wizard.stepContent}</Box>
+        </DrawerPanel.Body>
+        <DrawerPanel.Footer>{wizard.footer}</DrawerPanel.Footer>
+      </DrawerPanel>
 
       <VnetCreateDrawer
         open={createVnetOpen}
@@ -566,6 +460,6 @@ export default function DatabaseCreateDrawer({ open, onClose, onCreated }: Props
         vnetId={vnetId}
         vnetAddressSpace={selectedVnet?.address_space ?? []}
       />
-    </OverlayDrawer>
+    </>
   );
 }
