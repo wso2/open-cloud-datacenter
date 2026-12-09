@@ -1,45 +1,39 @@
 import {
-  Body1,
-  Body2,
+  Box,
   Button,
-  DrawerBody,
-  DrawerFooter,
-  DrawerHeader,
-  DrawerHeaderTitle,
-  Dropdown,
-  Field,
-  InfoLabel,
-  Input,
-  Link,
-  Option,
-  OverlayDrawer,
+  Card,
+  CardActionArea,
+  DrawerPanel,
+  FormControlLabel,
+  FormLabel,
+  IconButton,
   Radio,
   RadioGroup,
   Slider,
+  Stack,
   Switch,
-  Toast,
-  ToastTitle,
-  Toaster,
-  makeStyles,
-  mergeClasses,
-  shorthands,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import { Add20Regular, Delete20Regular, Dismiss24Regular, Edit20Regular } from '@fluentui/react-icons';
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+  TextField,
+  Typography,
+} from '@wso2/oxygen-ui';
+import { Container, Pencil, Plus, Trash2 } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useApi } from '../api/useApi';
 import { useActiveProject } from '../hooks/useActiveProject';
-import SubnetCreateDrawer from './legacy/FluentSubnetCreateDrawer';
-import VnetCreateDrawer from './legacy/FluentVnetCreateDrawer';
+import SubnetCreateDrawer from './SubnetCreateDrawer';
+import VnetCreateDrawer from './VnetCreateDrawer';
 import { ReviewSummary } from './wizard/ReviewSummary';
-import { useWizard } from './wizard/CreateWizard';
-import type { ValidationIssue } from './wizard/CreateWizard';
-import { WorkerPoolForm } from './workerPool/WorkerPoolForm';
-import { useSizeCardStyles } from './workerPool/useSizeCardStyles';
+import { useCreateWizard, type ValidationIssue } from './wizard/useCreateWizard';
+import { SelectField } from './form/SelectField';
+import { CreateNewLink } from './form/CreateNewLink';
+import { useToast } from './toast/useToast';
+import { SizeCardGrid, WorkerPoolForm } from './workerPool/WorkerPoolForm';
 import {
   defaultWorkerPoolFormValue,
   workerPoolFormIsValid,
@@ -77,134 +71,6 @@ const STEP_WORKERS = 'workers';
 const STEP_IMAGE_NET = 'image-net';
 
 const MAX_WORKER_POOLS = 10;
-
-// ── Styles ────────────────────────────────────────────────────────────────────
-
-const useStyles = makeStyles({
-  drawer: { width: '640px' },
-  subtitle: { color: tokens.colorNeutralForeground3 },
-  body: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-  },
-  footer: { justifyContent: 'space-between' },
-  tabListWrapper: {
-    marginTop: tokens.spacingVerticalS,
-    marginBottom: tokens.spacingVerticalXS,
-    marginLeft: `-${tokens.spacingHorizontalS}`,
-  },
-  sliderRow: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: tokens.spacingHorizontalM,
-  },
-  sliderValue: {
-    minWidth: '80px',
-    fontWeight: tokens.fontWeightSemibold,
-  },
-  infoBox: {
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    borderRadius: tokens.borderRadiusMedium,
-    padding: tokens.spacingHorizontalM,
-    fontSize: tokens.fontSizeBase200,
-    color: tokens.colorNeutralForeground2,
-    lineHeight: tokens.lineHeightBase300,
-  },
-  countGrid: {
-    display: 'grid',
-    gridTemplateColumns: '1fr 1fr 1fr',
-    gap: tokens.spacingHorizontalM,
-  },
-  countCard: {
-    cursor: 'pointer',
-    padding: tokens.spacingHorizontalM,
-    ...shorthands.border('1px', 'solid', tokens.colorNeutralStroke2),
-    borderRadius: tokens.borderRadiusMedium,
-    transition: 'border-color 0.1s, background-color 0.1s',
-    ':hover': { ...shorthands.borderColor(tokens.colorBrandStroke1) },
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalXS,
-    textAlign: 'center',
-  },
-  countCardSelected: {
-    ...shorthands.borderColor(tokens.colorBrandStroke1),
-    backgroundColor: tokens.colorBrandBackground2,
-  },
-  countCardLabel: { fontWeight: tokens.fontWeightSemibold, fontSize: tokens.fontSizeBase300 },
-  countCardHint: { fontSize: tokens.fontSizeBase100, color: tokens.colorNeutralForeground3 },
-  workerPoolList: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalS,
-  },
-  workerPoolEntry: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: tokens.spacingHorizontalM,
-    ...shorthands.border('1px', 'solid', tokens.colorNeutralStroke2),
-    borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: tokens.colorNeutralBackground1,
-  },
-  workerPoolEntryInfo: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalXS,
-  },
-  workerPoolEntryName: {
-    fontWeight: tokens.fontWeightSemibold,
-    fontSize: tokens.fontSizeBase300,
-  },
-  workerPoolEntrySpecs: {
-    fontSize: tokens.fontSizeBase200,
-    color: tokens.colorNeutralForeground3,
-  },
-  workerPoolEntryActions: {
-    display: 'flex',
-    gap: tokens.spacingHorizontalXS,
-  },
-  inlineForm: {
-    ...shorthands.border('1px', 'solid', tokens.colorBrandStroke1),
-    borderRadius: tokens.borderRadiusMedium,
-    padding: tokens.spacingHorizontalL,
-    backgroundColor: tokens.colorBrandBackground2,
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalM,
-  },
-  inlineFormTitle: {
-    fontWeight: tokens.fontWeightSemibold,
-    fontSize: tokens.fontSizeBase300,
-    marginBottom: tokens.spacingVerticalXS,
-  },
-  inlineFormActions: {
-    display: 'flex',
-    justifyContent: 'flex-end',
-    gap: tokens.spacingHorizontalS,
-    marginTop: tokens.spacingVerticalS,
-  },
-  workerReviewTable: {
-    width: '100%',
-    borderCollapse: 'collapse',
-    fontSize: tokens.fontSizeBase200,
-  },
-  workerReviewTh: {
-    textAlign: 'left',
-    color: tokens.colorNeutralForeground3,
-    fontWeight: tokens.fontWeightRegular,
-    paddingBottom: tokens.spacingVerticalXS,
-    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
-  },
-  workerReviewTd: {
-    paddingTop: tokens.spacingVerticalXS,
-    paddingBottom: tokens.spacingVerticalXS,
-    paddingRight: tokens.spacingHorizontalM,
-    verticalAlign: 'middle',
-  },
-});
 
 // ── Local types ───────────────────────────────────────────────────────────────
 
@@ -285,12 +151,9 @@ export default function ClusterCreateDrawer({
   onClose,
   onCreated,
 }: ClusterCreateDrawerProps) {
-  const styles = useStyles();
-  const cardStyles = useSizeCardStyles();
   const api = useApi();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
 
@@ -445,14 +308,7 @@ export default function ClusterCreateDrawer({
       wizardResetRef.current();
       onClose();
     },
-    onError: (e: Error) => {
-      dispatchToast(
-        <Toast>
-          <ToastTitle>Create failed: {e.message}</ToastTitle>
-        </Toast>,
-        { intent: 'error' },
-      );
-    },
+    onError: (e: Error) => toast.error(`Create failed: ${e.message}`),
   });
 
   // ── Reset ─────────────────────────────────────────────────────────────────
@@ -613,73 +469,101 @@ export default function ClusterCreateDrawer({
       />
 
       {workerPools.length > 0 && (
-        <table className={styles.workerReviewTable}>
-          <thead>
-            <tr>
-              <th className={styles.workerReviewTh}>Name</th>
-              <th className={styles.workerReviewTh}>Size</th>
-              <th className={styles.workerReviewTh}>Count</th>
-              <th className={styles.workerReviewTh}>Disk</th>
-              <th className={styles.workerReviewTh}>Taints</th>
-              <th className={styles.workerReviewTh}>Labels</th>
-            </tr>
-          </thead>
-          <tbody>
+        <Table size="small" aria-label="Worker pools">
+          <TableHead>
+            <TableRow>
+              {['Name', 'Size', 'Count', 'Disk', 'Taints', 'Labels'].map((h) => (
+                <TableCell key={h} sx={{ color: 'text.secondary', fontWeight: 400 }}>
+                  {h}
+                </TableCell>
+              ))}
+            </TableRow>
+          </TableHead>
+          <TableBody>
             {workerPools.map(({ id, form }) => {
               const sizeEntry = SIZES.find((s) => s.id === form.size);
               return (
-                <tr key={id}>
-                  <td className={styles.workerReviewTd}>{form.name}</td>
-                  <td className={styles.workerReviewTd}>{sizeEntry?.label ?? form.size}</td>
-                  <td className={styles.workerReviewTd}>{form.count}</td>
-                  <td className={styles.workerReviewTd}>
-                    {form.diskOverride ? `${form.diskGb} GB` : 'default'}
-                  </td>
-                  <td className={styles.workerReviewTd}>
+                <TableRow key={id}>
+                  <TableCell>{form.name}</TableCell>
+                  <TableCell>{sizeEntry?.label ?? form.size}</TableCell>
+                  <TableCell>{form.count}</TableCell>
+                  <TableCell>{form.diskOverride ? `${form.diskGb} GB` : 'default'}</TableCell>
+                  <TableCell>
                     {form.taints.length > 0
                       ? `${form.taints.length} taint${form.taints.length !== 1 ? 's' : ''}`
                       : '—'}
-                  </td>
-                  <td className={styles.workerReviewTd}>
+                  </TableCell>
+                  <TableCell>
                     {form.labels.length > 0
                       ? `${form.labels.length} label${form.labels.length !== 1 ? 's' : ''}`
                       : '—'}
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               );
             })}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       )}
     </>
   );
 
+  const vnetLabel = (v: VNet) =>
+    `${v.name} (${v.address_space.join(', ')})${v.status === 'ACTIVE' ? '' : ' (provisioning…)'}`;
+  const subnetLabel = (s: Subnet) =>
+    `${s.name} (${s.cidr})${s.status === 'ACTIVE' ? '' : ' (provisioning…)'}`;
+
+  // Neutral explanatory panel at the top of the system and worker pool steps.
+  const infoBoxSx = {
+    p: 1.5,
+    border: 1,
+    borderColor: 'divider',
+    borderRadius: 1,
+    bgcolor: 'action.hover',
+  } as const;
+
+  // The bordered panel that holds the add/edit worker pool form.
+  const inlineFormSx = {
+    p: 2,
+    border: 1,
+    borderColor: 'primary.main',
+    borderRadius: 1,
+  } as const;
+
+  const inlineFormActions = (saveLabel: string) => (
+    <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end', mt: 2 }}>
+      <Button variant="text" size="small" onClick={cancelInlineForm}>
+        Cancel
+      </Button>
+      <Button variant="contained" size="small" onClick={commitInlineForm}>
+        {saveLabel}
+      </Button>
+    </Stack>
+  );
+
   // ── Wizard ────────────────────────────────────────────────────────────────
 
-  const wizard = useWizard({
+  const wizard = useCreateWizard({
     steps: [
       {
         id: STEP_BASICS,
         title: 'Basics',
         content: (
-          <Field
+          <TextField
             label="Name"
+            labelPlacement="top"
             required
-            hint="Lowercase letters, numbers and hyphens. 3-32 chars. Unique within the project."
-            validationState={name && !nameValid ? 'error' : 'none'}
-            validationMessage={
+            fullWidth
+            autoFocus
+            value={name}
+            onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+            placeholder="e.g. web-cluster-prod"
+            error={Boolean(name) && !nameValid}
+            helperText={
               name && !nameValid
                 ? 'Must start with a letter; lowercase letters, numbers, hyphens only; 3-32 chars.'
-                : undefined
+                : 'Lowercase letters, numbers and hyphens. 3-32 chars. Unique within the project.'
             }
-          >
-            <Input
-              value={name}
-              onChange={(_, d) => setName(d.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
-              placeholder="e.g. apim-cluster-prod"
-              autoFocus
-            />
-          </Field>
+          />
         ),
       },
       {
@@ -687,86 +571,98 @@ export default function ClusterCreateDrawer({
         title: 'System pool',
         content: (
           <>
-            <div className={styles.infoBox}>
-              The <strong>system node pool</strong> runs the cluster&apos;s control plane and
-              etcd. User workloads do not schedule here. Use 3 or 5 nodes for high availability.
-            </div>
+            <Box sx={infoBoxSx}>
+              <Typography variant="body2" color="text.secondary">
+                The <strong>system node pool</strong> runs the cluster&apos;s control plane and
+                etcd. User workloads do not schedule here. Use 3 or 5 nodes for high availability.
+              </Typography>
+            </Box>
 
-            <div>
-              <InfoLabel info="Each node in the system pool uses this size profile." required>
-                System node size
-              </InfoLabel>
-            </div>
-            <div className={cardStyles.sizeGrid}>
-              {SIZES.map((s) => (
-                <div
-                  key={s.id}
-                  className={mergeClasses(
-                    cardStyles.sizeCard,
-                    sysSize === s.id && cardStyles.sizeCardSelected,
-                  )}
-                  onClick={() => setSysSize(s.id)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => e.key === 'Enter' && setSysSize(s.id)}
-                >
-                  <Body1 className={cardStyles.sizeCardName}>{s.label}</Body1>
-                  <Body2 className={cardStyles.sizeCardSpecs}>{s.specs}</Body2>
-                </div>
-              ))}
-            </div>
+            <SizeCardGrid
+              label="System node size"
+              info="Each node in the system pool uses this size profile."
+              value={sysSize}
+              onChange={setSysSize}
+            />
 
-            <Field
-              label="System node count"
-              required
-              hint="etcd quorum requires 1 (dev/test), 3 (HA), or 5 (large HA) nodes."
-            >
-              <div className={styles.countGrid}>
-                {SYSTEM_COUNTS.map((c) => (
-                  <div
-                    key={c.value}
-                    className={mergeClasses(
-                      styles.countCard,
-                      sysCount === c.value && styles.countCardSelected,
-                    )}
-                    onClick={() => setSysCount(c.value)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => e.key === 'Enter' && setSysCount(c.value)}
-                  >
-                    <span className={styles.countCardLabel}>{c.label}</span>
-                    <span className={styles.countCardHint}>{c.hint}</span>
-                  </div>
-                ))}
-              </div>
-            </Field>
+            <Box>
+              <FormLabel component="div" required id="cluster-system-count" sx={{ mb: 1 }}>
+                System node count
+              </FormLabel>
+              <Box
+                role="radiogroup"
+                aria-labelledby="cluster-system-count"
+                sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 1.5 }}
+              >
+                {SYSTEM_COUNTS.map((c) => {
+                  const selected = sysCount === c.value;
+                  return (
+                    <Card
+                      key={c.value}
+                      variant="outlined"
+                      sx={{
+                        borderColor: selected ? 'primary.main' : 'divider',
+                        bgcolor: selected ? 'action.selected' : 'background.paper',
+                      }}
+                    >
+                      <CardActionArea
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => setSysCount(c.value)}
+                        sx={{ p: 1.5, height: '100%', textAlign: 'center' }}
+                      >
+                        <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                          {c.label}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          {c.hint}
+                        </Typography>
+                      </CardActionArea>
+                    </Card>
+                  );
+                })}
+              </Box>
+              <Typography variant="caption" color="text.secondary">
+                etcd quorum requires 1 (dev/test), 3 (HA), or 5 (large HA) nodes.
+              </Typography>
+            </Box>
 
-            <Field label="Override disk size per node">
-              <Switch
-                checked={sysDiskOverride}
-                onChange={(_, d) => setSysDiskOverride(d.checked)}
+            <Box>
+              <FormLabel component="div" id="cluster-system-disk">
+                Override disk size per node
+              </FormLabel>
+              <FormControlLabel
+                control={
+                  <Switch
+                    checked={sysDiskOverride}
+                    onChange={(e) => setSysDiskOverride(e.target.checked)}
+                  />
+                }
                 label={sysDiskOverride ? 'Custom disk size' : 'Use size default'}
               />
               {sysDiskOverride && (
-                <div className={styles.sliderRow} style={{ marginTop: tokens.spacingVerticalS }}>
+                <Stack direction="row" spacing={2} sx={{ alignItems: 'center', mt: 1 }}>
                   <Slider
                     min={40}
                     max={500}
                     step={10}
                     value={sysDiskGb}
-                    onChange={(_, d) => setSysDiskGb(d.value)}
-                    style={{ flex: 1 }}
+                    onChange={(_e, v) => setSysDiskGb(v as number)}
+                    aria-labelledby="cluster-system-disk"
+                    sx={{ flex: 1 }}
                   />
-                  <span className={styles.sliderValue}>{sysDiskGb} GB</span>
-                </div>
+                  <Typography variant="body2" sx={{ minWidth: 80, fontWeight: 600 }}>
+                    {sysDiskGb} GB
+                  </Typography>
+                </Stack>
               )}
-            </Field>
+            </Box>
 
-            <Body2 className={styles.subtitle}>
+            <Typography variant="body2" color="text.secondary">
               {sysCount} × {selectedSysSize.label} = {sysCpuPerNode[sysSize] * sysCount} vCPU ·{' '}
               {sysRamPerNode[sysSize] * sysCount} GB RAM
               {sysDiskOverride ? ` · ${sysDiskGb} GB disk per node` : ''}
-            </Body2>
+            </Typography>
           </>
         ),
       },
@@ -775,21 +671,23 @@ export default function ClusterCreateDrawer({
         title: 'Worker pools',
         content: (
           <>
-            <div className={styles.infoBox}>
-              <strong>Worker pools</strong> run your workloads. Add one or more now, or skip
-              and add them later from the cluster&apos;s Node pools tab once the cluster is Active.
-            </div>
+            <Box sx={infoBoxSx}>
+              <Typography variant="body2" color="text.secondary">
+                <strong>Worker pools</strong> run your workloads. Add one or more now, or skip and
+                add them later from the cluster&apos;s Node pools tab once the cluster is Active.
+              </Typography>
+            </Box>
 
             {workerPools.length > 0 && (
-              <div className={styles.workerPoolList}>
+              <Stack spacing={1}>
                 {workerPools.map((entry) => {
                   const isEditing = inlineFormMode === entry.id;
                   if (isEditing) {
                     return (
-                      <div key={entry.id} className={styles.inlineForm}>
-                        <div className={styles.inlineFormTitle}>
+                      <Box key={entry.id} sx={inlineFormSx}>
+                        <Typography variant="body2" sx={{ fontWeight: 600, mb: 2 }}>
                           Edit worker pool &quot;{entry.form.name}&quot;
-                        </div>
+                        </Typography>
                         <WorkerPoolForm
                           value={inlineFormValue}
                           onChange={(patch) =>
@@ -798,90 +696,91 @@ export default function ClusterCreateDrawer({
                           existingNames={takenNames(entry.id)}
                           showErrors={inlineFormShowErrors}
                         />
-                        <div className={styles.inlineFormActions}>
-                          <Button appearance="subtle" size="small" onClick={cancelInlineForm}>
-                            Cancel
-                          </Button>
-                          <Button appearance="primary" size="small" onClick={commitInlineForm}>
-                            Save
-                          </Button>
-                        </div>
-                      </div>
+                        {inlineFormActions('Save')}
+                      </Box>
                     );
                   }
                   return (
-                    <div key={entry.id} className={styles.workerPoolEntry}>
-                      <div className={styles.workerPoolEntryInfo}>
-                        <span className={styles.workerPoolEntryName}>{entry.form.name}</span>
-                        <span className={styles.workerPoolEntrySpecs}>
+                    <Stack
+                      key={entry.id}
+                      direction="row"
+                      sx={{
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        p: 1.5,
+                        border: 1,
+                        borderColor: 'divider',
+                        borderRadius: 1,
+                        bgcolor: 'background.paper',
+                      }}
+                    >
+                      <Box>
+                        <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                          {entry.form.name}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
                           {poolSummary(entry.form)}
-                        </span>
-                      </div>
-                      <div className={styles.workerPoolEntryActions}>
-                        <Button
-                          appearance="subtle"
-                          icon={<Edit20Regular />}
+                        </Typography>
+                      </Box>
+                      <Stack direction="row" spacing={0.5}>
+                        <IconButton
                           size="small"
                           aria-label={`Edit ${entry.form.name}`}
                           onClick={() => openEditForm(entry)}
                           disabled={inlineFormMode !== null}
-                        />
-                        <Button
-                          appearance="subtle"
-                          icon={<Delete20Regular />}
+                        >
+                          <Pencil size={18} />
+                        </IconButton>
+                        <IconButton
                           size="small"
                           aria-label={`Remove ${entry.form.name}`}
                           onClick={() => removePool(entry.id)}
-                        />
-                      </div>
-                    </div>
+                        >
+                          <Trash2 size={18} />
+                        </IconButton>
+                      </Stack>
+                    </Stack>
                   );
                 })}
-              </div>
+              </Stack>
             )}
 
             {inlineFormMode === 'new' && (
-              <div className={styles.inlineForm}>
-                <div className={styles.inlineFormTitle}>New worker pool</div>
+              <Box sx={inlineFormSx}>
+                <Typography variant="body2" sx={{ fontWeight: 600, mb: 2 }}>
+                  New worker pool
+                </Typography>
                 <WorkerPoolForm
                   value={inlineFormValue}
-                  onChange={(patch) =>
-                    setInlineFormValue((prev) => ({ ...prev, ...patch }))
-                  }
+                  onChange={(patch) => setInlineFormValue((prev) => ({ ...prev, ...patch }))}
                   existingNames={takenNames()}
                   showErrors={inlineFormShowErrors}
                 />
-                <div className={styles.inlineFormActions}>
-                  <Button appearance="subtle" size="small" onClick={cancelInlineForm}>
-                    Cancel
-                  </Button>
-                  <Button appearance="primary" size="small" onClick={commitInlineForm}>
-                    Add pool
-                  </Button>
-                </div>
-              </div>
+                {inlineFormActions('Add pool')}
+              </Box>
             )}
 
             {inlineFormMode === null && (
-              <Button
-                appearance="secondary"
-                icon={<Add20Regular />}
-                onClick={openAddForm}
-                disabled={atMaxWorkerPools}
-                style={{ alignSelf: 'flex-start' }}
-              >
-                {atMaxWorkerPools
-                  ? 'Maximum 10 worker pools reached'
-                  : workerPools.length === 0
-                    ? 'Add worker pool'
-                    : 'Add another worker pool'}
-              </Button>
+              <Box>
+                <Button
+                  variant="outlined"
+                  startIcon={<Plus size={16} />}
+                  onClick={openAddForm}
+                  disabled={atMaxWorkerPools}
+                >
+                  {atMaxWorkerPools
+                    ? 'Maximum 10 worker pools reached'
+                    : workerPools.length === 0
+                      ? 'Add worker pool'
+                      : 'Add another worker pool'}
+                </Button>
+              </Box>
             )}
 
             {workerPools.length === 0 && inlineFormMode === null && (
-              <Body2 className={styles.subtitle}>
+              <Typography variant="body2" color="text.secondary">
                 No worker pools added. The cluster will have a system pool only.
-              </Body2>
+              </Typography>
             )}
           </>
         ),
@@ -891,173 +790,102 @@ export default function ClusterCreateDrawer({
         title: 'Image & Network',
         content: (
           <>
-            <Field label="Kubernetes version" required>
-              <Dropdown
-                value={selectedVersion?.label ?? ''}
-                selectedOptions={[k8sVersion]}
-                onOptionSelect={(_, d) => setK8sVersion(d.optionValue ?? K8S_VERSIONS[0].value)}
-              >
-                {K8S_VERSIONS.map((v) => (
-                  <Option key={v.value} value={v.value} text={v.label}>
-                    {v.label}
-                  </Option>
-                ))}
-              </Dropdown>
-            </Field>
-            <Field label="Image" required hint="Base OS image for every node.">
-              <Dropdown
-                placeholder={imagesQuery.isLoading ? 'Loading images…' : 'Select an image'}
-                value={selectedImage?.display_name ?? ''}
-                selectedOptions={imageId ? [imageId] : []}
-                onOptionSelect={(_, d) => setImageId(d.optionValue ?? '')}
-              >
-                {imagesQuery.data?.map((i) => (
-                  <Option key={i.id} value={i.id} text={i.display_name}>
-                    {i.display_name}
-                  </Option>
-                ))}
-              </Dropdown>
-            </Field>
-            <Field label="Network" required hint="Where do the cluster nodes live in the network?">
+            <SelectField
+              label="Kubernetes version"
+              required
+              value={k8sVersion}
+              onChange={setK8sVersion}
+              options={K8S_VERSIONS.map((v) => ({ value: v.value, label: v.label }))}
+            />
+            <SelectField
+              label="Image"
+              required
+              helperText="Base OS image for every node."
+              placeholder={imagesQuery.isLoading ? 'Loading images…' : 'Select an image'}
+              value={imageId}
+              onChange={setImageId}
+              options={(imagesQuery.data ?? []).map((i) => ({ value: i.id, label: i.display_name }))}
+            />
+            <Box>
+              <FormLabel component="div" required id="cluster-network-mode">
+                Network
+              </FormLabel>
               <RadioGroup
+                row
+                aria-labelledby="cluster-network-mode"
                 value={networkMode}
-                onChange={(_, d) => setNetworkMode(d.value as 'vpc' | 'legacy')}
-                layout="horizontal"
+                onChange={(e) => setNetworkMode(e.target.value as 'vpc' | 'legacy')}
               >
-                <Radio value="vpc" label="VPC (recommended)" />
-                <Radio value="legacy" label="Legacy bridge network" />
+                <FormControlLabel value="vpc" control={<Radio />} label="VPC (recommended)" />
+                <FormControlLabel value="legacy" control={<Radio />} label="Legacy bridge network" />
               </RadioGroup>
-            </Field>
+              <Typography variant="caption" color="text.secondary">
+                Where do the cluster nodes live in the network?
+              </Typography>
+            </Box>
 
             {networkMode === 'vpc' && (
               <>
-                <div>
-                  <Field
+                <Box>
+                  <SelectField
                     label="VNet"
                     required
-                    hint="Pick the virtual network the cluster nodes join. Freshly-created VNets show as provisioning until ready."
-                  >
-                    <Dropdown
-                      placeholder={
-                        vnetsQuery.isLoading
-                          ? 'Loading VNets…'
-                          : vnets.length === 0
-                            ? 'No VNets yet — use Create new below'
-                            : 'Select a VNet'
-                      }
-                      value={
-                        selectedVnet
-                          ? `${selectedVnet.name} (${selectedVnet.address_space.join(', ')})${
-                              selectedVnet.status === 'ACTIVE' ? '' : ' (provisioning…)'
-                            }`
-                          : ''
-                      }
-                      selectedOptions={vnetId ? [vnetId] : []}
-                      onOptionSelect={(_, d) => {
-                        setVnetId(d.optionValue ?? '');
-                        setSubnetId('');
-                      }}
-                    >
-                      {vnets.map((v) => (
-                        <Option
-                          key={v.id}
-                          value={v.id}
-                          text={`${v.name} (${v.address_space.join(', ')})`}
-                        >
-                          {`${v.name} (${v.address_space.join(', ')})${
-                            v.status === 'ACTIVE' ? '' : ' (provisioning…)'
-                          }`}
-                        </Option>
-                      ))}
-                    </Dropdown>
-                  </Field>
-                  <Link
-                    as="button"
-                    type="button"
-                    onClick={() => setCreateVnetOpen(true)}
-                    style={{
-                      fontSize: tokens.fontSizeBase200,
-                      marginTop: tokens.spacingVerticalXS,
+                    helperText="Pick the virtual network the cluster nodes join. Freshly-created VNets show as provisioning until ready."
+                    placeholder={
+                      vnetsQuery.isLoading
+                        ? 'Loading VNets…'
+                        : vnets.length === 0
+                          ? 'No VNets yet — use Create new below'
+                          : 'Select a VNet'
+                    }
+                    value={vnetId}
+                    onChange={(v) => {
+                      setVnetId(v);
+                      setSubnetId('');
                     }}
-                  >
-                    Create new
-                  </Link>
-                </div>
-                <div>
-                  <Field
+                    options={vnets.map((v) => ({ value: v.id, label: vnetLabel(v) }))}
+                  />
+                  <CreateNewLink onClick={() => setCreateVnetOpen(true)} />
+                </Box>
+                <Box>
+                  <SelectField
                     label="Subnet"
                     required
-                    hint="Nodes get an IP from this subnet's CIDR. Freshly-created subnets show as provisioning until ready."
-                  >
-                    <Dropdown
-                      placeholder={
-                        !vnetId
-                          ? 'Pick a VNet first'
-                          : selectedVnet?.status !== 'ACTIVE'
-                            ? 'Waiting for VNet to be Active…'
-                            : subnetsQuery.isLoading
-                              ? 'Loading subnets…'
-                              : subnets.length === 0
-                                ? 'No subnets yet — use Create new below'
-                                : 'Select a subnet'
-                      }
-                      value={
-                        selectedSubnet
-                          ? selectedSubnet.status === 'ACTIVE'
-                            ? `${selectedSubnet.name} (${selectedSubnet.cidr})`
-                            : `${selectedSubnet.name} (${selectedSubnet.cidr}) (provisioning…)`
-                          : ''
-                      }
-                      selectedOptions={subnetId ? [subnetId] : []}
-                      onOptionSelect={(_, d) => setSubnetId(d.optionValue ?? '')}
-                      disabled={!vnetId || selectedVnet?.status !== 'ACTIVE'}
-                    >
-                      {subnets.map((s) => (
-                        <Option key={s.id} value={s.id} text={`${s.name} (${s.cidr})`}>
-                          {s.status === 'ACTIVE'
-                            ? `${s.name} (${s.cidr})`
-                            : `${s.name} (${s.cidr}) (provisioning…)`}
-                        </Option>
-                      ))}
-                    </Dropdown>
-                  </Field>
-                  <Link
-                    as="button"
-                    type="button"
+                    helperText="Nodes get an IP from this subnet's CIDR. Freshly-created subnets show as provisioning until ready."
+                    placeholder={
+                      !vnetId
+                        ? 'Pick a VNet first'
+                        : selectedVnet?.status !== 'ACTIVE'
+                          ? 'Waiting for VNet to be Active…'
+                          : subnetsQuery.isLoading
+                            ? 'Loading subnets…'
+                            : subnets.length === 0
+                              ? 'No subnets yet — use Create new below'
+                              : 'Select a subnet'
+                    }
+                    value={subnetId}
+                    onChange={setSubnetId}
+                    disabled={!vnetId || selectedVnet?.status !== 'ACTIVE'}
+                    options={subnets.map((s) => ({ value: s.id, label: subnetLabel(s) }))}
+                  />
+                  <CreateNewLink
                     onClick={() => setCreateSubnetOpen(true)}
                     disabled={!vnetId || selectedVnet?.status !== 'ACTIVE'}
-                    style={{
-                      fontSize: tokens.fontSizeBase200,
-                      marginTop: tokens.spacingVerticalXS,
-                    }}
-                  >
-                    Create new
-                  </Link>
-                </div>
+                  />
+                </Box>
               </>
             )}
 
             {networkMode === 'legacy' && (
-              <Field
+              <SelectField
                 label="Bridge network"
                 required
-                hint="Pre-provisioned bridge networks. Most new clusters should use a VPC instead."
-              >
-                <Dropdown
-                  placeholder={
-                    networksQuery.isLoading ? 'Loading networks…' : 'Select a network'
-                  }
-                  value={selectedNetwork?.display_name ?? ''}
-                  selectedOptions={networkId ? [networkId] : []}
-                  onOptionSelect={(_, d) => setNetworkId(d.optionValue ?? '')}
-                >
-                  {networksQuery.data?.map((n) => (
-                    <Option key={n.id} value={n.id} text={n.display_name}>
-                      {n.display_name}
-                    </Option>
-                  ))}
-                </Dropdown>
-              </Field>
+                helperText="Pre-provisioned bridge networks. Most new clusters should use a VPC instead."
+                placeholder={networksQuery.isLoading ? 'Loading networks…' : 'Select a network'}
+                value={networkId}
+                onChange={setNetworkId}
+                options={(networksQuery.data ?? []).map((n) => ({ value: n.id, label: n.display_name }))}
+              />
             )}
           </>
         ),
@@ -1073,7 +901,7 @@ export default function ClusterCreateDrawer({
     submitting: createMutation.isPending,
     submitError: createMutation.isError ? (createMutation.error as Error).message : null,
     extraFooterAction: (goToNext) => (
-      <Button appearance="subtle" onClick={goToNext}>
+      <Button variant="text" onClick={goToNext}>
         Skip
       </Button>
     ),
@@ -1096,41 +924,31 @@ export default function ClusterCreateDrawer({
   // ── Render ────────────────────────────────────────────────────────────────
 
   return (
-    <OverlayDrawer
-      open={open}
-      onOpenChange={(_, d) => !d.open && onCloseInternal()}
-      position="end"
-      className={styles.drawer}
-    >
-      <Toaster toasterId={toasterId} />
-
-      <DrawerHeader>
-        <DrawerHeaderTitle
-          action={
-            <Button
-              appearance="subtle"
-              icon={<Dismiss24Regular />}
-              onClick={onCloseInternal}
-              aria-label="Close"
-            />
-          }
-        >
-          Create Kubernetes cluster
-        </DrawerHeaderTitle>
-        <Body1 className={styles.subtitle}>
-          Provision a managed Kubernetes cluster. Provisioning is asynchronous and takes ~5
-          minutes.
-        </Body1>
-        {wizard.tabList}
-      </DrawerHeader>
-
-      <DrawerBody className={styles.body}>
-        {wizard.stepContent}
-      </DrawerBody>
-
-      <DrawerFooter className={styles.footer}>
-        {wizard.footer}
-      </DrawerFooter>
+    <>
+      <DrawerPanel
+        open={open}
+        onClose={onCloseInternal}
+        width={640}
+        aria-label="Create Kubernetes cluster"
+      >
+        <DrawerPanel.Header>
+          <DrawerPanel.Title icon={<Container size={20} />}>
+            Create Kubernetes cluster
+          </DrawerPanel.Title>
+          <DrawerPanel.Actions>
+            <DrawerPanel.CloseButton />
+          </DrawerPanel.Actions>
+        </DrawerPanel.Header>
+        <DrawerPanel.Body>
+          <Typography variant="body2" color="text.secondary">
+            Provision a managed Kubernetes cluster. Provisioning is asynchronous and takes ~5
+            minutes.
+          </Typography>
+          {wizard.tabList}
+          <Box sx={{ mt: 3 }}>{wizard.stepContent}</Box>
+        </DrawerPanel.Body>
+        <DrawerPanel.Footer>{wizard.footer}</DrawerPanel.Footer>
+      </DrawerPanel>
 
       <VnetCreateDrawer
         open={createVnetOpen}
@@ -1152,6 +970,6 @@ export default function ClusterCreateDrawer({
         vnetId={vnetId}
         vnetAddressSpace={selectedVnet?.address_space ?? []}
       />
-    </OverlayDrawer>
+    </>
   );
 }

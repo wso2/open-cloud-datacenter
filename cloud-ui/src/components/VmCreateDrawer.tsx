@@ -7,7 +7,6 @@ import {
   DrawerPanel,
   FormControlLabel,
   FormLabel,
-  Link,
   Radio,
   RadioGroup,
   Slider,
@@ -28,6 +27,7 @@ import { useCreateWizard, type ValidationIssue } from './wizard/useCreateWizard'
 import { useCan } from '../api/useCan';
 import { PermissionTooltip } from './PermissionTooltip';
 import { SelectField } from './form/SelectField';
+import { CreateNewLink } from './form/CreateNewLink';
 import { useToast } from './toast/useToast';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -485,16 +485,7 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
                     when={!canCreateVnet}
                     reason="You need write access on this tenant to create VNets"
                   >
-                    <Link
-                      component="button"
-                      type="button"
-                      variant="body2"
-                      onClick={() => setCreateVnetOpen(true)}
-                      disabled={!canCreateVnet}
-                      sx={{ mt: 0.5 }}
-                    >
-                      Create new
-                    </Link>
+                    <CreateNewLink onClick={() => setCreateVnetOpen(true)} disabled={!canCreateVnet} />
                   </PermissionTooltip>
                 </Box>
                 <Box>
@@ -522,16 +513,7 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
                     when={!canCreateSubnet}
                     reason="You need write access on this tenant to create subnets"
                   >
-                    <Link
-                      component="button"
-                      type="button"
-                      variant="body2"
-                      onClick={() => setCreateSubnetOpen(true)}
-                      disabled={!canCreateSubnet || !vnetId || selectedVnet?.status !== 'ACTIVE'}
-                      sx={{ mt: 0.5 }}
-                    >
-                      Create new
-                    </Link>
+                    <CreateNewLink onClick={() => setCreateSubnetOpen(true)} disabled={!canCreateSubnet || !vnetId || selectedVnet?.status !== 'ACTIVE'} />
                   </PermissionTooltip>
                 </Box>
               </>

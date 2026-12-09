@@ -10,6 +10,7 @@ import { ReviewSummary } from './wizard/ReviewSummary';
 import { useCreateWizard, type ValidationIssue } from './wizard/useCreateWizard';
 import { CidrPreview } from './form/CidrPreview';
 import { useToast } from './toast/useToast';
+import { useFocusOnOpen } from './form/useFocusOnOpen';
 
 // Single region today (`lk`); once regions are dynamic, plumb the parent
 // VNet's region through as a prop.
@@ -56,6 +57,7 @@ export default function SubnetCreateDrawer({
   const api = useApi();
   const queryClient = useQueryClient();
   const toast = useToast();
+  const nameRef = useFocusOnOpen<HTMLInputElement>(open);
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
 
@@ -234,6 +236,7 @@ export default function SubnetCreateDrawer({
               required
               fullWidth
               autoFocus
+              inputRef={nameRef}
               value={name}
               onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
               placeholder="e.g. app-subnet"

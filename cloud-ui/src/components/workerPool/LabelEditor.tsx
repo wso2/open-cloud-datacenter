@@ -1,32 +1,5 @@
-import {
-  Button,
-  Field,
-  Input,
-  makeStyles,
-  tokens,
-} from '@fluentui/react-components';
-import { Add20Regular, Delete20Regular } from '@fluentui/react-icons';
-
-const useStyles = makeStyles({
-  labelRow: {
-    display: 'grid',
-    gridTemplateColumns: '1fr 1fr auto',
-    gap: tokens.spacingHorizontalS,
-    alignItems: 'end',
-  },
-  sectionTitle: {
-    fontWeight: tokens.fontWeightSemibold,
-    fontSize: tokens.fontSizeBase300,
-    marginBottom: tokens.spacingVerticalXS,
-  },
-  infoText: {
-    color: tokens.colorNeutralForeground3,
-    fontSize: tokens.fontSizeBase200,
-  },
-  addRowBtn: {
-    alignSelf: 'flex-start',
-  },
-});
+import { Box, Button, IconButton, Stack, TextField, Typography } from '@wso2/oxygen-ui';
+import { Plus, Trash2 } from '@wso2/oxygen-ui-icons-react';
 
 export interface LabelPair {
   key: string;
@@ -39,8 +12,6 @@ export interface LabelEditorProps {
 }
 
 export function LabelEditor({ labels, onChange }: LabelEditorProps) {
-  const styles = useStyles();
-
   const add = () => {
     if (labels.length >= 50) return;
     onChange([...labels, { key: '', value: '' }]);
@@ -52,47 +23,59 @@ export function LabelEditor({ labels, onChange }: LabelEditorProps) {
     onChange(labels.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS }}>
-      <div className={styles.sectionTitle}>
-        Labels <span className={styles.infoText}>(max 50)</span>
-      </div>
+    <Stack spacing={1}>
+      <Typography variant="body2" sx={{ fontWeight: 600 }}>
+        Labels{' '}
+        <Typography component="span" variant="caption" color="text.secondary">
+          (max 50)
+        </Typography>
+      </Typography>
       {labels.map((l, i) => (
-        <div key={i} className={styles.labelRow}>
-          <Field label={i === 0 ? 'Key' : undefined}>
-            <Input
-              value={l.key}
-              onChange={(_, d) => update(i, { key: d.value })}
-              placeholder="team"
-              size="small"
-            />
-          </Field>
-          <Field label={i === 0 ? 'Value' : undefined}>
-            <Input
-              value={l.value}
-              onChange={(_, d) => update(i, { value: d.value })}
-              placeholder="ml"
-              size="small"
-            />
-          </Field>
-          <Button
-            appearance="subtle"
-            icon={<Delete20Regular />}
-            onClick={() => remove(i)}
-            aria-label="Remove label"
+        <Box
+          key={i}
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr auto',
+            gap: 1,
+            alignItems: 'end',
+          }}
+        >
+          <TextField
+            label={i === 0 ? 'Key' : undefined}
+            labelPlacement="top"
             size="small"
+            fullWidth
+            value={l.key}
+            onChange={(e) => update(i, { key: e.target.value })}
+            placeholder="team"
+            slotProps={{ htmlInput: { 'aria-label': `Label ${i + 1} key` } }}
           />
-        </div>
+          <TextField
+            label={i === 0 ? 'Value' : undefined}
+            labelPlacement="top"
+            size="small"
+            fullWidth
+            value={l.value}
+            onChange={(e) => update(i, { value: e.target.value })}
+            placeholder="ml"
+            slotProps={{ htmlInput: { 'aria-label': `Label ${i + 1} value` } }}
+          />
+          <IconButton size="small" onClick={() => remove(i)} aria-label="Remove label">
+            <Trash2 size={18} />
+          </IconButton>
+        </Box>
       ))}
-      <Button
-        className={styles.addRowBtn}
-        appearance="secondary"
-        icon={<Add20Regular />}
-        size="small"
-        onClick={add}
-        disabled={labels.length >= 50}
-      >
-        Add label
-      </Button>
-    </div>
+      <Box>
+        <Button
+          variant="outlined"
+          size="small"
+          startIcon={<Plus size={16} />}
+          onClick={add}
+          disabled={labels.length >= 50}
+        >
+          Add label
+        </Button>
+      </Box>
+    </Stack>
   );
 }

@@ -20,6 +20,7 @@ import { useCreateWizard, type ValidationIssue } from './wizard/useCreateWizard'
 import { SelectField } from './form/SelectField';
 import { CidrPreview } from './form/CidrPreview';
 import { useToast } from './toast/useToast';
+import { useFocusOnOpen } from './form/useFocusOnOpen';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -55,6 +56,7 @@ export default function VnetCreateDrawer({ open, onClose, onCreated }: VnetCreat
   const api = useApi();
   const queryClient = useQueryClient();
   const toast = useToast();
+  const nameRef = useFocusOnOpen<HTMLInputElement>(open);
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
 
@@ -205,6 +207,7 @@ export default function VnetCreateDrawer({ open, onClose, onCreated }: VnetCreat
               required
               fullWidth
               autoFocus
+              inputRef={nameRef}
               value={name}
               onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
               placeholder="e.g. prod-vnet"

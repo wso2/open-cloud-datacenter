@@ -1,49 +1,35 @@
 import {
-  Badge,
-  Body1,
-  Body2,
+  Box,
   Button,
   Card,
+  Chip,
   Dialog,
   DialogActions,
-  DialogBody,
   DialogContent,
-  DialogSurface,
   DialogTitle,
-  Dropdown,
-  Field,
+  FormLabel,
   MenuItem,
-  Option,
   Slider,
+  Stack,
   Table,
   TableBody,
   TableCell,
-  TableHeader,
-  TableHeaderCell,
+  TableHead,
   TableRow,
-  Toast,
-  ToastTitle,
-  Toaster,
   Tooltip,
-  makeStyles,
-  tokens,
-  useId,
-  useToastController,
-} from '@fluentui/react-components';
-import {
-  Add20Regular,
-  ArrowClockwise20Regular,
-  CloudCube24Regular,
-} from '@fluentui/react-icons';
+  Typography,
+} from '@wso2/oxygen-ui';
+import { Boxes, Plus, RefreshCw } from '@wso2/oxygen-ui-icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useState } from 'react';
+import { type ReactNode, useCallback, useId, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useApi } from '../api/useApi';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { fmtDate } from '../lib/date';
 import { EmptyState, ErrorState, LoadingState } from './list/PageStates';
-import { RowActionsMenu } from './list/RowActionsMenu';
-import { useListPageStyles } from './list/useListPageStyles';
+import { RowActions } from './list/RowActions';
+import { SelectField } from './form/SelectField';
+import { useToast } from './toast/useToast';
 import { useConfirmDialog } from './useConfirmDialog';
 import {
   LabelEditor,
@@ -83,73 +69,17 @@ const SIZES = [
 
 type Size = (typeof SIZES)[number]['id'];
 
-// ── Styles ────────────────────────────────────────────────────────────────────
-
-const useStyles = makeStyles({
-  tabCard: { padding: tokens.spacingHorizontalL, marginTop: tokens.spacingVerticalM },
-  cmdBar: {
-    display: 'flex',
-    gap: tokens.spacingHorizontalS,
-    marginBottom: tokens.spacingVerticalM,
-  },
-  rolePill: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    padding: `2px ${tokens.spacingHorizontalS}`,
-    borderRadius: tokens.borderRadiusCircular,
-    fontSize: tokens.fontSizeBase100,
-    fontWeight: tokens.fontWeightSemibold,
-  },
-  systemPill: {
-    backgroundColor: tokens.colorPaletteBlueBorderActive,
-    color: '#fff',
-  },
-  workerPill: {
-    backgroundColor: tokens.colorPaletteGreenBorderActive,
-    color: '#fff',
-  },
-  dialogForm: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalL,
-  },
-  infoText: {
-    color: tokens.colorNeutralForeground3,
-    fontSize: tokens.fontSizeBase200,
-  },
-  sliderRow: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: tokens.spacingHorizontalM,
-  },
-  sliderValue: {
-    minWidth: '80px',
-    fontWeight: tokens.fontWeightSemibold,
-  },
-  warningText: {
-    color: tokens.colorPaletteYellowForeground1,
-    fontSize: tokens.fontSizeBase200,
-    display: 'flex',
-    alignItems: 'center',
-    gap: tokens.spacingHorizontalXS,
-  },
-});
-
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 function statusBadge(status: NodePool['status']) {
-  const colorMap: Record<NodePool['status'], 'success' | 'warning' | 'danger' | 'informative'> = {
+  const colorMap: Record<NodePool['status'], 'success' | 'warning' | 'error' | 'info'> = {
     ready: 'success',
-    provisioning: 'informative',
-    scaling: 'informative',
+    provisioning: 'info',
+    scaling: 'info',
     deleting: 'warning',
-    failed: 'danger',
+    failed: 'error',
   };
-  return (
-    <Badge appearance="tint" color={colorMap[status]}>
-      {status}
-    </Badge>
-  );
+  return <Chip size="small" variant="outlined" color={colorMap[status]} label={status} />;
 }
 
 function sizeLabel(s: Size) {
@@ -166,13 +96,12 @@ interface ScaleDialogProps {
 }
 
 function ScaleDialog({ open, pool, clusterId, onClose }: ScaleDialogProps) {
-  const styles = useStyles();
   const api = useApi();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster-scale');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
+  const countLabelId = useId();
 
   const SYSTEM_OPTIONS: Array<1 | 3 | 5> = [1, 3, 5];
   const nextSystemOptions = SYSTEM_OPTIONS.filter((n) => n > pool.count);
@@ -201,107 +130,96 @@ function ScaleDialog({ open, pool, clusterId, onClose }: ScaleDialogProps) {
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
     },
     onSuccess: () => {
-      dispatchToast(
-        <Toast>
-          <ToastTitle>Scale request accepted — pool transitioning</ToastTitle>
-        </Toast>,
-        { intent: 'success' },
-      );
+      toast.success('Scale request accepted — pool transitioning');
       queryClient.invalidateQueries({ queryKey: ['node-pools', tenantId, projectId, clusterId] });
       onClose();
     },
-    onError: (e: Error) => {
-      dispatchToast(
-        <Toast>
-          <ToastTitle>Scale failed: {e.message}</ToastTitle>
-        </Toast>,
-        { intent: 'error' },
-      );
-    },
+    onError: (e: Error) => toast.error(`Scale failed: ${e.message}`),
   });
 
   const scalingDown = pool.role === 'worker' && newCount < pool.count;
   const drainCount = pool.count - newCount;
 
   return (
-    <Dialog open={open} onOpenChange={(_, d) => !d.open && onClose()}>
-      <Toaster toasterId={toasterId} />
-      <DialogSurface>
-        <DialogBody>
-          <DialogTitle>Scale pool "{pool.name}"</DialogTitle>
-          <DialogContent>
-            <div className={styles.dialogForm}>
-              {pool.role === 'system' ? (
-                atSystemMax ? (
-                  <Body1>This system pool is already at maximum capacity (5 nodes).</Body1>
-                ) : (
-                  <>
-                    <Body1 className={styles.infoText}>
-                      System pool count is constrained to {'{1, 3, 5}'}. Only upward transitions
-                      are permitted. Current count: {pool.count}.
-                    </Body1>
-                    <Field label="New count">
-                      <Dropdown
-                        value={String(newCount)}
-                        selectedOptions={[String(newCount)]}
-                        onOptionSelect={(_, d) => setNewCount(Number(d.optionValue) as 1 | 3 | 5)}
-                      >
-                        {nextSystemOptions.map((n) => (
-                          <Option key={n} value={String(n)} text={String(n)}>
-                            {n} node{n !== 1 ? 's' : ''}{' '}
-                            {n === 3 ? '(HA)' : n === 5 ? '(large HA)' : '(dev)'}
-                          </Option>
-                        ))}
-                      </Dropdown>
-                    </Field>
-                  </>
-                )
-              ) : (
-                <>
-                  <Field label="Node count" hint="1 to 50 nodes.">
-                    <div className={styles.sliderRow}>
-                      <Slider
-                        min={1}
-                        max={50}
-                        step={1}
-                        value={newCount}
-                        onChange={(_, d) => setNewCount(d.value)}
-                        style={{ flex: 1 }}
-                      />
-                      <span className={styles.sliderValue}>
-                        {newCount} {newCount === 1 ? 'node' : 'nodes'}
-                      </span>
-                    </div>
-                  </Field>
-                  {scalingDown && (
-                    <div className={styles.warningText}>
-                      This will drain {drainCount} node{drainCount > 1 ? 's' : ''}. Running
-                      workloads will be rescheduled or evicted.
-                    </div>
-                  )}
-                </>
+    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>Scale pool &quot;{pool.name}&quot;</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2.5}>
+          {pool.role === 'system' ? (
+            atSystemMax ? (
+              <Typography variant="body1">
+                This system pool is already at maximum capacity (5 nodes).
+              </Typography>
+            ) : (
+              <>
+                <Typography variant="body2" color="text.secondary">
+                  System pool count is constrained to {'{1, 3, 5}'}. Only upward transitions are
+                  permitted. Current count: {pool.count}.
+                </Typography>
+                <SelectField
+                  label="New count"
+                  value={String(newCount)}
+                  onChange={(v) => setNewCount(Number(v) as 1 | 3 | 5)}
+                  options={nextSystemOptions.map((n) => ({
+                    value: String(n),
+                    label: `${n} node${n !== 1 ? 's' : ''} ${
+                      n === 3 ? '(HA)' : n === 5 ? '(large HA)' : '(dev)'
+                    }`,
+                  }))}
+                />
+              </>
+            )
+          ) : (
+            <>
+              <Box>
+                <FormLabel component="div" id={countLabelId}>
+                  Node count
+                </FormLabel>
+                <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
+                  <Slider
+                    min={1}
+                    max={50}
+                    step={1}
+                    value={newCount}
+                    onChange={(_e, v) => setNewCount(v as number)}
+                    aria-labelledby={countLabelId}
+                    sx={{ flex: 1 }}
+                  />
+                  <Typography variant="body2" sx={{ minWidth: 80, fontWeight: 600 }}>
+                    {newCount} {newCount === 1 ? 'node' : 'nodes'}
+                  </Typography>
+                </Stack>
+                <Typography variant="caption" color="text.secondary">
+                  1 to 50 nodes.
+                </Typography>
+              </Box>
+              {scalingDown && (
+                <Typography variant="body2" color="warning.main">
+                  This will drain {drainCount} node{drainCount > 1 ? 's' : ''}. Running workloads
+                  will be rescheduled or evicted.
+                </Typography>
               )}
-            </div>
-          </DialogContent>
-          <DialogActions>
-            <Button appearance="subtle" onClick={onClose} disabled={scaleMutation.isPending}>
-              Cancel
-            </Button>
-            <Button
-              appearance="primary"
-              onClick={() => scaleMutation.mutate()}
-              disabled={
-                scaleMutation.isPending ||
-                atSystemMax ||
-                (pool.role === 'system' && nextSystemOptions.length === 0) ||
-                newCount === pool.count
-              }
-            >
-              {scaleMutation.isPending ? 'Scaling…' : 'Scale'}
-            </Button>
-          </DialogActions>
-        </DialogBody>
-      </DialogSurface>
+            </>
+          )}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button variant="outlined" onClick={onClose} disabled={scaleMutation.isPending}>
+          Cancel
+        </Button>
+        <Button
+          variant="contained"
+          onClick={() => scaleMutation.mutate()}
+          disabled={
+            scaleMutation.isPending ||
+            atSystemMax ||
+            (pool.role === 'system' && nextSystemOptions.length === 0) ||
+            newCount === pool.count
+          }
+        >
+          {scaleMutation.isPending ? 'Scaling…' : 'Scale'}
+        </Button>
+      </DialogActions>
     </Dialog>
   );
 }
@@ -316,11 +234,9 @@ interface EditPoolDialogProps {
 }
 
 function EditPoolDialog({ open, pool, clusterId, onClose }: EditPoolDialogProps) {
-  const styles = useStyles();
   const api = useApi();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster-edit');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
 
@@ -352,51 +268,39 @@ function EditPoolDialog({ open, pool, clusterId, onClose }: EditPoolDialogProps)
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
     },
     onSuccess: () => {
-      dispatchToast(
-        <Toast>
-          <ToastTitle>Taints/labels updated</ToastTitle>
-        </Toast>,
-        { intent: 'success' },
-      );
+      toast.success('Taints/labels updated');
       queryClient.invalidateQueries({ queryKey: ['node-pools', tenantId, projectId, clusterId] });
       onClose();
     },
-    onError: (e: Error) => {
-      dispatchToast(
-        <Toast>
-          <ToastTitle>Update failed: {e.message}</ToastTitle>
-        </Toast>,
-        { intent: 'error' },
-      );
-    },
+    onError: (e: Error) => toast.error(`Update failed: ${e.message}`),
   });
 
   return (
-    <Dialog open={open} onOpenChange={(_, d) => !d.open && onClose()}>
-      <Toaster toasterId={toasterId} />
-      <DialogSurface style={{ maxWidth: '700px' }}>
-        <DialogBody>
-          <DialogTitle>Edit pool "{pool.name}"</DialogTitle>
-          <DialogContent>
-            <div className={styles.dialogForm}>
-              <TaintEditor taints={taints} onChange={setTaints} />
-              <LabelEditor labels={labels} onChange={setLabels} />
-            </div>
-          </DialogContent>
-          <DialogActions>
-            <Button appearance="subtle" onClick={onClose} disabled={patchMutation.isPending}>
-              Cancel
-            </Button>
-            <Button
-              appearance="primary"
-              onClick={() => patchMutation.mutate()}
-              disabled={patchMutation.isPending}
-            >
-              {patchMutation.isPending ? 'Saving…' : 'Save'}
-            </Button>
-          </DialogActions>
-        </DialogBody>
-      </DialogSurface>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      fullWidth
+      slotProps={{ paper: { sx: { maxWidth: 700 } } }}
+    >
+      <DialogTitle>Edit pool &quot;{pool.name}&quot;</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2.5}>
+          <TaintEditor taints={taints} onChange={setTaints} />
+          <LabelEditor labels={labels} onChange={setLabels} />
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button variant="outlined" onClick={onClose} disabled={patchMutation.isPending}>
+          Cancel
+        </Button>
+        <Button
+          variant="contained"
+          onClick={() => patchMutation.mutate()}
+          disabled={patchMutation.isPending}
+        >
+          {patchMutation.isPending ? 'Saving…' : 'Save'}
+        </Button>
+      </DialogActions>
     </Dialog>
   );
 }
@@ -418,8 +322,7 @@ function AddWorkerPoolDialog({
 }: AddWorkerPoolDialogProps) {
   const api = useApi();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster-add');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
 
@@ -460,24 +363,12 @@ function AddWorkerPoolDialog({
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
     },
     onSuccess: () => {
-      dispatchToast(
-        <Toast>
-          <ToastTitle>Worker pool creation accepted — provisioning started</ToastTitle>
-        </Toast>,
-        { intent: 'success' },
-      );
+      toast.success('Worker pool creation accepted — provisioning started');
       queryClient.invalidateQueries({ queryKey: ['node-pools', tenantId, projectId, clusterId] });
       reset();
       onClose();
     },
-    onError: (e: Error) => {
-      dispatchToast(
-        <Toast>
-          <ToastTitle>Create failed: {e.message}</ToastTitle>
-        </Toast>,
-        { intent: 'error' },
-      );
-    },
+    onError: (e: Error) => toast.error(`Create failed: ${e.message}`),
   });
 
   const handleSubmit = () => {
@@ -486,49 +377,35 @@ function AddWorkerPoolDialog({
     createMutation.mutate();
   };
 
+  const handleClose = () => {
+    reset();
+    onClose();
+  };
+
   return (
     <Dialog
       open={open}
-      onOpenChange={(_, d) => {
-        if (!d.open) {
-          reset();
-          onClose();
-        }
-      }}
+      onClose={handleClose}
+      fullWidth
+      slotProps={{ paper: { sx: { maxWidth: 700 } } }}
     >
-      <Toaster toasterId={toasterId} />
-      <DialogSurface style={{ maxWidth: '700px' }}>
-        <DialogBody>
-          <DialogTitle>Add worker pool</DialogTitle>
-          <DialogContent>
-            <WorkerPoolForm
-              value={formValue}
-              onChange={(patch) => setFormValue((prev) => ({ ...prev, ...patch }))}
-              existingNames={existingPoolNames}
-              showErrors={showErrors}
-            />
-          </DialogContent>
-          <DialogActions>
-            <Button
-              appearance="subtle"
-              onClick={() => {
-                reset();
-                onClose();
-              }}
-              disabled={createMutation.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              appearance="primary"
-              onClick={handleSubmit}
-              disabled={createMutation.isPending}
-            >
-              {createMutation.isPending ? 'Creating…' : 'Add pool'}
-            </Button>
-          </DialogActions>
-        </DialogBody>
-      </DialogSurface>
+      <DialogTitle>Add worker pool</DialogTitle>
+      <DialogContent>
+        <WorkerPoolForm
+          value={formValue}
+          onChange={(patch) => setFormValue((prev) => ({ ...prev, ...patch }))}
+          existingNames={existingPoolNames}
+          showErrors={showErrors}
+        />
+      </DialogContent>
+      <DialogActions>
+        <Button variant="outlined" onClick={handleClose} disabled={createMutation.isPending}>
+          Cancel
+        </Button>
+        <Button variant="contained" onClick={handleSubmit} disabled={createMutation.isPending}>
+          {createMutation.isPending ? 'Creating…' : 'Add pool'}
+        </Button>
+      </DialogActions>
     </Dialog>
   );
 }
@@ -541,12 +418,9 @@ interface NodePoolsTabProps {
 }
 
 export default function NodePoolsTab({ clusterId, clusterStatus }: NodePoolsTabProps) {
-  const styles = useStyles();
-  const listStyles = useListPageStyles();
   const api = useApi();
   const queryClient = useQueryClient();
-  const toasterId = useId('toaster-pools');
-  const { dispatchToast } = useToastController(toasterId);
+  const toast = useToast();
   const { tenantId } = useParams<{ tenantId: string }>();
   const { projectId } = useActiveProject();
   const confirmDialog = useConfirmDialog();
@@ -595,22 +469,10 @@ export default function NodePoolsTab({ clusterId, clusterStatus }: NodePoolsTabP
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
     },
     onSuccess: () => {
-      dispatchToast(
-        <Toast>
-          <ToastTitle>Delete accepted — pool draining</ToastTitle>
-        </Toast>,
-        { intent: 'success' },
-      );
+      toast.success('Delete accepted — pool draining');
       queryClient.invalidateQueries({ queryKey: ['node-pools', tenantId, projectId, clusterId] });
     },
-    onError: (e: Error) => {
-      dispatchToast(
-        <Toast>
-          <ToastTitle>Delete failed: {e.message}</ToastTitle>
-        </Toast>,
-        { intent: 'error' },
-      );
-    },
+    onError: (e: Error) => toast.error(`Delete failed: ${e.message}`),
   });
 
   const onDelete = async (pool: NodePool) => {
@@ -629,33 +491,40 @@ export default function NodePoolsTab({ clusterId, clusterStatus }: NodePoolsTabP
   const clusterActive = clusterStatus === 'ACTIVE';
   const existingNames = pools.map((p) => p.name);
 
-  return (
-    <Card className={styles.tabCard}>
-      <Toaster toasterId={toasterId} />
+  // Taint and label counts are dotted-underlined; hovering shows the entries.
+  const detailTrigger = (text: string, detail: ReactNode) => (
+    <Tooltip title={detail} describeChild>
+      <Box component="span" sx={{ cursor: 'default', textDecoration: 'underline dotted' }}>
+        {text}
+      </Box>
+    </Tooltip>
+  );
 
-      <div className={styles.cmdBar}>
+  return (
+    <Card sx={{ p: 2, mt: 1.5 }}>
+      <Stack direction="row" spacing={1} sx={{ mb: 1.5, alignItems: 'center' }}>
         <Button
-          appearance="primary"
-          icon={<Add20Regular />}
+          variant="contained"
+          startIcon={<Plus size={18} />}
           onClick={() => setAddOpen(true)}
           disabled={!clusterActive}
         >
           Add worker pool
         </Button>
         <Button
-          appearance="subtle"
-          icon={<ArrowClockwise20Regular />}
+          variant="text"
+          startIcon={<RefreshCw size={18} />}
           onClick={() => poolsQuery.refetch()}
           disabled={poolsQuery.isFetching}
         >
           Refresh
         </Button>
         {!clusterActive && (
-          <Body2 style={{ color: tokens.colorNeutralForeground3, alignSelf: 'center' }}>
+          <Typography variant="body2" color="text.secondary">
             Available once the cluster is Active.
-          </Body2>
+          </Typography>
         )}
-      </div>
+      </Stack>
 
       {poolsQuery.isLoading && <LoadingState label="Loading node pools…" />}
 
@@ -667,7 +536,7 @@ export default function NodePoolsTab({ clusterId, clusterStatus }: NodePoolsTabP
 
       {!poolsQuery.isLoading && !poolsQuery.isError && pools.length === 0 && (
         <EmptyState
-          icon={<CloudCube24Regular />}
+          icon={<Boxes />}
           title="No node pools yet"
           description="The system pool will appear here once the cluster is active. Add worker pools to schedule your workloads."
         />
@@ -676,19 +545,19 @@ export default function NodePoolsTab({ clusterId, clusterStatus }: NodePoolsTabP
       {!poolsQuery.isLoading && !poolsQuery.isError && pools.length > 0 && (
         <>
           <Table size="small" aria-label="Node pools">
-            <TableHeader>
+            <TableHead>
               <TableRow>
-                <TableHeaderCell>Name</TableHeaderCell>
-                <TableHeaderCell>Role</TableHeaderCell>
-                <TableHeaderCell>Size</TableHeaderCell>
-                <TableHeaderCell>Count</TableHeaderCell>
-                <TableHeaderCell>Status</TableHeaderCell>
-                <TableHeaderCell>Taints</TableHeaderCell>
-                <TableHeaderCell>Labels</TableHeaderCell>
-                <TableHeaderCell>Created</TableHeaderCell>
-                <TableHeaderCell style={{ width: 40 }}></TableHeaderCell>
+                <TableCell>Name</TableCell>
+                <TableCell>Role</TableCell>
+                <TableCell>Size</TableCell>
+                <TableCell>Count</TableCell>
+                <TableCell>Status</TableCell>
+                <TableCell>Taints</TableCell>
+                <TableCell>Labels</TableCell>
+                <TableCell>Created</TableCell>
+                <TableCell sx={{ width: 40 }} />
               </TableRow>
-            </TableHeader>
+            </TableHead>
             <TableBody>
               {pools.map((pool) => {
                 const taintCount = pool.taints?.length ?? 0;
@@ -696,24 +565,29 @@ export default function NodePoolsTab({ clusterId, clusterStatus }: NodePoolsTabP
                 return (
                   <TableRow key={pool.name}>
                     <TableCell>
-                      <span className={listStyles.nameLink}>{pool.name}</span>
+                      <Typography
+                        component="span"
+                        variant="body2"
+                        sx={{ color: 'primary.main', fontWeight: 600 }}
+                      >
+                        {pool.name}
+                      </Typography>
                     </TableCell>
                     <TableCell>
-                      <span
-                        className={`${styles.rolePill} ${
-                          pool.role === 'system' ? styles.systemPill : styles.workerPill
-                        }`}
-                      >
-                        {pool.role}
-                      </span>
+                      <Chip
+                        size="small"
+                        color={pool.role === 'system' ? 'info' : 'success'}
+                        label={pool.role}
+                        sx={{ fontWeight: 600 }}
+                      />
                     </TableCell>
                     <TableCell>{sizeLabel(pool.size)}</TableCell>
                     <TableCell>{pool.count}</TableCell>
                     <TableCell>{statusBadge(pool.status)}</TableCell>
-                    <TableCell className={listStyles.tableMutedCell}>
-                      {taintCount > 0 ? (
-                        <Tooltip
-                          content={
+                    <TableCell sx={{ color: 'text.secondary' }}>
+                      {taintCount > 0
+                        ? detailTrigger(
+                            `${taintCount} taint${taintCount !== 1 ? 's' : ''}`,
                             <div>
                               {pool.taints!.map((t, i) => (
                                 <div key={i}>
@@ -721,45 +595,27 @@ export default function NodePoolsTab({ clusterId, clusterStatus }: NodePoolsTabP
                                   {t.value ? `=${t.value}` : ''}: {t.effect}
                                 </div>
                               ))}
-                            </div>
-                          }
-                          relationship="description"
-                        >
-                          <span style={{ cursor: 'default', textDecoration: 'underline dotted' }}>
-                            {taintCount} taint{taintCount !== 1 ? 's' : ''}
-                          </span>
-                        </Tooltip>
-                      ) : (
-                        '—'
-                      )}
+                            </div>,
+                          )
+                        : '—'}
                     </TableCell>
-                    <TableCell className={listStyles.tableMutedCell}>
-                      {labelCount > 0 ? (
-                        <Tooltip
-                          content={
+                    <TableCell sx={{ color: 'text.secondary' }}>
+                      {labelCount > 0
+                        ? detailTrigger(
+                            `${labelCount} label${labelCount !== 1 ? 's' : ''}`,
                             <div>
                               {Object.entries(pool.labels!).map(([k, v]) => (
                                 <div key={k}>
                                   {k}: {v}
                                 </div>
                               ))}
-                            </div>
-                          }
-                          relationship="description"
-                        >
-                          <span style={{ cursor: 'default', textDecoration: 'underline dotted' }}>
-                            {labelCount} label{labelCount !== 1 ? 's' : ''}
-                          </span>
-                        </Tooltip>
-                      ) : (
-                        '—'
-                      )}
+                            </div>,
+                          )
+                        : '—'}
                     </TableCell>
-                    <TableCell className={listStyles.tableMutedCell}>
-                      {fmtDate(pool.created_at)}
-                    </TableCell>
+                    <TableCell sx={{ color: 'text.secondary' }}>{fmtDate(pool.created_at)}</TableCell>
                     <TableCell>
-                      <RowActionsMenu>
+                      <RowActions label={`Actions for ${pool.name}`}>
                         {pool.role === 'system' && (
                           <MenuItem
                             onClick={() => setScalePool(pool)}
@@ -768,45 +624,46 @@ export default function NodePoolsTab({ clusterId, clusterStatus }: NodePoolsTabP
                             {pool.count >= 5 ? 'Scale up (at maximum)' : 'Scale up'}
                           </MenuItem>
                         )}
-                        {pool.role === 'worker' && (
-                          <>
-                            <MenuItem
-                              onClick={() => setScalePool(pool)}
-                              disabled={!clusterActive || pool.status !== 'ready'}
-                            >
-                              Scale
-                            </MenuItem>
-                            <MenuItem
-                              onClick={() => setEditPool(pool)}
-                              disabled={!clusterActive || pool.status !== 'ready'}
-                            >
-                              Edit taints/labels
-                            </MenuItem>
-                            <MenuItem
-                              onClick={() => onDelete(pool)}
-                              disabled={
-                                !clusterActive ||
-                                deleteMutation.isPending ||
-                                pool.status === 'deleting'
-                              }
-                            >
-                              Delete
-                            </MenuItem>
-                          </>
-                        )}
-                      </RowActionsMenu>
+                        {/* An array, not a Fragment: MUI Menu does not accept Fragment children. */}
+                        {pool.role === 'worker' && [
+                          <MenuItem
+                            key="scale"
+                            onClick={() => setScalePool(pool)}
+                            disabled={!clusterActive || pool.status !== 'ready'}
+                          >
+                            Scale
+                          </MenuItem>,
+                          <MenuItem
+                            key="edit"
+                            onClick={() => setEditPool(pool)}
+                            disabled={!clusterActive || pool.status !== 'ready'}
+                          >
+                            Edit taints/labels
+                          </MenuItem>,
+                          <MenuItem
+                            key="delete"
+                            onClick={() => void onDelete(pool)}
+                            disabled={
+                              !clusterActive ||
+                              deleteMutation.isPending ||
+                              pool.status === 'deleting'
+                            }
+                            sx={{ color: 'error.main' }}
+                          >
+                            Delete
+                          </MenuItem>,
+                        ]}
+                      </RowActions>
                     </TableCell>
                   </TableRow>
                 );
               })}
             </TableBody>
           </Table>
-          <Body1
-            style={{ color: tokens.colorNeutralForeground3, marginTop: tokens.spacingVerticalM }}
-          >
+          <Typography variant="body1" color="text.secondary" sx={{ mt: 1.5 }}>
             {pools.length} pool{pools.length !== 1 ? 's' : ''} ·{' '}
             {pools.reduce((acc, p) => acc + p.count, 0)} total nodes
-          </Body1>
+          </Typography>
         </>
       )}
 
