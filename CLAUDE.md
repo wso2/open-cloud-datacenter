@@ -77,7 +77,7 @@ open-cloud-datacenter (controlplane)/
 │   ├── cmd/                        noun-verb groups: cmd/<noun>/<verb>.go (vm, cluster, image, vnet, tenant, project, admin, …)
 │   └── internal/{auth,config,client}
 │
-├── cloud-ui/                       React + Fluent UI web app (Vite + pnpm)
+├── cloud-ui/                       React + Oxygen UI web app (Vite + pnpm)
 ├── flux/                           GitOps deployment recipes (infrastructure/ + platform/)
 ├── examples/consumer/flux/         Per-environment overlay template
 ├── scripts/                        bootstrap.sh, dev-up.sh (local dev loop), init-flux.sh
@@ -283,7 +283,7 @@ focused work in isolation, and protect the main conversation from noise.
 | Designing a new API resource, endpoint shape, or naming | `api-designer` — review before implementing |
 | Implementing Go business logic or DB layer changes | `backend-developer` — delegate the implementation |
 | Building or changing CLI commands or output formatting | `cli-developer` — delegate the implementation |
-| Any UI design or web-app work (mockups, React/TS, Fluent UI) | `frontend-developer` — owns the web UI end-to-end |
+| Any UI design or web-app work (mockups, React/TS, Oxygen UI) | `frontend-developer` — owns the web UI end-to-end |
 | Any Terraform / IaC work (layer code, modules, helm_release modelling, secrets, two-phase applies) | `terraform-specialist` — owns the IaC craft |
 | Inspecting live cluster state (kubectl contexts / SSH) before building on an assumption | `infra-ops` — read-only fact gathering from the real system |
 | Broad codebase exploration spanning multiple files/packages | `Explore` — faster than manual grep loops |

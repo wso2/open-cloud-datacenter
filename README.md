@@ -14,7 +14,7 @@ A self-hosted cloud provider experience built on [Harvester](https://harvesterhc
 | Path | What it is |
 |---|---|
 | [`dc-api/`](./dc-api) | Go REST API server — the canonical control plane. |
-| [`cloud-ui/`](./cloud-ui) | React + Fluent UI web app — the browser-shaped user surface. |
+| [`cloud-ui/`](./cloud-ui) | React + Oxygen UI web app — the browser-shaped user surface. |
 | [`dcctl/`](./dcctl) | Cobra CLI — the kubectl-shaped user surface. |
 | [`flux/`](./flux) | **Flux GitOps deployment recipes** — `infrastructure/` (cert-manager, ingress-nginx, sealed-secrets) + `platform/` (dc-api, cloud-ui, dc-postgres, ARC bases, Image{Repository,Policy,UpdateAutomation}). Consumers Kustomize-reference this tree as a remote base. |
 | [`examples/consumer/flux/`](./examples/consumer/flux) | Per-environment overlay template the bootstrap wizard renders into a consumer repo. |
