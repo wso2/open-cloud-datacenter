@@ -1,11 +1,13 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
-	"os"
-	"path/filepath"
+	"time"
 
 	"github.com/spf13/cobra"
+
+	dcconfig "github.com/wso2/dcctl/internal/config"
 )
 
 func newLogoutCmd() *cobra.Command {
@@ -14,16 +16,16 @@ func newLogoutCmd() *cobra.Command {
 		Short: "Clear stored credentials",
 		Long:  `Remove the saved access and refresh tokens from ~/.dcctl/credentials.json.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			home, err := os.UserHomeDir()
+			// Waits for a token renewal another dcctl command may be running.
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			removed, err := dcconfig.RemoveCredentials(ctx)
 			if err != nil {
-				return fmt.Errorf("locate home directory: %w", err)
+				return err
 			}
-			path := filepath.Join(home, ".dcctl", "credentials.json")
-			if err := os.Remove(path); os.IsNotExist(err) {
+			if !removed {
 				fmt.Println("Not logged in.")
 				return nil
-			} else if err != nil {
-				return fmt.Errorf("remove credentials: %w", err)
 			}
 			fmt.Println("Logged out. Run `dcctl login` to authenticate again.")
 			return nil

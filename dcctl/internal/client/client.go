@@ -52,6 +52,10 @@ type Client struct {
 // env var), TLS certificate validation is disabled — useful in dev when the
 // cluster is serving a self-signed ingress-nginx default cert.
 func New(creds *dcconfig.Credentials) *Client {
+	return newClient(auth.NewTokenSource(creds, viper.GetString("oidc_issuer"), viper.GetString("client_id")))
+}
+
+func newClient(tokens oauth2.TokenSource) *Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if viper.GetBool("insecure_skip_verify") {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // dev/self-signed support
@@ -64,7 +68,6 @@ func New(creds *dcconfig.Credentials) *Client {
 		// client and the hand-written doJSON calls, which share this httpClient.
 		Transport: &guardTransport{next: transport},
 	}
-	tokens := auth.NewTokenSource(creds, viper.GetString("oidc_issuer"), viper.GetString("client_id"))
 
 	typed, err := dcapi.NewClientWithResponses(
 		viper.GetString("dcapi_url"),
