@@ -542,7 +542,7 @@ cmd_init() {
   auto_or_ask ocd_ref             "OCD pin (tag or branch)"   "flux-bootstrap"   "ocd_ref"           "spike/flux-gitops"
   auto_or_ask git_branch          "Consumer-repo branch"      "flux-bootstrap"   "git_branch"        "spike/flux-gitops"
 
-  # dc-runner retired (no arc/base in flux/platform) — no runner_github_* needed.
+  # dc-runner retired (its base was removed from this repo) — no runner_github_* needed.
   auto_or_ask dc_api_tag          "Initial dc-api image tag"  "flux-bootstrap"   "dc_api_initial_tag"           "latest"
   auto_or_ask cloud_ui_tag        "Initial cloud-ui image tag" "flux-bootstrap"  "cloud_ui_initial_tag"         "latest"
   # keyvault-operator image tag is set by the TF module that deploys
@@ -725,7 +725,7 @@ cmd_seal() {
   fi
 
 
-  # Runner PAT prompt removed — dc-runner retired (no arc/base in flux/platform).
+  # Runner PAT prompt removed — dc-runner retired (its base was removed from this repo).
 
   # Ingress TLS: a BYO cert kept in the dc-controlplane layer (e.g. delivered
   # from a secrets store) is used as-is, so a re-seal needs no files on the
@@ -879,7 +879,7 @@ cmd_seal() {
   # keyvault-system pull secret removed — KVI runs on Harvester
   # (TF-deployed), not on dcapi-controlplane.
 
-  # GitHub runner PAT seal removed — dc-runner retired (no arc/base in flux/platform).
+  # GitHub runner PAT seal removed — dc-runner retired (its base was removed from this repo).
 
   # dc-api-tls (pair resolved and checked before sealing started)
   tls_crt_f="$(mktemp)"; printf '%s' "$tls_crt_pem" > "$tls_crt_f"
