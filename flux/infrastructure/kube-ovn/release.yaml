@@ -1,6 +1,12 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # KubeOVN — self-managed upstream install, Multus SECONDARY CNI
 #
+# ALTERNATIVE INSTALL. The usual setup is Harvester's bundled
+# `kubeovn-operator` add-on, enabled in Harvester; to use an existing
+# ProviderNetwork and Vlan instead of having dc-api create them, set
+# DCAPI_VPC_EXTERNAL_PROVIDER_NETWORK and DCAPI_VPC_EXTERNAL_VLAN_NAME. Use this
+# base only on a Harvester cluster WITHOUT that add-on. Never run both.
+#
 # This is the SDN dc-api drives for tenant VPC networking (Vpc / Subnet /
 # VpcNatGateway / NAD CRDs created at runtime). It runs as a Multus SECONDARY
 # CNI: the cluster's primary CNI (Canal) keeps cluster pod/service networking;
@@ -18,15 +24,15 @@
 #
 # ── Values = the PROVEN upstream v1.15.4 install, reproduced ──────────────────
 # These values reproduce the *effective* config of the manual `helm install
-# kube-ovn` v1.15.4 that dc-api was developed and verified against on lk-dev in
-# May 2026 (before Harvester's experimental v1.14.10 operator was switched on
-# and shadowed it). They are intentionally NOT "improved" — the goal is zero
-# functional change when this replaces that install. Two consequences:
+# kube-ovn` v1.15.4 that dc-api was developed and verified against on a dev
+# cluster in May 2026 (before Harvester's experimental v1.14.10 operator was
+# switched on and shadowed it). They are intentionally NOT "improved" — the goal
+# is zero functional change when this replaces that install. Two consequences:
 #   * ipv4 CIDRs are left at chart defaults (ovn-default 10.16.0.0/16, svc
 #     10.96.0.0/12). The original install's POD_CIDR/SVC_CIDR were placed under
 #     `networking:`, which the v1.15.4 chart ignores (CIDRs live under `ipv4:`),
-#     so it ran on these defaults. Correcting them (e.g. svc → the real
-#     10.53.0.0/16) is a deliberate follow-up, NOT part of this parity move.
+#     so it ran on these defaults. Correcting them (e.g. svc → the cluster's
+#     real service CIDR) is a deliberate follow-up, NOT part of this parity move.
 #   * Site-specific values (MASTER_NODES, networking.IFACE) are set by the
 #     consumer overlay, not here.
 # ─────────────────────────────────────────────────────────────────────────────
@@ -104,7 +110,7 @@ spec:
       NETWORK_TYPE: geneve
       TUNNEL_TYPE: geneve
       ENABLE_SSL: "false"
-      # Geneve tunnel interface. Consumer overlay sets it (lk-dev: mgmt-br).
+      # Geneve tunnel interface. Consumer overlay sets it (e.g. mgmt-br).
       IFACE: ""
 
     # ipv4 block intentionally omitted → chart defaults (POD 10.16.0.0/16,

@@ -21,6 +21,9 @@ Asgardeo organization: "myorg"
 ├── Application: "dcctl"                  ← The CLI client (public, PKCE)
 │   └── Redirect URI: http://localhost:8085/callback
 │
+├── Application: "cloud-ui BFF"           ← cloud-ui's sign-in (confidential; optional, Step 10)
+│   └── Redirect URI: https://<dc-api-host>/v1/auth/callback
+│
 ├── Groups
 │   ├── dc-admin                          ← Platform admins
 │                                          (tenants live in dc-api's DB, not in groups)
@@ -34,10 +37,10 @@ Asgardeo organization: "myorg"
 ## Step 1: Create an Asgardeo account
 
 1. Go to **[https://asgardeo.io](https://asgardeo.io)** and click **Sign Up**.
-2. Complete registration. You'll be prompted to create an **organization name** — choose something short and lowercase, e.g., `hirandc`. This becomes part of your issuer URL.
+2. Complete registration. You'll be prompted to create an **organization name** — choose something short and lowercase, e.g., `mydc`. This becomes part of your issuer URL.
 3. Note your organization name — you'll use it everywhere below as `<org>`.
 
-**Your issuer URL**: `https://api.asgardeo.io/t/<org>`
+**Your issuer URL**: `https://api.asgardeo.io/t/<org>/oauth2/token`
 
 ---
 
@@ -87,7 +90,7 @@ This is a **public client** — it has no client secret. dcctl uses PKCE to prov
 
 ## Step 4: Configure the groups claim in tokens
 
-By default, Asgardeo does not include group membership in tokens. We need to enable this so DC-API can map your groups to a tenant.
+By default, Asgardeo does not include group membership in tokens. DC-API needs it to recognise platform admins (members of `DCAPI_ADMIN_GROUP`). Tenant membership does not come from groups.
 
 1. Go to **Applications** → select **dcctl**.
 2. Go to the **User Attributes** tab.
@@ -131,7 +134,7 @@ Update your DC-API environment variables:
 
 ```bash
 # Your Asgardeo issuer
-export DCAPI_OIDC_ISSUER="https://api.asgardeo.io/t/<org>"
+export DCAPI_OIDC_ISSUER="https://api.asgardeo.io/t/<org>/oauth2/token"
 
 # Client ID from the DC-API application (Step 2)
 export DCAPI_OIDC_AUDIENCE="<dc-api-client-id>"
@@ -147,7 +150,7 @@ export DCAPI_OIDC_AUDIENCE="<dc-api-client-id>"
 ```bash
 cat > ~/.dcctl/config.yaml <<EOF
 dcapi_url: "http://localhost:8080"
-oidc_issuer: "https://api.asgardeo.io/t/<org>"
+oidc_issuer: "https://api.asgardeo.io/t/<org>/oauth2/token"
 client_id: "<dcctl-client-id-from-step-3>"
 callback_port: 8085
 EOF
@@ -162,11 +165,41 @@ dcctl login
 # Opens browser → Asgardeo login page
 # After login:
 # Login successful!
-#   User:   <your-asgardeo-sub>
-#   Tenant: <yourname>
+#   User:          <your-asgardeo-sub>
+#   Token expires: <time> (renewed automatically)
 ```
 
 If `GET /v1/tenants` comes back empty, you haven't been invited to any tenant yet (or, as an admin, none are registered) — register a tenant and invite members.
+
+---
+
+## Step 10 (optional): Create the cloud-ui sign-in client (BFF)
+
+cloud-ui never talks to Asgardeo itself. The browser goes to dc-api's `/v1/auth/login`, and dc-api signs the user in as a **confidential client** (authorization code with PKCE), then gives the browser an encrypted, HttpOnly session cookie. Skip this step if you only use dcctl.
+
+1. Go to **Applications** → **New Application** → **Standard-Based Application**, protocol `OAuth2 / OpenID Connect`. Name it, e.g. `cloud-ui BFF`, and click **Register**.
+2. On the **Protocol** tab:
+   - **Allowed Grant Types**: enable **Authorization Code** and **Refresh Token**.
+   - **Authorized redirect URLs**: add `https://<dc-api-host>/v1/auth/callback`.
+   - **Allowed origins**: add the cloud-ui origin, e.g. `https://<cloud-ui-host>`.
+   - **Logout redirect URLs** (if shown): add the cloud-ui URL, so signing out can return there.
+   - **PKCE**: leave it optional. dc-api sends a code challenge anyway, and authenticates with the client secret.
+3. On the **User Attributes** tab, add **groups** and mark it **Requested** (as in Step 4), so admins are recognised in cloud-ui too.
+4. On the **Info** tab, note the **Client ID** and **Client Secret**.
+5. Configure dc-api. Add the BFF client ID to the accepted audiences, because dc-api validates the ID token the BFF stores in the session:
+
+```bash
+export DCAPI_OIDC_AUDIENCE="<dc-api-client-id>,<bff-client-id>"
+export DCAPI_BFF_CLIENT_ID="<bff-client-id>"
+export DCAPI_BFF_CLIENT_SECRET="<bff-client-secret>"
+export DCAPI_BFF_SESSION_SECRET="$(openssl rand -base64 32)"   # keep it stable: changing it signs everyone out
+export DCAPI_BFF_REDIRECT_URL="https://<dc-api-host>/v1/auth/callback"
+export DCAPI_BFF_POST_LOGIN_REDIRECT="https://<cloud-ui-host>"
+export DCAPI_BFF_POST_LOGOUT_REDIRECT="https://<cloud-ui-host>"
+export DCAPI_BFF_COOKIE_DOMAIN=".<shared-parent-domain>"   # empty if dc-api and cloud-ui share one host
+```
+
+For plain-`http` local development also set `DCAPI_BFF_COOKIE_SECURE=false`. In a Flux deployment these values go in the overlay, with the secrets sealed by `scripts/init-flux.sh seal` (see `flux/DEPLOY.md`).
 
 ---
 
@@ -174,7 +207,7 @@ If `GET /v1/tenants` comes back empty, you haven't been invited to any tenant ye
 
 ### "OIDC discovery failed"
 - Check that `DCAPI_OIDC_ISSUER` exactly matches your org name (case-sensitive).
-- Test manually: `curl https://api.asgardeo.io/t/<org>/.well-known/openid-configuration`
+- Test manually: `curl https://api.asgardeo.io/t/<org>/oauth2/token/.well-known/openid-configuration`
 
 ### "Unauthorized: invalid token"
 - The token audience doesn't match `DCAPI_OIDC_AUDIENCE`.

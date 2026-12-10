@@ -1,0 +1,23 @@
+# Reconciles host-cluster infrastructure in ./infrastructure-overlay/.
+#
+# Today that is cert-manager, which exists only to issue dc-webhook's serving
+# cert. KubeOVN is NOT here: the host cluster runs Harvester's bundled
+# `kubeovn-operator` add-on (see infrastructure-overlay/kustomization.yaml).
+#
+# wait: true so a failed install shows as a failed Kustomization rather than
+# silently leaving the host cluster without cert-manager.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infrastructure
+  namespace: flux-system
+spec:
+  interval: 10m
+  # CHANGE-ME: your env's path to this overlay's infrastructure-overlay/ dir.
+  path: ./environments/CHANGE-ME-ENV/flux-harvester/infrastructure-overlay
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  wait: true
+  timeout: 15m

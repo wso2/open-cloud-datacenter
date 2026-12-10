@@ -1,6 +1,6 @@
 # Flux Sources for the host-cluster overlay:
-#   1. open-cloud-datacenter — the shared OCD library (operator bases),
-#      pinned to a ref. Bump to upgrade OCD across this env.
+#   1. open-cloud-datacenter — the shared OCD library (cert-manager and the
+#      operator bases), pinned to a ref. Bump to upgrade OCD across this env.
 #   2. flux-system — this consumer repo, auto-created by `flux_bootstrap_git`
 #      in the 06-flux-bootstrap-harvester layer (not declared here).
 #

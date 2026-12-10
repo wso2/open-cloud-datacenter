@@ -1,0 +1,10 @@
+# Helm chart source for cert-manager. OCD's cert-manager base pins the chart
+# version and references this repository by name in flux-system.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: jetstack
+  namespace: flux-system
+spec:
+  interval: 1h
+  url: https://charts.jetstack.io

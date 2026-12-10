@@ -15,8 +15,9 @@ resources:
   # - ./sealed-dc-api-secrets.yaml
   # - ./sealed-dc-api-tls.yaml
   #
-  # keyvault-system ghcr-pull-secret is NOT here. KVI controller runs
-  # on the Harvester cluster (TF-deployed), not on dcapi-controlplane.
+  # keyvault-operator, dc-webhook and dc-agent are NOT here: they run on the
+  # Harvester host cluster, deployed by that cluster's own Flux overlay
+  # (../flux-harvester/).
 
 # Per-env values patched into the shared base.
 patches:
@@ -40,6 +41,11 @@ patches:
       - op: replace
         path: /data/DCAPI_BFF_COOKIE_DOMAIN
         value: ".CHANGE-ME-parent-domain"
+      # VPC external (SNAT/EIP) network. The bridge on the Harvester hosts is
+      # only used when dc-api creates its own ProviderNetwork (adopt settings
+      # below left unset). A ProviderNetwork puts its bridge under OVS flow
+      # control, so prefer a dedicated NIC over the management bridge
+      # (docs/lessons-learned.md).
       - op: replace
         path: /data/DCAPI_VPC_EXTERNAL_BRIDGE
         value: "mgmt-br"
@@ -49,6 +55,38 @@ patches:
       - op: replace
         path: /data/DCAPI_VPC_EXTERNAL_GATEWAY
         value: "CHANGE-ME-gateway"
+
+  # KubeOVN runs on Harvester's bundled `kubeovn-operator` add-on. To adopt an
+  # EXISTING ProviderNetwork and Vlan instead of having dc-api create them
+  # (whoever created them), uncomment and fill in. Both must already exist,
+  # and the Vlan must sit on that ProviderNetwork. Empty means dc-api creates
+  # its own ProviderNetwork (named after the bridge) and a Vlan named
+  # ext-vlan-<id>; never let it add a second ProviderNetwork on a NIC one
+  # already claims. CLUSTER_NETWORK sets the external NAD's Harvester
+  # ClusterNetwork label and must name a real ClusterNetwork; empty derives
+  # it from the bridge name ("<name>-br" gives "<name>", else "mgmt").
+  #
+  # Create-only: dc-api reads these, the VLAN id and the reserved IPs when it
+  # first creates the ovn-vpc-external-network Subnet and NAD, and never
+  # updates existing objects. Changing them later means deleting those first.
+  # `add`, not `replace`: the base ConfigMap omits the adopt keys.
+  # - target: { kind: ConfigMap, name: dc-api-config }
+  #   patch: |-
+  #     - op: add
+  #       path: /data/DCAPI_VPC_EXTERNAL_PROVIDER_NETWORK
+  #       value: "<existing-provider-network>"
+  #     - op: add
+  #       path: /data/DCAPI_VPC_EXTERNAL_VLAN_NAME
+  #       value: "<existing-vlan>"
+  #     - op: add
+  #       path: /data/DCAPI_VPC_EXTERNAL_CLUSTER_NETWORK
+  #       value: "<harvester-cluster-network>"
+  #     - op: replace
+  #       path: /data/DCAPI_VPC_EXTERNAL_VLAN_ID
+  #       value: "<vlan-id>"
+  #     - op: replace
+  #       path: /data/DCAPI_VPC_EXTERNAL_RESERVED_IPS
+  #       value: "<ips-or-ranges-kube-ovn-must-skip>"
 
   # IdP directory (optional): uncomment to enable invite-by-email and the
   # member picker. dc-api FAILS FAST when DCAPI_IDP_* is half-configured —
@@ -80,6 +118,10 @@ patches:
   # dc-agent connect endpoint. Use a sibling host under the same wildcard cert
   # as the API (e.g. connect.<domain>). This host must NOT sit behind a bot/JS
   # challenge — dc-agents are programmatic clients that can't solve one.
+  # The base references a dc-api-connect-tls Secret that nothing creates;
+  # point it at the sealed dc-api-tls instead, which must then cover this host
+  # (a wildcard does; the wizard's self-signed cert covers only the dc-api
+  # and cloud-ui hostnames).
   - target: { kind: Ingress, name: dc-api-connect }
     patch: |-
       - op: replace
@@ -88,6 +130,9 @@ patches:
       - op: replace
         path: /spec/tls/0/hosts/0
         value: "CHANGE-ME-connect-hostname"
+      - op: replace
+        path: /spec/tls/0/secretName
+        value: "dc-api-tls"
 
   - target: { kind: Ingress, name: cloud-ui }
     patch: |-
@@ -100,7 +145,8 @@ patches:
 
   # Point each app's ImageRepository at THIS consumer's GHCR org so Flux
   # watches their own image streams, not WSO2's canonical.
-  # (dc-webhook lives on Harvester via TF, not here.)
+  # (dc-webhook, dc-agent and keyvault-operator run on the Harvester host
+  # cluster's Flux, not here.)
   - target: { kind: ImageRepository, name: dc-api }
     patch: |-
       - op: replace
@@ -111,13 +157,11 @@ patches:
       - op: replace
         path: /spec/image
         value: "ghcr.io/CHANGE-ME-org/cloud-ui"
-  # keyvault-operator ImageRepository patch removed — KVI is
-  # TF-deployed on Harvester, not Flux-managed here.
+  # keyvault-operator ImageRepository patch removed — KVI runs on the
+  # Harvester host cluster; patch it in ../flux-harvester/ instead.
   #
-  # ARC dc-runner patch removed — the dc-runner is retired (its arc/base is
-  # no longer in flux/platform/kustomization.yaml). Builds run on GitHub-
-  # hosted runners and deploys are done by Flux, so there's nothing left
-  # for an in-cluster self-hosted runner to do.
+  # The ARC dc-runner patch is gone with the in-cluster runner: builds run
+  # on GitHub-hosted runners and Flux does the deploys.
 
 # Swap the placeholder ghcr.io/wso2/* images in the OCD base Deployments
 # for this consumer's actual builds + pin an initial tag. The
@@ -133,5 +177,5 @@ images:
   - name: ghcr.io/wso2/cloud-ui
     newName: ghcr.io/CHANGE-ME-org/cloud-ui
     newTag: "CHANGE-ME-cloud-ui-tag" # {"$imagepolicy": "flux-system:cloud-ui:tag"}
-  # keyvault-operator image is set by the TF module that deploys KVI
-  # to the Harvester cluster, not patched here.
+  # keyvault-operator, dc-api-webhook and dc-agent images are pinned in the
+  # Harvester host cluster's overlay (../flux-harvester/), not here.

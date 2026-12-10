@@ -4,13 +4,13 @@ Project-specific traps we've already paid for. Re-reading these on a new session
 is cheap; re-discovering them is not. `CLAUDE.md` keeps the operational guardrails
 (the `sed -i` and `git commit -am` bans) inline; everything else lives here.
 
-## The external uplink bridge is no longer safe for new bridge-mode workloads (post-F15)
+## The external uplink bridge is no longer safe for new bridge-mode workloads (since VPC NAT)
 
 **~10-minute outage (2026-05-11): the Harvester apiserver, Rancher UI, and
 dc-api ingress all became unreachable from external clients when a tenant VM was
 attached to a management bridge NAD via dcctl.**
 
-What changed: F15 created a KubeOVN `ProviderNetwork` claiming the uplink bridge
+What changed: VPC NAT added a KubeOVN `ProviderNetwork` claiming the uplink bridge
 as its external network. That bridge is now mediated by OVS flows (the
 `localnet.ovn-vpc-external-network` logical switch port patches OVN's logical
 network into the physical bridge) — it is no longer a plain Linux bridge.
@@ -22,16 +22,22 @@ gets dropped from upstream caches and isn't relearned until the offending VM
 leaves the bridge.
 
 Rules going forward:
-- **Tenants always use VPCs** (`dcctl vm create --vnet … --subnet …`). F15's whole
+- **Tenants always use VPCs** (`dcctl vm create --vnet … --subnet …`). VPC NAT's whole
   point is that tenant traffic stays on KubeOVN overlays.
 - **Don't add new VMs to a management bridge NAD** (any bridge NAD that shares the
   uplink bridge). The only VM that legitimately lives there is the control-plane
-  VM itself — it predates F15 and is a stable port-citizen.
-- **Planned:** enforce this at the dc-api API layer — refuse VM-create on any
-  bridge NAD whose underlying bridge has a KubeOVN ProviderNetwork attachment.
+  VM itself — it predates VPC NAT and is a stable port-citizen.
+- **Enforced by a list:** VM create refuses any NAD named in
+  `DCAPI_INFRA_RESERVED_NADS` (default `dc-api/dc-api-mgmt`) and points the
+  caller at a VPC. Add every NAD on a bridge that a KubeOVN ProviderNetwork
+  claims. dc-api does not yet detect those bridges on its own.
 - **Cleaner long-term:** a dedicated VLAN for VPC external IPAM, separating it from
   the management broadcast domain entirely. After that, the uplink bridge could
-  safely host new bridge VMs again (though tenants still shouldn't).
+  safely host new bridge VMs again (though tenants still shouldn't). dc-api can
+  now adopt an existing ProviderNetwork and Vlan instead of creating one on the
+  uplink bridge (`DCAPI_VPC_EXTERNAL_PROVIDER_NETWORK`,
+  `DCAPI_VPC_EXTERNAL_VLAN_NAME`), so the external network can sit on a
+  dedicated NIC and VLAN.
 
 If a future session needs a tenant VM on a non-OVN network for testing, use a
 different VLAN-tagged bridge NAD on a separate L2 domain — those are unaffected
@@ -92,7 +98,7 @@ test from "I'm sure it's fine" costs more than a 90-second suite run.
 
 ## KubeVirt bridge-mode VMs run a private DHCP server inside virt-launcher
 
-**Caught 2026-05-12 during the F20 spike.** Spent ~45 min debugging why VMs on a
+**Caught 2026-05-12 while building per-VPC DNS.** Spent ~45 min debugging why VMs on a
 fresh VPC subnet were getting the K8s cluster DNS as their resolver even though
 OVN's `DHCP_Options` table correctly advertised the per-VPC DNS pod IP. Root
 cause: **KubeVirt's bridge-mode VMs have a built-in DHCP server in the
@@ -113,7 +119,7 @@ The tcpdump that nailed it (from inside a freshly-DHCP'd VM):
 spec.template.spec.dnsPolicy: None
 spec.template.spec.dnsConfig.nameservers: [<vpc-dns-pod-ip>]
 ```
-This is in `internal/providers/harvester/client.go::CreateVM` per F20. The
+This is in `internal/providers/harvester/client.go::CreateVM`. The
 `dnsConfig` makes the virt-launcher pod's resolv.conf agree with OVN, so both
 DHCP responders advertise the same DNS IP and the race becomes harmless. Applies
 to ANY VM on a non-cluster network where the cluster DNS isn't reachable — the
@@ -121,8 +127,8 @@ symptom is "VM has DNS but can't resolve anything."
 
 ## Per-VPC infra pods pin tenant-subnet LSPs — subnet teardown order matters
 
-**Caught 2026-05-12 from F20 integration test failures.** F15 NAT gateway pods
-AND F20 CoreDNS pods both have NICs attached to the tenant subnet's logical
+**Caught 2026-05-12 from per-VPC DNS integration test failures.** VPC NAT gateway pods
+AND per-VPC CoreDNS pods both have NICs attached to the tenant subnet's logical
 switch (via Multus + kubeovn-cni). Their LSPs (logical switch ports) pin the
 subnet — KubeOVN's subnet delete won't complete until those LSPs are gone, which
 won't happen until the pods are fully terminated.
@@ -215,6 +221,10 @@ symptom looks like a dc-api hang but the block is at the K8s admission layer.
   skip the prime PVC entirely, eliminating the doubling.
 
 ## ARC runner queue gets orphaned after a listener restart
+
+This repo no longer ships an ARC (Actions Runner Controller) base, and the
+workflows run on GitHub-hosted runners. This applies only if you run your own
+ARC runners.
 
 Symptom: `gh run list` shows N runs queued for an hour+; the ARC listener pod log
 repeats `"assigned job"=0 decision=0 ... lastMessageID=<n>` forever even after
