@@ -85,7 +85,7 @@ type KeyVaultBackendReconciler struct {
 // +kubebuilder:rbac:groups=keyvault.opencloud.wso2.com,resources=keyvaultinstances,verbs=get;list;watch
 // +kubebuilder:rbac:groups=apps,resources=statefulsets,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=services;configmaps;serviceaccounts,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create;update
 // +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;delete
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups="",resources=pods/proxy,verbs=get;create;update
@@ -217,7 +217,7 @@ func (r *KeyVaultBackendReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	// 9. Ensure the dc-api scoped policy + token exist. dc-api should never
 	// hold the root token — instead it gets a token bound to a "dc-api-admin"
 	// policy with CRUD only on tenants/+/+/* paths (no sys/*, no auth/*).
-	// Idempotent: skip if the Secret already exists.
+	// Also renews the token, which would otherwise expire after one period.
 	cli.SetToken(km.RootToken)
 	if err := r.ensureDCAPIToken(ctx, &cr, cli); err != nil {
 		return r.transient(ctx, req.NamespacedName, applied, "provision dc-api token", err)
@@ -244,6 +244,11 @@ func (r *KeyVaultBackendReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 // itself is path-templated with `tenants/+/+/...` so it matches whatever
 // mounts dc-api creates on this Backend over time.
 const dcAPIPolicyName = "dc-api-admin"
+
+// dcAPITokenPeriod is the dc-api token's period. A periodic token expires
+// unless it is renewed within each period, and using it does not renew
+// it, so ensureDCAPIToken renews it once less than half the period is left.
+const dcAPITokenPeriod = 720 * time.Hour
 
 // dcAPIPolicyHCL is the ACL policy granted to dc-api's scoped token. It
 // covers exactly the operations dc-api's handlers perform; no sys/*, no
@@ -293,9 +298,15 @@ path "auth/approle/role/+/secret-id-accessor/destroy" {
 }
 `
 
-// ensureDCAPIToken writes the dc-api-admin policy + mints a scoped token,
-// stored in <backend>-dcapi-token Secret. Idempotent: if the Secret already
-// exists, skip (token is long-lived).
+// ensureDCAPIToken writes the dc-api-admin policy and keeps dc-api's scoped
+// token alive in the <backend>-dcapi-token Secret. cli must carry the root
+// token. On each call:
+//
+//   - no Secret, or no token in it: mint a token and store it;
+//   - token valid: renew it once less than half its period is left;
+//   - token unknown to OpenBao (expired or revoked): mint a new one and
+//     overwrite the Secret. dc-api reads the Secret on every request, so it
+//     picks up the new token without a restart.
 func (r *KeyVaultBackendReconciler) ensureDCAPIToken(ctx context.Context, cr *keyvaultv1alpha1.KeyVaultBackend, cli *openbao.Client) error {
 	log := logf.FromContext(ctx)
 
@@ -305,34 +316,49 @@ func (r *KeyVaultBackendReconciler) ensureDCAPIToken(ctx context.Context, cr *ke
 		return fmt.Errorf("write %s policy: %w", dcAPIPolicyName, err)
 	}
 
-	// (b) Token only if not already minted. We never overwrite the Secret
-	// once written — the live token stays valid for the life of the Backend.
-	exists, err := openbao.DCAPITokenSecretExists(ctx, r.Client, cr.Namespace, cr.Name)
+	// (b) Renew the stored token, or find out it is gone.
+	sec, err := openbao.GetDCAPITokenSecret(ctx, r.Client, cr.Namespace, cr.Name)
 	if err != nil {
-		return fmt.Errorf("check dcapi-token secret: %w", err)
+		return fmt.Errorf("get dcapi-token secret: %w", err)
 	}
-	if exists {
-		return nil
+	if sec != nil && len(sec.Data[openbao.SecretKeyDCAPIToken]) > 0 {
+		current := string(sec.Data[openbao.SecretKeyDCAPIToken])
+		info, err := cli.LookupToken(ctx, current)
+		switch {
+		case err == nil:
+			left := time.Duration(info.TTL) * time.Second
+			if left > 0 && left < dcAPITokenPeriod/2 {
+				if err := cli.RenewToken(ctx, current); err != nil {
+					return fmt.Errorf("renew dc-api token: %w", err)
+				}
+				log.Info("renewed dc-api-admin token", "backend", cr.Name, "ttlBefore", left.String())
+			}
+			return nil
+		case errors.Is(err, openbao.ErrTokenNotFound):
+			log.Info("dc-api-admin token expired or revoked; minting a new one", "backend", cr.Name)
+		default:
+			return fmt.Errorf("look up dc-api token: %w", err)
+		}
 	}
 
+	// (c) Mint.
 	log.Info("minting dc-api-admin token", "backend", cr.Name)
 	token, err := cli.CreateToken(ctx, openbao.CreateTokenRequest{
-		Policies:  []string{dcAPIPolicyName},
-		Renewable: true,
-		// Periodic token (auto-renew window 720h = 30 days). dc-api uses
-		// the token on every secret-CRUD call, which auto-renews via
-		// OpenBao's token-lease machinery — so as long as dc-api is alive
-		// at least once per 30 days, the token never expires. If dc-api
-		// goes silent for >30 days the token finally expires; re-minting
-		// is automatic on the next reconcile (Secret stays around so the
-		// idempotency guard skips, but operators can delete it to force
-		// a fresh mint).
-		Period:          "720h",
+		Policies:        []string{dcAPIPolicyName},
+		Renewable:       true,
+		Period:          fmt.Sprintf("%ds", int64(dcAPITokenPeriod.Seconds())),
 		NoDefaultPolicy: true,
 		DisplayName:     dcAPIPolicyName,
 	})
 	if err != nil {
 		return fmt.Errorf("mint dc-api token: %w", err)
+	}
+
+	if sec != nil {
+		if err := openbao.UpdateDCAPITokenSecret(ctx, r.Client, sec, token); err != nil {
+			return fmt.Errorf("update dcapi-token secret: %w", err)
+		}
+		return nil
 	}
 
 	owner := metav1.OwnerReference{

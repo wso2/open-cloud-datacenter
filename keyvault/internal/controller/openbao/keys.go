@@ -141,17 +141,26 @@ func CreateDCAPITokenSecret(ctx context.Context, c client.Client, backend metav1
 	return c.Create(ctx, sec)
 }
 
-// DCAPITokenSecretExists returns true when the per-Backend Secret is already
-// present. Used as the idempotency guard on token-mint (we mint once and
-// keep the token; subsequent reconciles skip the mint).
-func DCAPITokenSecretExists(ctx context.Context, c client.Client, namespace, backendName string) (bool, error) {
+// GetDCAPITokenSecret returns the per-Backend dc-api token Secret, or nil
+// when it does not exist yet.
+func GetDCAPITokenSecret(ctx context.Context, c client.Client, namespace, backendName string) (*corev1.Secret, error) {
 	var sec corev1.Secret
 	err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: DCAPITokenSecretName(backendName)}, &sec)
-	if err == nil {
-		return true, nil
-	}
 	if apierrors.IsNotFound(err) {
-		return false, nil
+		return nil, nil
 	}
-	return false, err
+	if err != nil {
+		return nil, err
+	}
+	return &sec, nil
+}
+
+// UpdateDCAPITokenSecret replaces the token stored in an existing dc-api
+// token Secret, e.g. after the previous token expired.
+func UpdateDCAPITokenSecret(ctx context.Context, c client.Client, sec *corev1.Secret, token string) error {
+	if sec.Data == nil {
+		sec.Data = map[string][]byte{}
+	}
+	sec.Data[SecretKeyDCAPIToken] = []byte(token)
+	return c.Update(ctx, sec)
 }
