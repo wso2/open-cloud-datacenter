@@ -31,7 +31,8 @@ jobs:
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 9
+          # Uses the version in packageManager, as the image build does.
+          package_json_file: cloud-ui/package.json
 
       - uses: actions/setup-node@v4
         with:

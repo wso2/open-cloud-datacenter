@@ -7,7 +7,8 @@ FROM node:22-alpine AS builder
 
 WORKDIR /app
 
-# Enable corepack so pnpm is available at the lockfile's version.
+# Enable corepack so pnpm runs at the version cloud-ui/package.json pins
+# in packageManager, the same one CI tests with.
 RUN corepack enable
 
 # Copy manifests first so Docker can cache the install layer separately
