@@ -8,8 +8,8 @@ last_verified: 2026-05-18
 
 The dc-api control plane runs on a single-node RKE2 cluster
 (`dcapi-controlplane-rke2`) inside Harvester. It hosts every cluster-side
-component the project depends on: dc-api, postgres, cloud-ui, the ARC runner
-controller, and the Rancher cluster agent. Because it's a single node, a
+component the project depends on: dc-api, postgres, cloud-ui, Flux, and the
+Rancher cluster agent. Because it's a single node, a
 broken `rke2-server` service takes everything offline at once — there's no
 HA failover.
 
@@ -22,11 +22,9 @@ previous lifecycle squatting on `:2379` / `:6443`.
 
 - `kubectl --context=dcapi-controlplane-rke2 ...` times out (whether you go
   through Rancher's proxy or hit the apiserver directly).
-- CI runs queued indefinitely with `total_count: 0` from
-  `gh api repos/<org>/<repo>/actions/runners`.
 - `kubectl apply` against the cluster returns `Error from server (Timeout)`
   for read-after-write operations like `apply -f configmap.yaml`.
-- TCP to `192.168.10.38:80` returns 200 (ingress nginx is alive) but
+- TCP to `<node-ip>:80` returns 200 (ingress nginx is alive) but
   `:6443` times out (apiserver is dead).
 - Harvester reports the VM as `Running` — the VM itself is fine; the
   Kubernetes control plane inside it is not.
@@ -36,7 +34,7 @@ previous lifecycle squatting on `:2379` / `:6443`.
 SSH to the node:
 
 ```bash
-ssh ubuntu@192.168.10.38   # password is in lk-dev operator notes
+ssh ubuntu@<node-ip>   # credentials are in your operator notes
 ```
 
 Then check:
@@ -65,7 +63,7 @@ the `rke2-server` journal says it can't talk to `127.0.0.1:2379` but
 ## Recovery — destructive but safe
 
 These steps tear down ALL pods on the node (including dc-api, postgres,
-cloud-ui, ARC runners) and bring them back from manifests. Tenant CRUD
+cloud-ui, Flux) and bring them back from manifests. Tenant CRUD
 will be unavailable for ~3–5 minutes. PVC-backed state survives.
 
 ```bash
@@ -134,17 +132,8 @@ Then from your laptop (on VPN), verify external paths:
 # works again:
 kubectl --context=dcapi-controlplane-rke2 get nodes
 
-# GitHub runners come back automatically — the ARC controller spawns a
-# listener pod, which registers with GitHub.
-gh api repos/<org>/<repo>/actions/runners | jq '.total_count'
-
-# In-flight queued jobs from BEFORE the listener restart will NOT be
-# picked up (they're stuck at GitHub's broker on a message ID the listener
-# no longer knows about). Cancel them and trigger fresh ones:
-for run_id in $(gh run list --branch main --status queued --json databaseId -q '.[].databaseId'); do
-  gh run cancel $run_id
-done
-# Then push any innocuous commit, or re-push with --force, to retrigger.
+# Flux reconciles everything back; check that nothing is stuck:
+flux get kustomizations -A
 ```
 
 ## Snapshot restore (if step 5 doesn't recover)
