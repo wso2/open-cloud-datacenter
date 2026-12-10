@@ -54,7 +54,8 @@ rules:
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: [""]
     resources: ["secrets"]
-    verbs: ["get", "list", "watch", "create"]
+    # update: replaces dc-api's OpenBao token after it expires or is revoked.
+    verbs: ["get", "list", "watch", "create", "update"]
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list", "watch", "update", "patch"]
