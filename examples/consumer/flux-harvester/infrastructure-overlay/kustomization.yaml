@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Host-cluster infrastructure overlay.
+#
+#  - cert-manager: issues dc-webhook's serving cert (a self-signed Issuer in
+#    dc-webhook-system). It is the only cert-manager consumer on the host
+#    cluster. jetstack-source.yaml adds the chart repo the OCD base references
+#    by name; the control-plane overlay gets it from flux/infrastructure/sources.
+#
+# ── KubeOVN is deliberately absent ───────────────────────────────────────────
+# The host cluster's SDN is Harvester's bundled `kubeovn-operator` add-on. To
+# adopt an existing ProviderNetwork and Vlan instead of having dc-api create
+# them, set DCAPI_VPC_EXTERNAL_PROVIDER_NETWORK and DCAPI_VPC_EXTERNAL_VLAN_NAME
+# in the control-plane platform overlay.
+#
+# Do NOT add OCD's standalone flux/infrastructure/kube-ovn base here while the
+# add-on is enabled. Two KubeOVN installs on one cluster fight over the
+# cluster-scoped CRDs and the singleton OVN DB. That base is only for Harvester
+# clusters without the add-on; see its README.
+resources:
+  # Keep the ?ref= in lock-step with ../sources.yaml.
+  - https://github.com/wso2/open-cloud-datacenter//flux/infrastructure/cert-manager?ref=controlplane
+  - jetstack-source.yaml

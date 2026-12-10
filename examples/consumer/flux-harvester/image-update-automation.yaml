@@ -1,4 +1,5 @@
-# Flux Image Update Automation — host-cluster operators.
+# Flux Image Update Automation — host-cluster operators (keyvault-operator,
+# dc-webhook, dc-agent).
 #
 # Watches the ImagePolicy resources from the OCD operator bases and commits
 # image-tag bumps back to this consumer repo as CI publishes newer tags. It

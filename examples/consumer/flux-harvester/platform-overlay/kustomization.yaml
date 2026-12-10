@@ -1,19 +1,22 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 # Host-cluster operator overlay. Each OCD operator base is pulled as a remote
-# Kustomize base — ONE LINE PER OPERATOR. A new operator (dc-agent, a
+# Kustomize base — ONE LINE PER OPERATOR. A new operator (e.g. a
 # database-operator) slots in by adding its base path here + a matching images:
 # entry below; nothing else in this file changes shape.
 resources:
   # keyvault-operator (KVI): reconciles per-tenant OpenBao Raft clusters.
-  # Keep the ?ref= in lock-step with ../sources.yaml.
+  # Keep each ?ref= in lock-step with ../sources.yaml.
   - https://github.com/wso2/open-cloud-datacenter//flux/platform/keyvault-operator/base?ref=controlplane
-  #
-  # dc-agent: the per-zone agent. Uncomment once ghcr.io/wso2/dc-agent is
-  # published and flux/platform/dc-agent/base exists. The agent needs its
-  # dcagent_ channel token — seal it via an infrastructure.yaml (sealed-secrets)
-  # and reference it from the base, OR patch a Secret in here.
-  # - https://github.com/wso2/open-cloud-datacenter//flux/platform/dc-agent/base?ref=controlplane
+  # dc-webhook: dc-api's mutating admission webhook for KubeVirt VMs. In-cluster
+  # ServiceAccount, serving cert from cert-manager (../infrastructure-overlay/),
+  # public image — needs no patches below.
+  - https://github.com/wso2/open-cloud-datacenter//flux/platform/dc-webhook/base?ref=controlplane
+  # dc-agent: the per-zone agent that dials OUT to dc-api's connect channel and
+  # runs dc-api's operations against this cluster. In-cluster ServiceAccount,
+  # public image. Needs its connect endpoint (patched below) and its token
+  # Secret, which Terraform creates before Flux bootstraps.
+  - https://github.com/wso2/open-cloud-datacenter//flux/platform/dc-agent/base?ref=controlplane
 
 # ── Host-cluster patches ─────────────────────────────────────────────────────
 # The pull-secret strip that used to live here is gone: the OCD bases no longer
@@ -24,6 +27,8 @@ patches:
   # ── Controller-only: leave cluster-scoped CRDs to Terraform ────────────────
   # CRDs hold live CRs with cleanup finalizers; keep them TF-owned so Flux
   # never prunes them. Delete the base's bundled CRDs from this build output.
+  # Apply the CRDs with Terraform BEFORE this overlay reconciles, or the
+  # keyvault operator crashloops.
   - patch: |-
       apiVersion: apiextensions.k8s.io/v1
       kind: CustomResourceDefinition
@@ -37,6 +42,30 @@ patches:
         name: keyvaultinstances.keyvault.opencloud.wso2.com
       $patch: delete
 
+  # ── dc-agent: this env's connect endpoint ──────────────────────────────────
+  # The base ships a placeholder endpoint. Point it at the control plane's
+  # connect host (the dc-api-connect Ingress), which must not sit behind a
+  # bot/JS challenge. The agent's region and zone come from its token, not from
+  # this ConfigMap. The token is NOT set here: Terraform delivers the
+  # dc-agent-token Secret (the host cluster has no sealed-secrets controller).
+  - target: { kind: ConfigMap, name: dc-agent-config }
+    patch: |-
+      - op: replace
+        path: /data/DCAGENT_ENDPOINT
+        value: "wss://CHANGE-ME-connect-hostname/v1/agent/ws"
+
+  # ── dc-agent namespace stays Terraform-owned ────────────────────────────────
+  # Terraform creates dc-agent-system AND the dc-agent-token Secret in it before
+  # Flux bootstraps, so the agent has its token the moment this overlay
+  # reconciles. Drop the base's Namespace from this build so Flux (prune: true)
+  # never co-owns or prunes it — same split as the keyvault CRDs above.
+  - patch: |-
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: dc-agent-system
+      $patch: delete
+
 # ── Image pins + auto-bump markers ───────────────────────────────────────────
 # Swap each base Deployment's placeholder image for this env's pinned tag. The
 # `{"$imagepolicy": "...:tag"}` marker tells the host cluster's
@@ -48,6 +77,9 @@ images:
   - name: ghcr.io/wso2/keyvault-operator
     newName: ghcr.io/wso2/keyvault-operator
     newTag: "CHANGE-ME-TAG" # {"$imagepolicy": "flux-system:keyvault-operator:tag"}
-  # - name: ghcr.io/wso2/dc-agent
-  #   newName: ghcr.io/wso2/dc-agent
-  #   newTag: "CHANGE-ME-TAG" # {"$imagepolicy": "flux-system:dc-agent:tag"}
+  - name: ghcr.io/wso2/dc-api-webhook
+    newName: ghcr.io/wso2/dc-api-webhook
+    newTag: "CHANGE-ME-TAG" # {"$imagepolicy": "flux-system:dc-api-webhook:tag"}
+  - name: ghcr.io/wso2/dc-agent
+    newName: ghcr.io/wso2/dc-agent
+    newTag: "CHANGE-ME-TAG" # {"$imagepolicy": "flux-system:dc-agent:tag"}

@@ -1,5 +1,13 @@
 # KubeOVN (host-cluster SDN) — Flux base
 
+> **Alternative install. Most Harvester clusters don't need this base.**
+> The usual setup is Harvester's bundled `kubeovn-operator` add-on, enabled
+> in Harvester. To use an existing ProviderNetwork and Vlan instead of having
+> dc-api create them, set `DCAPI_VPC_EXTERNAL_PROVIDER_NETWORK` and
+> `DCAPI_VPC_EXTERNAL_VLAN_NAME` (see `.env.example` and
+> [`flux/DEPLOY.md`](../../DEPLOY.md)). Use this base only on a Harvester
+> cluster without the add-on. **Never run both.**
+
 Installs **upstream KubeOVN** (`kubeovn/kube-ovn`, pinned `v1.15.4`) as a
 **Multus secondary CNI** on the Harvester host cluster. This is the SDN dc-api
 drives for tenant VPC networking — it creates `Vpc` / `Subnet` /
@@ -10,13 +18,14 @@ This base is for a **host cluster** (the one running KubeVirt VMs), not the
 control-plane workload cluster. A host-cluster Flux overlay references it; the
 control-plane cluster's `flux/infrastructure/kustomization.yaml` does **not**.
 
-## Single owner — disable the Harvester bundled add-on first
+## Only if you choose this standalone install: remove the bundled add-on first
 
 KubeOVN's CRDs are cluster-scoped and the OVN central DB is a singleton. Two
 installs **fight** regardless of namespace. Harvester ships a bundled
 `kubeovn-operator` **Addon** (plus a Rancher Fleet `managedchart` for its CRDs)
-that renders its own kube-ovn into `kube-system`. Before this chart reconciles,
-that bundled install MUST be removed on the host cluster:
+that renders its own kube-ovn into `kube-system`. If you choose this base
+instead, that bundled install MUST be removed on the host cluster before this
+chart reconciles:
 
 ```bash
 # Disable + delete the Harvester Addon (stops its helm-controller reconcile)

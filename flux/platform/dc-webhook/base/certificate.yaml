@@ -4,8 +4,9 @@
 # and populates ca.crt. The MutatingWebhookConfiguration's
 # `cert-manager.io/inject-ca-from` annotation then lets cainjector fill its
 # caBundle from this cert — so the cert + the apiserver's trust stay in lock-step
-# and rotate automatically. Requires cert-manager on the cluster (already present
-# on harvester-dev; otherwise the flux-harvester infrastructure layer installs it).
+# and rotate automatically. Requires cert-manager on the Harvester cluster; the
+# host cluster's Flux infrastructure layer installs it (see
+# examples/consumer/flux-harvester).
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:

@@ -12,10 +12,6 @@
 # reconcile is a one-shot "create the 4 controllers" pass. Each child
 # (infrastructure, platform, image-automation) handles its own ordering
 # via dependsOn.
-#
-# flux-system/ is intentionally excluded — that subdir is owned by
-# flux_bootstrap_git's gotk-* manifests and applied separately at
-# cluster bootstrap time, not by the root Kustomization.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:

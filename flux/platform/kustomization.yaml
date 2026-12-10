@@ -4,23 +4,16 @@ resources:
   - dc-api/base
   - dc-postgres/base
   - cloud-ui/base
-  # arc/base (self-hosted GitHub Actions runner) retired — superseded by the
-  # GitOps model: image builds run on GitHub-hosted runners, deploys are done
-  # by Flux, so the in-cluster push-deploy runner has no remaining job.
 
-# keyvault-operator is NOT here. KVI controller + OpenBao instances
-# run on the Harvester cluster (per docs/kvi-controller-design.md),
-# NOT on dcapi-controlplane (which only runs dc-api + cloud-ui +
-# dc-postgres + ARC). Multi-cluster Flux via kubeConfig.secretRef
-# would work network-wise (dcapi VMs can reach Harvester) but
-# couples blast radius. KVI gets a dedicated TF module that deploys
-# directly to harvester-dev.
+# This file covers the control-plane cluster only (dc-api + cloud-ui +
+# dc-postgres).
 #
-# Manifests under flux/platform/keyvault-operator/base/ are kept in
-# the repo as a reference + so a future Flux instance on harvester
-# can opt in (or so the TF module can render them via kustomize).
-# dc-webhook is NOT here. It runs on the Harvester host cluster (intercepts
-# kubevirt.io VirtualMachine admission, which only lives on Harvester) and
-# is installed by the TF `02-dc-operators` layer via the OCD
-# modules/management/dc-webhook module. Don't move it to Flux unless we
-# also set up a second Flux instance targeting Harvester.
+# keyvault-operator, dc-webhook and dc-agent are NOT here. They run on the
+# Harvester host cluster: the keyvault controller and its OpenBao instances
+# (per docs/kvi-controller-design.md), the webhook because it intercepts
+# kubevirt.io VirtualMachine admission, which only lives on Harvester, and the
+# agent because it works against its own zone's cluster. The host cluster runs
+# its own Flux instance, and its overlay pulls each base individually
+# (flux/platform/<name>/base) - see examples/consumer/flux-harvester/.
+# Multi-cluster Flux from the control plane via kubeConfig.secretRef would work
+# network-wise but couples blast radius.

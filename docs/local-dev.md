@@ -84,9 +84,9 @@ Before starting, make sure you have:
 | Harvester kubeconfig                                    | Harvester UI → Support → Download KubeConfig (or `kubectl config view --raw`).   |
 | Rancher API token                                       | Rancher UI → User Settings → API Keys → Create. No scope, no expiry.             |
 | Rancher Harvester cloud credential                      | Rancher UI → Cluster Management → Cloud Credentials → Create → Harvester. Paste the Harvester kubeconfig. Copy the resulting `cattle-global-data:cc-xxxxx` name. |
-| Network reachability                                    | Your workstation must be able to reach both the Harvester and Rancher API endpoints. For LK dev, that's VPN. |
-| KubeOVN installed on Harvester                          | Check with `kubectl get crd subnets.kubeovn.io` against the Harvester kubeconfig. If the CRD is not present, install KubeOVN before continuing (Helm chart docs at <https://kubeovn.github.io/docs/>). |
-| One free external bridge for VPC SNAT                   | A Linux bridge on Harvester hosts connected to the upstream router (e.g. `mgmt-br`). dc-api will claim it via `ProviderNetwork`. See §5 for the precondition check. |
+| Network reachability                                    | Your workstation must be able to reach both the Harvester and Rancher API endpoints. Usually that means a VPN. |
+| KubeOVN on Harvester                                    | Harvester's bundled `kubeovn-operator` add-on, enabled in Harvester. Check with `kubectl get crd subnets.kubeovn.io` against the Harvester kubeconfig. On a Harvester cluster without the add-on, use the standalone install in [`flux/infrastructure/kube-ovn/`](../flux/infrastructure/kube-ovn/) instead. Never run both. |
+| An external network for VPC SNAT                        | Either an existing ProviderNetwork and Vlan for dc-api to adopt, whoever created them, or a Linux bridge on Harvester hosts connected to the upstream router, which dc-api claims by creating its own `ProviderNetwork`. Avoid the management bridge ([lessons learned](lessons-learned.md)). See §4 for the precondition check. |
 
 ### What you need from an identity provider
 
@@ -96,7 +96,7 @@ Auth0 and Dex all work with the same env vars.
 
 You'll need, at a minimum:
 
-- An **issuer URL** (e.g. `https://api.asgardeo.io/t/<org>`).
+- An **issuer URL** (e.g. `https://api.asgardeo.io/t/<org>/oauth2/token`).
 - A **dcctl public client** (Authorization Code + PKCE, redirect `http://localhost:8085/callback`).
 - A **DC-API resource server / audience identifier** that the dcctl client requests.
 - Yourself in the `dc-admin` group (or change the name via
@@ -110,8 +110,8 @@ You'll need, at a minimum:
 Clone, then run the bootstrap script:
 
 ```bash
-git clone https://github.com/HiranAdikari/sovereign-cloud.git
-cd sovereign-cloud
+git clone -b controlplane https://github.com/wso2/open-cloud-datacenter.git
+cd open-cloud-datacenter
 
 ./scripts/bootstrap.sh        # equivalent to: make bootstrap
 ```
@@ -145,14 +145,15 @@ Matches the `docker-compose.yaml` defaults. Don't change unless you customised t
 ### OIDC
 
 ```bash
-DCAPI_OIDC_ISSUER="https://api.asgardeo.io/t/<org>"
-DCAPI_OIDC_AUDIENCE="<dcctl-client-id>,<cloud-ui-client-id>"
+DCAPI_OIDC_ISSUER="https://api.asgardeo.io/t/<org>/oauth2/token"
+DCAPI_OIDC_AUDIENCE="<dcctl-client-id>"
 ```
 
 `DCAPI_OIDC_AUDIENCE` accepts a comma-separated list of every client whose
-tokens dc-api should honour. Add the BFF client and the future Terraform
-provider client here when you create them — a token is accepted when at least
-one of its audience values matches one entry.
+tokens dc-api should honour. Add the BFF client if you run cloud-ui (it logs
+in through the BFF and has no OIDC client of its own), and the future
+Terraform provider client when you create it — a token is accepted when at
+least one of its audience values matches one entry.
 
 ### Harvester
 
@@ -179,12 +180,15 @@ you create the Harvester cloud credential, formatted as `<namespace>:<name>`.
 Without this, RKE2 cluster create fails because Rancher has nothing to use
 for VM provisioning.
 
-### KubeOVN VPC external network (F15)
+### KubeOVN VPC external network
 
-**Required when `DCAPI_NETWORK_PROVIDER=kubeovn` (the default).** dc-api's F15
-bootstrap creates a `ProviderNetwork`, `Vlan`, `Subnet`, and
-`NetworkAttachmentDefinition` on Harvester at startup; missing or invalid
-values trip the `config.ValidateF15` fail-fast and the process exits.
+**Required when `DCAPI_NETWORK_PROVIDER=kubeovn` (the default).** At startup
+dc-api creates the `ovn-vpc-external-network` `Subnet` and
+`NetworkAttachmentDefinition` on Harvester, plus a `ProviderNetwork` and `Vlan`
+unless you adopt existing ones. dc-api validates these values at startup and
+exits on missing or invalid ones. The objects are create-only: dc-api doesn't
+update them once they exist, so changing a value later means deleting them
+first.
 
 ```bash
 DCAPI_VPC_EXTERNAL_BRIDGE="mgmt-br"          # bridge on Harvester hosts
@@ -192,7 +196,21 @@ DCAPI_VPC_EXTERNAL_CIDR="192.168.10.0/24"    # CIDR of that bridge's network
 DCAPI_VPC_EXTERNAL_GATEWAY="192.168.10.254"  # upstream router IP, must be in CIDR
 DCAPI_VPC_EXTERNAL_RESERVED_IPS="192.168.10.6,192.168.10.37"   # IPs IPAM must skip
 DCAPI_VPC_EXTERNAL_VLAN_ID="0"               # 0 = untagged
+
+# Adopt an existing ProviderNetwork and Vlan instead of having dc-api create
+# them. Both must exist, and the Vlan must sit on that ProviderNetwork.
+# Empty = dc-api creates a ProviderNetwork named after the bridge and a Vlan
+# named ext-vlan-<VLAN_ID>.
+DCAPI_VPC_EXTERNAL_PROVIDER_NETWORK=""
+DCAPI_VPC_EXTERNAL_VLAN_NAME=""
+# Harvester ClusterNetwork label on the external NAD; must name a real one.
+# Empty = derived from the bridge ("<name>-br" gives "<name>", else "mgmt").
+DCAPI_VPC_EXTERNAL_CLUSTER_NETWORK=""
 ```
+
+The bridge is used only when dc-api creates its own ProviderNetwork. Don't
+let it create a second ProviderNetwork on a NIC that an existing one already
+claims.
 
 To find the right values for your dev cluster:
 
@@ -237,7 +255,11 @@ DCAPI_BFF_COOKIE_DOMAIN=""       # empty = host-only cookie, safe for localhost
 DCAPI_BFF_COOKIE_SECURE="false"  # http://localhost can't carry Secure cookies
 ```
 
-Make sure the BFF redirect URI is registered on the confidential Asgardeo app.
+Make sure the BFF redirect URI is registered on the confidential Asgardeo app,
+and add the BFF client ID to `DCAPI_OIDC_AUDIENCE`. Then run cloud-ui with
+`pnpm dev` in `cloud-ui/`: Vite serves it on `localhost:5173` and proxies `/v1`
+to dc-api on `localhost:8080` (`VITE_API_PROXY_TARGET` overrides that; see
+`cloud-ui/.env.example`).
 
 ---
 
@@ -251,9 +273,14 @@ export KUBECONFIG=~/.kube/harvester.yaml   # or whatever path you base64'd
 # KubeOVN is installed and reachable
 kubectl get crd subnets.kubeovn.io vpcs.kubeovn.io providernetworks.kubeovn.io
 
-# The bridge name you put in DCAPI_VPC_EXTERNAL_BRIDGE actually exists on at
-# least one Harvester node. dc-api won't tell you this — the bootstrap call
-# silently produces a broken ProviderNetwork.
+# If you adopt: the ProviderNetwork and Vlan you named exist and are healthy
+kubectl get providernetworks.kubeovn.io <provider-network>   # READY true
+kubectl get vlans.kubeovn.io <vlan>
+
+# If dc-api creates its own: the bridge name you put in
+# DCAPI_VPC_EXTERNAL_BRIDGE actually exists on at least one Harvester node.
+# dc-api won't tell you this — the bootstrap call silently produces a broken
+# ProviderNetwork.
 kubectl get nodes -o yaml | grep -A2 'topology.kubernetes.io/zone'   # node list
 # then SSH to a node and run:
 ip -br link | grep mgmt-br
@@ -279,10 +306,10 @@ INF DC-API starting listen=:8080 log_level=debug
 INF connected to PostgreSQL
 INF compute provider ready provider=harvester
 INF cluster provider ready provider=rancher
-INF F32: cluster provisioner wired with Harvester SA bootstrap
+INF cluster provisioner wired with Harvester SA bootstrap
 INF network provider ready provider=kubeovn
-INF kubeovn: F15 external network bootstrap verified cidr=192.168.10.0/24
-INF kubeovn: F20 per-VPC DNS bootstrap verified
+INF kubeovn: external network bootstrap verified cidr=<external-cidr>
+INF kubeovn: per-VPC DNS bootstrap verified
 INF NAT backfill: no VNets found — nothing to backfill
 INF DNS backfill: no VNets found — nothing to backfill
 INF OIDC middleware ready issuer=https://api.asgardeo.io/...
@@ -313,7 +340,7 @@ To wipe and start over with a clean database: `make db-reset && make run`
 ```bash
 cat > ~/.dcctl/config.yaml <<EOF
 dcapi_url: "http://localhost:8080"
-oidc_issuer: "https://api.asgardeo.io/t/<your-org>"
+oidc_issuer: "https://api.asgardeo.io/t/<your-org>/oauth2/token"
 client_id: "<dcctl-client-id-from-asgardeo-setup>"
 callback_port: 8085
 EOF
@@ -423,7 +450,7 @@ in any language from it:
 ```bash
 # Go
 go install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@latest
-oapi-codegen -config dcctl/internal/client/generated/oapi-codegen.yaml \
+oapi-codegen -config dcctl/internal/client/generated/oapi.cfg.yaml \
   dc-api/openapi.yaml
 
 # TypeScript (used by cloud-ui)
@@ -436,9 +463,9 @@ cd cloud-ui && pnpm gen:api
 
 | Symptom                                                                          | Likely cause                                                                  | Fix                                                                                                                                                  |
 |----------------------------------------------------------------------------------|-------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `failed to load configuration — DCAPI_VPC_EXTERNAL_BRIDGE missing`               | Missing F15 vars and `NETWORK_PROVIDER` defaults to `kubeovn`.                | Fill in all `DCAPI_VPC_EXTERNAL_*` vars, or set `DCAPI_NETWORK_PROVIDER` to something else (not yet supported — install KubeOVN instead).            |
-| `F15 VPC external network config is invalid — DCAPI_VPC_EXTERNAL_GATEWAY is not inside CIDR` | Gateway IP outside the CIDR (typo in either var).                             | Re-check `ip route show default` on a Harvester node.                                                                                                |
-| `failed to bootstrap external network resources` (`ProviderNetwork/Vlan/Subnet/NAD`) | KubeOVN not installed on Harvester, or the bridge name is wrong.              | Run §4 sanity checks. Install KubeOVN if the CRDs are absent.                                                                                        |
+| `failed to load configuration — DCAPI_VPC_EXTERNAL_BRIDGE missing`               | Missing external network vars and `NETWORK_PROVIDER` defaults to `kubeovn`.   | Fill in the required `DCAPI_VPC_EXTERNAL_*` vars. `kubeovn` is the only supported network provider.                                                  |
+| `VPC external network config is invalid — DCAPI_VPC_EXTERNAL_GATEWAY is not inside CIDR` | Gateway IP outside the CIDR (typo in either var).                             | Re-check `ip route show default` on a Harvester node.                                                                                                |
+| `failed to bootstrap external network resources` (`ProviderNetwork/Vlan/Subnet/NAD`) | KubeOVN missing on Harvester, the bridge name is wrong, or an adopted ProviderNetwork/Vlan doesn't exist or doesn't match (`... not found — it must already exist when configured for adoption`, `adopted Vlan ... has spec.provider ...`). | Run §4 sanity checks. If the CRDs are absent, enable Harvester's `kubeovn-operator` add-on (or, without the add-on, the standalone `flux/infrastructure/kube-ovn` install). Fix the adopt names. |
 | `failed to initialise OIDC auth middleware` / `oidc: issuer did not match`       | `DCAPI_OIDC_ISSUER` does not exactly match the IdP's published issuer.        | `curl <issuer>/.well-known/openid-configuration` and copy the `issuer` field verbatim. Trailing slashes matter.                                       |
 | `Unauthorized: invalid token` on dcctl login                                     | Token audience doesn't match `DCAPI_OIDC_AUDIENCE`.                           | Add the dcctl client ID to the audience list. For Asgardeo, also ensure the DC-API resource is in the dcctl app's Requested Audience.                |
 | `GET /v1/tenants` returns `[]` after login                                       | The user has no role_assignments rows yet.                                    | Invite the user to a tenant (`dcctl tenant member create <email>`), or as admin register a tenant first.                                              |

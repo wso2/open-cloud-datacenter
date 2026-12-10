@@ -1,7 +1,7 @@
 # dc-api-webhook
 
-Mutating admission webhook that fixes the F14 "clusters-on-VPC" MAC alignment
-gap for Rancher-provisioned KubeVirt VMs on KubeOVN subnets.
+Mutating admission webhook that aligns MAC addresses for Rancher-provisioned
+KubeVirt VMs on KubeOVN subnets, so clusters can run on a VPC.
 
 ## What it does
 
@@ -55,8 +55,15 @@ The webhook is deliberately narrow, in layers:
 
     export DCWEBHOOK_CERT_FILE=/tmp/wh.crt
     export DCWEBHOOK_KEY_FILE=/tmp/wh.key
-    export DCWEBHOOK_KUBECONFIG=$(base64 < ~/.kube/harvester-dev.yaml)
+    export DCWEBHOOK_KUBECONFIG=$(base64 < ~/.kube/harvester.yaml)
     /tmp/dc-api-webhook
+
+## Deployment
+
+The Harvester host cluster's Flux deploys it from
+`flux/platform/dc-webhook/base` into `dc-webhook-system`, with an in-cluster
+ServiceAccount and a serving cert issued by cert-manager (cainjector fills the
+webhook's `caBundle`). See `examples/consumer/flux-harvester/`.
 
 ## Environment variables
 
@@ -65,5 +72,5 @@ The webhook is deliberately narrow, in layers:
 | DCWEBHOOK_LISTEN_ADDR | no       | :9443   | HTTPS listen address                             |
 | DCWEBHOOK_CERT_FILE   | yes      | —       | Path to TLS certificate PEM                      |
 | DCWEBHOOK_KEY_FILE    | yes      | —       | Path to TLS private key PEM                      |
-| DCWEBHOOK_KUBECONFIG  | yes      | —       | Base64-encoded kubeconfig (same as DCAPI_HARVESTER_KUBECONFIG) |
+| DCWEBHOOK_KUBECONFIG  | no       | —       | Kubeconfig, base64 or raw YAML (same as DCAPI_HARVESTER_KUBECONFIG). Empty uses the in-cluster ServiceAccount, as in production; set it only for out-of-cluster runs |
 | DCWEBHOOK_LOG_LEVEL   | no       | info    | zerolog level: debug\|info\|warn\|error          |
