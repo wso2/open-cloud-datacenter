@@ -15,12 +15,14 @@ interface Toast {
  */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [queue, setQueue] = useState<Toast[]>([]);
+  // False only while the current toast is closing. Its onExited advances the
+  // queue and sets it back, so a toast queued meanwhile waits its turn
+  // instead of reopening the one being dismissed.
   const [open, setOpen] = useState(true);
   const current = queue[0];
 
   const show = useCallback((message: string, severity: ToastSeverity = 'info') => {
     setQueue((q) => [...q, { key: Date.now() + Math.random(), message, severity }]);
-    setOpen(true);
   }, []);
 
   const api = useMemo<ToastApi>(

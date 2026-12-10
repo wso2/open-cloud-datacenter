@@ -14,6 +14,12 @@ function Buttons() {
       <button type="button" onClick={() => { toast.success('first'); toast.success('second'); }}>
         two toasts
       </button>
+      <button type="button" onClick={() => toast.success('first')}>
+        one toast
+      </button>
+      <button type="button" onClick={() => toast.success('later')}>
+        later toast
+      </button>
       <button type="button" onClick={() => void copy('text')}>
         copy
       </button>
@@ -42,6 +48,18 @@ describe('ToastProvider', () => {
 
     await user.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.getByText('second')).toBeInTheDocument());
+    expect(screen.queryByText('first')).not.toBeInTheDocument();
+  });
+
+  it('does not bring back a closing toast when another arrives during its exit', async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(screen.getByRole('button', { name: 'one toast' }));
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    // Still animating out when the next one arrives.
+    await user.click(screen.getByRole('button', { name: 'later toast' }));
+
+    await waitFor(() => expect(screen.getByText('later')).toBeInTheDocument());
     expect(screen.queryByText('first')).not.toBeInTheDocument();
   });
 });
