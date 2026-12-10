@@ -90,7 +90,10 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) (in
 	}
 	if out != nil && len(raw) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {
-			return status, fmt.Errorf("decode %s %s response: %w (body=%s)", method, path, err, string(raw))
+			// No body here: successful responses carry secrets (root token
+			// and unseal keys from init, minted tokens, secret_ids), and
+			// this error ends up in logs and CR status.
+			return status, fmt.Errorf("decode %s %s response (%d bytes): %w", method, path, len(raw), err)
 		}
 	}
 	return status, nil
