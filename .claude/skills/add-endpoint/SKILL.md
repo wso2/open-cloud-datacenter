@@ -14,11 +14,11 @@ The OpenAPI spec is the contract; three consumers are generated from it. Skippin
    npx @redocly/cli lint dc-api/openapi.yaml
    ```
 2. **Implement the Go handler** (delegate to `backend-developer` for non-trivial logic). Handlers depend on interfaces only — repository for SQL, provider interfaces for backends.
-3. **Wire it into `dc-api/internal/api/router.go`**, behind the auth middleware like every other `/v1/*` route. `go build ./...` must pass.
+3. **Wire it into `dc-api/internal/api/router.go`**, behind the auth middleware like every other `/v1/*` route, and wrap it in the RBAC gate: `gate(rbac.Action…, handler)`, adding any new action to `internal/rbac/actions.go`. `TestRouter_EveryV1RouteIsGated` fails on an ungated `/v1` route unless it is deliberately listed in `allowlistedV1Routes`. `go build ./...` must pass.
 4. **Write tests** (delegate to `test-engineer`): unit tests beside the code; an integration test under `dc-api/test/integration/` if the endpoint touches live backends. Check whether the contract-test `tagRegex` in `dc-api/test/contract/contract_test.go` should cover the new operation (it should if the endpoint works with nopped backends).
 5. **Regenerate cloud-ui types** — from `cloud-ui/`:
    ```bash
-   pnpm gen:api && pnpm exec tsc --noEmit && pnpm lint
+   pnpm gen:api && pnpm exec tsc --noEmit -p tsconfig.app.json && pnpm lint
    ```
    If the UI will use the endpoint, write the calling code now while the spec is fresh.
 6. **Regenerate the dcctl client** — `go generate ./internal/client/generated/...` from `dcctl/`, then update the hand-written wrappers in `dcctl/internal/client/` and add the noun-verb command if the CLI exposes it (delegate to `cli-developer`).
@@ -29,5 +29,5 @@ The OpenAPI spec is the contract; three consumers are generated from it. Skippin
 
 - `npx @redocly/cli lint` clean
 - `go build ./...` + `go test ./...` in dc-api (paste the summary verbatim)
-- `pnpm exec tsc --noEmit` clean in cloud-ui
+- `pnpm exec tsc --noEmit -p tsconfig.app.json` clean in cloud-ui (without `-p`, the root `tsconfig.json` checks no files)
 - dcctl builds (`go build ./...` in dcctl)

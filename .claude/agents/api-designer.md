@@ -16,7 +16,7 @@ npx @redocly/cli lint dc-api/openapi.yaml
 
 The spec leads, the code follows: a new endpoint gets its spec entry first (or concurrently), never after the handler is "done". Spec and handler ship in the same PR. Don't add `components/schemas/X` that no operation references — redocly flags it and it's noise.
 
-## Resource hierarchy (M2.5 — current)
+## Resource hierarchy (current)
 
 Users see `Tenant → Project → Resource`. Per-resource endpoints live under:
 
@@ -25,7 +25,7 @@ Users see `Tenant → Project → Resource`. Per-resource endpoints live under:
 /v1/tenants/{tenant_id}/projects/{project_id}/<resource>/{id}       (item)
 ```
 
-Tenant-level survivors: `/members`, `/images`, `/networks`, `/cap-usage`, `/projects` (CRUD), plus `/v1/admin/tenants{,/...}` for platform admins and `/v1/auth/*` for the BFF login flow. Rancher projects, Harvester namespaces, and KubeVirt must NEVER leak into the public API surface.
+Tenant-level routes: `/role-assignments`, `/directory/*`, `/permissions:check`, `/images`, `/networks`, `/cap-usage`, `/shared-resources`, `/projects` (CRUD). Outside tenants: `/v1/tenants`, `/v1/role-definitions`, `/v1/regions`, `/v1/admin/tenants{,/...}` and `/v1/admin/regions/...` for platform admins, `/v1/auth/*` for the BFF login flow, and `/v1/agent/ws` for dc-agent. Every `/v1` route is either wrapped in the RBAC `Gate` or listed in `allowlistedV1Routes` (`internal/api/router_gating_test.go`). Rancher projects, Harvester namespaces, and KubeVirt must NEVER leak into the public API surface.
 
 ## API Design Principles
 
@@ -59,9 +59,9 @@ Uppercase strings throughout — JSON responses, DB values, and Go constants.
 {"error": "human-readable message string"}
 ```
 
-Produced by `writeError` in `dc-api/internal/api/handlers/response.go`. Do NOT design nested error objects (`{"error": {"code": ..., "message": ...}}`) — not implemented, would require changing all handlers. One structured exception exists: quota-exceeded rejections use `writeQuotaExceeded`, which adds `message`, `requested`, and cap/allocated/available fields so clients can render an actionable error.
+Produced by `writeError` in `dc-api/internal/api/handlers/response.go`. Do NOT design nested error objects (`{"error": {"code": ..., "message": ...}}`) — not implemented, would require changing all handlers. One structured exception exists: when project quotas would exceed the tenant cap (or an admin shrinks the cap below them), `writeQuotaExceeded` returns 400 with `error: "quota_exceeded"` plus `message`, `requested`, and cap/allocated/available fields so clients can render an actionable error.
 
-Status code conventions: 400 validation, 403 forbidden/quota, 404 missing, 409 actionable conflicts.
+Status code conventions: 400 validation, 403 forbidden or resource-count quota reached, 404 missing, 409 actionable conflicts.
 
 ## Async Provisioning Pattern (established)
 

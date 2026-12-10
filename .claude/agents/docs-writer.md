@@ -35,7 +35,7 @@ You are a technical writer for a private cloud platform targeting infrastructure
 
 - VM creation returns an SSH private key and a console password ONCE in the response; neither is stored server-side. Operators must save them immediately.
 - Key Vault credentials and service-account tokens follow the same shown-once pattern.
-- Auth: OIDC Authorization Code + PKCE (browser opens automatically on `dcctl login`). Tenant identity comes from IdP group membership — group `dc-tenant-<name>` maps to tenant `<name>` (prefix configurable via `DCAPI_TENANT_GROUP_PREFIX`).
+- Auth: `dcctl login` runs OIDC Authorization Code + PKCE (browser opens automatically) and later renews the token with the stored refresh token; cloud-ui signs in through dc-api (`/v1/auth/login`) and keeps only a session cookie. Tenant and project access comes from role assignments in dc-api (invites), never from IdP groups; the only group dc-api reads is the platform-admin group (`DCAPI_ADMIN_GROUP`).
 
 ## API Error Format
 
@@ -45,7 +45,7 @@ All dc-api errors return a flat envelope:
 {"error": "human-readable message"}
 ```
 
-Quota-exceeded errors additionally carry `message`, `requested`, and cap/allocated/available fields. Document these shapes, not a nested code+message envelope.
+Tenant-cap rejections (`400`, `error: "quota_exceeded"`) additionally carry `message`, `requested`, and cap/allocated/available fields. Document these shapes, not a nested code+message envelope.
 
 ## Status Values
 
