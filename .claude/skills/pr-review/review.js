@@ -44,7 +44,7 @@ const LENSES = [
   { key: 'performance', focus: 'N+1 queries, missing caching, unoptimized or unbounded loops/responses, algorithmic complexity, hot-path allocations.' },
   { key: 'maintainability-design', focus: 'Naming, structure/readability, duplication/DRY, complexity, dead code, interface/API design — and especially: does a NEW method enforce the SAME preconditions/guards as its sibling methods?' },
   { key: 'tests', focus: 'Are new branches/error paths/edge cases covered? a regression test for EACH fixed bug (the exact reported case)? are assertions real (not just no-error)?' },
-  { key: 'docs-conventions', focus: 'Stale comments/error-messages/helpers not updated to match the change; docs now contradicting the code; PLUS every applicable rule from the repo CLAUDE.md (design patterns, layering, isolation, hard rules, scrub gate) — read CLAUDE.md in the repo first.' },
+  { key: 'docs-conventions', focus: 'Stale comments/error-messages/helpers not updated to match the change; docs now contradicting the code; PLUS every applicable rule from the repo CLAUDE.md (design patterns, layering, isolation, hard rules) and the public-repo rule: no internal hostnames, IPs, environment or team names — read CLAUDE.md in the repo first.' },
 ]
 
 phase('Review')

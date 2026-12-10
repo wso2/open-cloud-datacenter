@@ -26,21 +26,22 @@ Don't add new test dependencies test-by-test — propose them in a single PR wit
 
 ## Test Layout
 
-- Unit tests live alongside source: `foo.go` → `foo_test.go`
+- Unit tests live alongside source: `foo.go` → `foo_test.go`. Each Go module (`dc-api/`, `dcctl/`, `dc-agent/`) is tested from its own directory with `go test ./...`
 - Integration tests live in `dc-api/test/integration/`, tagged `//go:build integration`, and hit a **live Harvester + KubeOVN cluster**:
   ```bash
   cd dc-api
   KUBECONFIG=$HOME/.kube/config KUBE_CONTEXT=<your-harvester-context> \
     go test -count=1 -tags integration -timeout 30m ./test/integration/...
   ```
-  See `dc-api/test/integration/README.md` for what each test covers. Shared fixtures (test tenants/projects) live in that package — reuse them; note that fixtures bypassing the HTTP layer must still perform side effects the handlers would (e.g. project namespace provisioning).
+  With `DCAPI_TEST_NOP=1` the suite runs cluster-free (all-nop providers, Postgres only); only the authz/RBAC subset is meaningful there, and CI runs exactly that subset (`.github/workflows/authz.yaml`). See `dc-api/test/integration/README.md` for setup and which env vars each group needs. Shared fixtures (test tenants/projects) live in that package — reuse them; note that fixtures bypassing the HTTP layer must still perform side effects the handlers would (e.g. project namespace provisioning).
 
 ## Mocking Strategy
 
-The interfaces to mock are in `dc-api/internal/providers/interface.go` (Compute/Cluster/Network providers). Handlers receive their dependencies via constructor — instantiate them with mocks and `zerolog.Nop()`:
+The interfaces to mock are in `dc-api/internal/providers/interface.go` (Compute/Cluster/Network providers and the provisioners). Handlers receive their dependencies via constructor: the repository is the concrete `*db.Repository` (use a testcontainers DB, or nil on paths that never touch it), and providers arrive through a `providers.Resolver` — wrap fakes in `providers.NewFixedResolver`:
 
 ```go
-handler := handlers.NewVMHandler(mockRepo, mockProvider, zerolog.Nop())
+resolve := providers.NewFixedResolver(fakeCompute, fakeCluster, fakeNetwork)
+handler := handlers.NewVMHandler(repo, resolve, "region-1", "zone-1", "", nil, nil, zerolog.Nop())
 w := httptest.NewRecorder()
 r := httptest.NewRequest(http.MethodPost, "/v1/...", body)
 // inject tenant/principal into context exactly as the auth middleware would —

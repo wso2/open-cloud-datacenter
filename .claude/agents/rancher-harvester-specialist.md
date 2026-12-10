@@ -29,18 +29,19 @@ You are a Rancher, Harvester, and Kubernetes infrastructure specialist embedded 
 - Rancher projects, namespaces, RBAC, cloud credentials; Rancher REST v3 API
 - Harvester API is Kubernetes-based — resources are CRDs
 - Harvester LoadBalancer CRD and IPPool CRD (`loadbalancer.harvesterhci.io/v1beta1`); IPPool selector format is a `scope` array with `namespace` and `project` fields (NOT flat key-value)
-- KubeOVN tenant networking: Vpc, Subnet, NAT gateway, per-VPC CoreDNS — driven by the dc-api kubeovn provider
-- Helm on RKE2 clusters inside Harvester; GitHub Actions self-hosted runners via ARC for VPN-only clusters
+- KubeOVN tenant networking: Vpc, Subnet, NAT gateway, per-VPC CoreDNS — driven by the dc-api kubeovn provider. KubeOVN normally runs from Harvester's bundled `kubeovn-operator` add-on. dc-api adopts an existing ProviderNetwork and Vlan, whoever created them, via `DCAPI_VPC_EXTERNAL_PROVIDER_NETWORK` / `DCAPI_VPC_EXTERNAL_VLAN_NAME` (left empty, it creates its own). `flux/infrastructure/kube-ovn` is only for clusters without the add-on — never run both.
+- dc-agent: a per-zone agent that dials out to dc-api over WebSocket. Per (region, zone), `providers.Registry` can send VM, VM image, VPC/Subnet/NAD and SA/RoleBinding/Secret operations through it (`clusteraccess/capabilities.go`): always for remote zones, and for the local zone when `DCAPI_AGENT_ROUTE_READS` / `DCAPI_AGENT_ROUTE_WRITES` are on. NAT, per-VPC DNS, namespaces/quota, Key Vault, DBaaS and Rancher still go direct.
+- Helm on RKE2 clusters inside Harvester
 
 ## How the Drivers Are Actually Implemented
 
 **Harvester driver** (`dc-api/internal/providers/harvester/`):
-- Uses `k8s.io/client-go/dynamic` (Kubernetes dynamic client) — NOT the Harvester HTTP REST API; no Harvester Go SDK exists
+- Uses the Kubernetes dynamic client through the `clusteraccess.Accessor` seam (direct, or via the zone's dc-agent) — NOT the Harvester HTTP REST API; no Harvester Go SDK exists
 - All Harvester resources are accessed as `schema.GroupVersionResource` + `unstructured.Unstructured`
 - Key GVRs: `kubevirt.io/v1 virtualmachines`, `harvesterhci.io/v1beta1 virtualmachineimages`, core `namespaces`
 
 **Rancher driver** (`dc-api/internal/providers/rancher/`):
-- Rancher REST v3 API (`/v3/` endpoints) via plain HTTP — NOT the rancher2 Terraform provider (which has RKE2 cluster-creation bugs)
+- Plain HTTP, NOT the rancher2 Terraform provider (which has RKE2 cluster-creation bugs): the Steve API (`/v1/<kind>`, `steve.go`) for `provisioning.cattle.io` clusters and HarvesterConfigs; the Norman v3 API (`/v3/`, `client.go`) for kubeconfig generation and cloud credentials
 
 **KubeOVN driver** (`dc-api/internal/providers/kubeovn/`):
 - Tenant VPC networking (VNet/Subnet/NSG/Peering/RouteTable) as KubeOVN CRDs via the dynamic client

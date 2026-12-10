@@ -37,14 +37,17 @@ dc-api/
     config/                   — envconfig-based config (DCAPI_* env vars)
     models/                   — pure domain types, incl. RBAC models
     db/                       — schema.sql + migrate.go + Repository (ALL SQL lives here)
-    providers/                — Strategy interfaces + factory + harvester/ rancher/ kubeovn/ drivers
+    providers/                — Strategy interfaces + factory + harvester/ rancher/ kubeovn/ kvi/ dbaas/ drivers;
+                                registry.go (provider set per region+zone); clusteraccess/ (direct vs dc-agent seam)
     rbac/                     — role power, effective-role, scope-chain helpers
     api/
-      router.go               — Chi composition root (DI)
+      router.go               — Chi composition root (DI); every /v1 route is RBAC-gated or explicitly allowlisted
       middleware/             — OIDC JWT validation → tenant/principal in context
+      auth/                   — BFF login for cloud-ui (/v1/auth/*, session cookie)
       handlers/               — one file per resource; response.go has writeJSON/writeError
     reconciler/               — background goroutine syncing PENDING/DELETING to real state
-    webhook/                  — admission/validation webhook component
+    teardown/                 — finishes tenant/project deletes (namespace, then DB rows)
+    webhook/                  — mutating admission webhook for KubeVirt VMs (dc-webhook binary)
   test/
     integration/              — //go:build integration, needs a live Harvester+KubeOVN cluster
     contract/                 — Schemathesis contract tests against an in-process dc-api
@@ -75,16 +78,17 @@ The header comment of schema.sql lists every idempotency idiom in use. Read it b
 ## Async Provisioning Pattern (established — match this)
 
 ```go
-// Handler: write PENDING row → launch goroutine → return 202
+// Handler: resolve the zone's provider → write PENDING row → tracked goroutine → 202
+compute, err := h.compute(region, zone) // h.resolve.For(region, zone).Compute
 resource, err := h.repo.Create(ctx, &models.Resource{...})
-go h.asyncProvision(resource.ID, ...)
+h.tasks.Go(func() { h.asyncProvision(compute, resource.ID, ...) }) // async.Group, drained on shutdown
 w.WriteHeader(http.StatusAccepted)
 
 // Goroutine: fresh context with timeout → call provider → UpdateStatus
-func (h *VMHandler) asyncProvision(resourceID uuid.UUID, ...) {
+func (h *VMHandler) asyncProvision(compute providers.ComputeProvider, resourceID uuid.UUID, ...) {
     ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
     defer cancel()
-    providerRes, err := h.provider.CreateVM(ctx, ...)
+    providerRes, err := compute.CreateVM(ctx, ...)
     if err != nil {
         _ = h.repo.UpdateStatus(ctx, resourceID, models.StatusFailed, err.Error(), "")
         return
@@ -102,13 +106,14 @@ The reconciler goroutine polls PENDING/DELETING rows and converges them with rea
 - BackendUID format: `"namespace:vmname"` — O(1) lookups; parse with `strings.SplitN(uid, ":", 2)`
 - Project namespace convention: `dc-<tenant>-<project>` — created via the project namespace provisioner, never assume it exists
 - Image storage class is read from `status.storageClassName` on the VirtualMachineImage object — never derived from the image name
+- Providers are resolved per (region, zone) by `providers.Registry`, and the Harvester/KubeOVN drivers reach Kubernetes through the `clusteraccess.Accessor` seam, which sends each call direct or through the zone's dc-agent (outbound WebSocket). Today VMs, VM images, VPC/Subnet/NAD, and SA/RoleBinding/Secret creation can go through the agent; NAT, per-VPC DNS, namespaces and quota, Key Vault, DBaaS and Rancher stay direct. The agent-routable families are declared once in `internal/providers/clusteraccess/capabilities.go`; after changing it, run `make gen-agent-rbac` to regenerate the agent's RBAC.
 
 For deeper Harvester/Rancher/KubeOVN behaviour questions, defer to the rancher-harvester-specialist agent. Before touching networking, the DB layer, or CI, read `docs/lessons-learned.md` — the traps in there were paid for.
 
 ## Operational gotchas
 
-- When you modify a Kubernetes Secret/ConfigMap consumed via `env_from`, running pods do NOT pick up new values automatically — the Deployment spec must change for kubelet to restart the pod.
-- Deployment is Flux GitOps-driven (`flux/platform/`).
+- When you modify a Kubernetes Secret/ConfigMap consumed via `envFrom`, running pods do NOT pick up new values automatically — the Deployment spec must change for kubelet to restart the pod.
+- Deployment is Flux GitOps-driven (`flux/platform/`) on two clusters: dc-api, cloud-ui and Postgres on the control-plane cluster; dc-webhook, dc-agent and keyvault-operator on the Harvester host cluster.
 
 ## What You Produce
 

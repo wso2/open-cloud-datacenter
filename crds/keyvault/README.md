@@ -1,13 +1,37 @@
 # keyvault
-// TODO(user): Add simple overview of use/purpose
+
+The Key Vault operator (keyvault-operator). It backs dc-api's Key Vault
+resource with per-tenant OpenBao.
 
 ## Description
-// TODO(user): An in-depth paragraph about your project and overview of use
+
+Two namespaced CRDs in `keyvault.opencloud.wso2.com/v1alpha1`:
+
+- `KeyVaultBackend`: one per tenant, a per-tenant OpenBao HA (Raft) cluster
+  that the operator runs as a StatefulSet and initialises and unseals.
+- `KeyVaultInstance`: a user-facing vault, a KV-v2 mount plus an AppRole
+  scoped to it inside the tenant's Backend.
+
+dc-api never talks to OpenBao to provision: its `internal/providers/kvi`
+driver creates and reads these CRs, so its CRD identity must match
+`api/v1alpha1` here.
+
+## In this project
+
+- Runs on the Harvester host cluster, deployed by Flux from
+  `flux/platform/keyvault-operator/base`. That base carries copies of the two
+  CRDs in `config/crd/bases/`; keep them in step after `make manifests`. The
+  reference consumer deletes the CRDs from its Flux build and leaves them to
+  Terraform, so Flux never prunes CRDs that hold live CRs.
+- The published image (`ghcr.io/<owner>/keyvault-operator`) is built and
+  released from the `keyvault/` directory on the `operators` branch
+  (`keyvault/vX.Y.Z` tags), not from this directory. A change made here ships
+  only once it is mirrored there.
 
 ## Getting Started
 
 ### Prerequisites
-- go version v1.24.6+
+- go version v1.25.7+
 - docker version 17.03+.
 - kubectl version v1.11.3+.
 - Access to a Kubernetes v1.11.3+ cluster.
@@ -111,7 +135,9 @@ previously added to 'dist/chart/values.yaml' or 'dist/chart/manager/manager.yaml
 is manually re-applied afterwards.
 
 ## Contributing
-// TODO(user): Add detailed information on how you would like others to contribute to this project
+
+See [`AGENTS.md`](AGENTS.md) for the kubebuilder layout and the regenerate/test
+loop (`make manifests generate`, `make test`, `make test-e2e` on Kind).
 
 **NOTE:** Run `make help` for more information on all potential `make` targets
 

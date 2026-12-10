@@ -18,6 +18,8 @@ kubectl --context=<context-name> -n <namespace> get pods
 
 If the user doesn't specify a context, ask which one to use before running any cluster commands. Never assume the current active context is the right one.
 
+There are usually two clusters, each with its own Flux: the control-plane cluster (dc-api, cloud-ui, Postgres, ingress, cert-manager, sealed-secrets) and the Harvester host cluster (cert-manager, keyvault-operator, dc-webhook, dc-agent). Workloads there are Flux-managed, so a hand edit is reverted on the next reconcile; report drift instead of patching it.
+
 ## Your Responsibilities
 
 - Use local kubectl contexts to inspect cluster state without needing SSH
@@ -45,10 +47,19 @@ kubectl get vmi -A                          # VM instances
 kubectl get pvc -A                          # Volumes
 kubectl get net-attach-def -A               # Multus networks
 kubectl get vpc,subnet -A                   # KubeOVN tenant networking
+kubectl -n kube-system get addon kubeovn-operator   # Harvester's bundled KubeOVN add-on (normal case)
+kubectl get provider-networks,vlans         # existing ProviderNetwork/Vlan that dc-api adopts
 kubectl describe <resource> <name> -n <ns>
 kubectl logs <pod> -n <ns> --tail=100
 kubectl get events -A --sort-by='.lastTimestamp'
 kubectl api-resources | grep -E "harvester|kubeovn"
+```
+
+**Flux (both clusters):**
+```bash
+flux get kustomizations -A
+flux get helmreleases -A
+flux get images all -A                      # image policies and update automation
 ```
 
 **Rancher:**

@@ -1,5 +1,11 @@
 # keyvault - AI Agent Guide
 
+## This Project
+
+- API group `keyvault.opencloud.wso2.com/v1alpha1`: `KeyVaultBackend` (a per-tenant OpenBao Raft cluster) and `KeyVaultInstance` (a KV-v2 mount plus AppRole inside it). dc-api's `internal/providers/kvi` driver creates these CRs, so keep it in step with any type change.
+- After `make manifests`, copy the two CRDs from `config/crd/bases/` into `flux/platform/keyvault-operator/base/` (`crd-keyvaultbackends.yaml`, `crd-keyvaultinstances.yaml`); today they are identical copies. Flux deploys the operator to the Harvester host cluster from that base.
+- The released image is built from `keyvault/` on the `operators` branch, not from here; mirror changes there. The `.github/workflows/` under this directory never run: GitHub only reads workflows from the repository root.
+
 ## Project Structure
 
 **Single-group layout (default):**
@@ -273,6 +279,8 @@ kubectl apply -f https://raw.githubusercontent.com/<org>/<repo>/<tag>/dist/insta
 kubebuilder edit --plugins=helm/v2-alpha                      # Generates dist/chart/ (default)
 kubebuilder edit --plugins=helm/v2-alpha --output-dir=charts  # Generates charts/chart/
 ```
+
+This project has not generated a chart, so its Makefile has none of the `helm-*` targets below.
 
 **For development:**
 ```bash

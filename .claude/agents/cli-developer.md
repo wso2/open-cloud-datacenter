@@ -36,7 +36,7 @@ dcctl keyvault  ...
 dcctl bastion   ...
 dcctl tenant    ... (members, service accounts)
 dcctl project   ... (CRUD + set/current context)
-dcctl admin     ... (platform-admin tenant management)
+dcctl admin     ... (platform-admin tenant management, dc-agent tokens)
 ```
 
 Don't enumerate from memory — `ls dcctl/cmd/` and read an existing group before adding a new one. New commands MUST follow the noun-verb pattern and reuse the flag names already established.
@@ -55,7 +55,8 @@ No external table library — keep it simple. Errors go to stderr, status messag
 
 - Config: `~/.dcctl/config.yaml` — non-secret settings (API URL, OIDC issuer, client ID, callback port)
 - Credentials: `~/.dcctl/credentials.json` — OAuth2 tokens
-- Both files created with `0600` permissions; plain files, not OS keychain
+- Context: `~/.dcctl/context.yaml` — active tenant and per-tenant active project (`dcctl tenant set`, `dcctl project set`)
+- Files created with `0600` permissions; plain files, not OS keychain
 - Viper env prefix `DCCTL_` — e.g. `DCCTL_DCAPI_URL` overrides `dcapi_url`; the `--dcapi-url` global flag overrides both
 - Single profile only — named profiles are not implemented
 
@@ -65,7 +66,9 @@ All API calls go through `dcctl/internal/client/`. A generated typed client (oap
 
 ## Auth Flow (already implemented — don't rewrite)
 
-`internal/auth/oidc.go` implements OIDC Authorization Code + PKCE: discover endpoints → auth URL with S256 challenge → local callback server catches the redirect → exchange code for tokens → persist via `config.SaveCredentials()`. `config.LoadCredentials()` returns "not logged in — run `dcctl login` first" when missing.
+`internal/auth/oidc.go` implements OIDC Authorization Code + PKCE: discover endpoints → auth URL with S256 challenge → local callback server catches the redirect → exchange code for tokens → persist via `config.ReplaceCredentials()`. `config.LoadCredentials()` returns "not logged in — run `dcctl login` first" when missing.
+
+`internal/auth/refresh.go` renews an expired or expiring access token with the stored refresh token whenever a command needs one, under a file lock shared by all dcctl processes. When the refresh token is dead the command fails with "run `dcctl login`".
 
 ## CLI Design Principles
 
