@@ -163,13 +163,13 @@ func newTestEnv(ctx context.Context) (*TestEnv, error) {
 	// is exercised. Mirrors what cmd/dc-api/main.go does at startup.
 	natProvisioner, err := configureF15(ctx, netProvider, repo)
 	if err != nil {
-		return nil, fmt.Errorf("configure F15: %w", err)
+		return nil, fmt.Errorf("configure VPC NAT: %w", err)
 	}
 
 	// F20: wire per-VPC DNS if env vars are set. Mirrors main.go's F20 block.
 	dnsProvisioner, dnsSearchDomain, err := configureF20(ctx, netProvider)
 	if err != nil {
-		return nil, fmt.Errorf("configure F20: %w", err)
+		return nil, fmt.Errorf("configure per-VPC DNS: %w", err)
 	}
 
 	restCfg, err := clientcmd.RESTConfigFromKubeConfig(kubeconfigRaw)
@@ -264,12 +264,12 @@ func newSubEnv(t *testing.T, cfg middleware.AuthConfig) *TestEnv {
 	// F15: wire external network so VNet handler triggers SNAT in sub-envs too.
 	natProvisioner, err := configureF15(context.Background(), netProvider, env.DB)
 	if err != nil {
-		t.Fatalf("newSubEnv: configure F15: %v", err)
+		t.Fatalf("newSubEnv: configure VPC NAT: %v", err)
 	}
 	// F20: wire DNS provisioner in sub-envs too.
 	dnsProvisioner, dnsSearchDomain, err := configureF20(context.Background(), netProvider)
 	if err != nil {
-		t.Fatalf("newSubEnv: configure F20: %v", err)
+		t.Fatalf("newSubEnv: configure per-VPC DNS: %v", err)
 	}
 	testAuth, err := middleware.NewTestModeAuth(env.JWT.PublicKeyJWKS(), cfg)
 	if err != nil {
@@ -348,7 +348,7 @@ func configureF15(ctx context.Context, netProvider *kubeovn.Client, _ *db.Reposi
 		VLANID:      vlanID,
 	})
 	if err := netProvider.EnsureExternalNetworkBootstrap(ctx); err != nil {
-		return nil, fmt.Errorf("F15: bootstrap external network: %w", err)
+		return nil, fmt.Errorf("bootstrap external network: %w", err)
 	}
 	return netProvider, nil
 }
@@ -382,7 +382,7 @@ func configureF20(ctx context.Context, netProvider *kubeovn.Client) (providers.V
 		SearchDomain: searchDomain,
 	})
 	if err := netProvider.EnsureVpcDNSBootstrap(ctx); err != nil {
-		return nil, "", fmt.Errorf("F20: bootstrap DNS resources: %w", err)
+		return nil, "", fmt.Errorf("bootstrap per-VPC DNS resources: %w", err)
 	}
 	return netProvider, searchDomain, nil
 }

@@ -178,7 +178,7 @@ func main() {
 		if rancherClient, ok := clusterProvider.(*rancher.Client); ok {
 			if harvesterClient, ok := computeProvider.(*harvester.Client); ok {
 				rancherClient.WithHarvesterProviders(harvesterClient, harvesterClient)
-				log.Info().Msg("F32: cluster provisioner wired with Harvester SA bootstrap")
+				log.Info().Msg("cluster provisioner wired with Harvester SA bootstrap")
 			}
 		}
 
@@ -204,7 +204,7 @@ func main() {
 		// own independent budget). The process-root context is NOT consumed here.
 		if kvClient, ok := networkProvider.(*kubeovn.Client); ok {
 			if err := cfg.ValidateF15(); err != nil {
-				log.Fatal().Err(err).Msg("F15 VPC external network config is invalid — check DCAPI_VPC_EXTERNAL_* vars")
+				log.Fatal().Err(err).Msg("VPC external network config is invalid — check DCAPI_VPC_EXTERNAL_* vars")
 			}
 
 			kvClient.WithExternalNetwork(kubeovn.ExternalNetworkConfig{
@@ -231,13 +231,13 @@ func main() {
 			log.Info().
 				Str("cidr", cfg.VPCExternalCIDR).
 				Strs("reserved_ips", cfg.ParseReservedIPs()).
-				Msg("kubeovn: F15 external network bootstrap verified")
+				Msg("kubeovn: external network bootstrap verified")
 
 			// ── Step 2: F20 bootstrap (1 min budget) ──────────────────────────────
 			// Bootstrap BEFORE backfill so the SA/ConfigMap are present even if
 			// runNATBackfill below is slow or times out on its own context.
 			if err := cfg.ValidateF20(); err != nil {
-				log.Fatal().Err(err).Msg("F20 per-VPC DNS config is invalid — check DCAPI_VPC_DNS_FORWARDERS")
+				log.Fatal().Err(err).Msg("per-VPC DNS config is invalid — check DCAPI_VPC_DNS_FORWARDERS")
 			}
 
 			dnsImage := cfg.VPCDNSImage
@@ -257,13 +257,13 @@ func main() {
 				err := kvClient.EnsureVpcDNSBootstrap(bsCtx)
 				bsCancel()
 				if err != nil {
-					log.Fatal().Err(err).Msg("failed to bootstrap F20 DNS resources (ServiceAccount/ConfigMap)")
+					log.Fatal().Err(err).Msg("failed to bootstrap per-VPC DNS resources (ServiceAccount/ConfigMap)")
 				}
 			}
 			log.Info().
 				Strs("forwarders", cfg.ParseDNSForwarders()).
 				Str("image", dnsImage).
-				Msg("kubeovn: F20 per-VPC DNS bootstrap verified")
+				Msg("kubeovn: per-VPC DNS bootstrap verified")
 
 			// ── Step 3: F15 backfill (10 min budget) ──────────────────────────────
 			// Per-VPC loop; individual EnsureVpcNAT calls can wait up to ~90s for
@@ -294,7 +294,7 @@ func main() {
 		// unchanged. Per-zone NAT/DNS/SA bootstrap is deferred agent work (task #7).
 		log.Info().
 			Str("region", cfg.LocalRegion).Str("zone", cfg.LocalZone).
-			Msg("DCAPI_ZONES_ENABLED=true: skipping local-zone provider build + F32/F15/F20 startup bootstrap; all zones (including the control-plane host) are agent-only and resolve via the provider registry")
+			Msg("DCAPI_ZONES_ENABLED=true: skipping local-zone provider build + startup bootstrap (cluster SA, VPC NAT, per-VPC DNS); all zones (including the control-plane host) are agent-only and resolve via the provider registry")
 
 		// Best-effort: warn (do NOT block startup) if the local zone is not yet a
 		// registered zone. Until an agent is minted/connected for it, resources in
