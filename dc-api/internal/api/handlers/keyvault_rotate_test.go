@@ -120,3 +120,27 @@ func TestRotateSecretID_ListFailureMintsNothing(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to enumerate existing credentials")
 	assert.Equal(t, []string{"list"}, f.order)
 }
+
+// The handler picks the client message by stage, so each failure has to keep
+// its sentinel wrapped while carrying the provider detail for the log.
+func TestRotateSecretID_FailuresKeepTheirStage(t *testing.T) {
+	cases := []struct {
+		name    string
+		f       *fakeRotator
+		target  error
+		carries string
+	}{
+		{"enumerate", &fakeRotator{listErr: errors.New("403")}, errRotateEnumerate, "403"},
+		{"mint", &fakeRotator{mintErr: errors.New("403")}, errRotateMint, "403"},
+		{"patch", &fakeRotator{patchErr: errors.New("conflict")}, errRotatePatch, "conflict"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, _, _, err := rotate(c.f)
+			require.Error(t, err)
+			assert.ErrorIs(t, err, c.target)
+			assert.Contains(t, err.Error(), c.carries,
+				"the provider detail stays in the wrapped error for the log")
+		})
+	}
+}

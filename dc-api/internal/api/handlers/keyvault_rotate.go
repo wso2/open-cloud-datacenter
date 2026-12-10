@@ -6,7 +6,17 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
+)
+
+// The stages a rotation can fail at. The handler turns these into fixed
+// client messages: the wrapped error carries provider detail (Secret names,
+// the API-server URL, the pod-proxy path) that must not leave the process.
+var (
+	errRotateEnumerate = errors.New("failed to enumerate existing credentials")
+	errRotateMint      = errors.New("failed to mint new credentials")
+	errRotatePatch     = errors.New("new credentials minted but in-cluster Secret patch failed; retry rotate")
 )
 
 // secretIDRotator is the part of providers.KVIProvisioner that rotation uses.
@@ -33,20 +43,19 @@ func rotateSecretID(ctx context.Context, kvi secretIDRotator, tenantSlug, podNam
 	namespace, secretName, token string) (secretID, accessor string, stranded []string, err error) {
 	old, err := kvi.ListSecretIDAccessors(ctx, tenantSlug, podName, role, token)
 	if err != nil {
-		return "", "", nil, fmt.Errorf("failed to enumerate existing credentials: %w", err)
+		return "", "", nil, fmt.Errorf("%w: %w", errRotateEnumerate, err)
 	}
 
 	secretID, accessor, err = kvi.GenerateSecretID(ctx, tenantSlug, podName, role, token)
 	if err != nil {
-		return "", "", nil, fmt.Errorf("failed to mint new credentials: %w", err)
+		return "", "", nil, fmt.Errorf("%w: %w", errRotateMint, err)
 	}
 
 	if err := kvi.PatchCredentialsSecret(ctx, namespace, secretName, map[string][]byte{
 		"secret_id": []byte(secretID),
 	}); err != nil {
-		return secretID, accessor, nil, fmt.Errorf(
-			"new credentials minted but in-cluster Secret %s/%s patch failed; retry rotate: %w",
-			namespace, secretName, err)
+		return secretID, accessor, nil, fmt.Errorf("%w (Secret %s/%s): %w",
+			errRotatePatch, namespace, secretName, err)
 	}
 
 	for _, acc := range old {

@@ -686,8 +686,18 @@ func (h *KeyVaultHandler) RotateCredentials(w http.ResponseWriter, r *http.Reque
 	newSecretID, _, stranded, err := rotateSecretID(r.Context(), h.kvi,
 		kv.TenantID, podName, roleName, ns, st.SecretRefName, token)
 	if err != nil {
+		// The wrapped error carries provider detail (Secret names, the API
+		// server URL); it goes to the log, and the caller gets the stage.
 		h.log.Error().Err(err).Str("role", roleName).Msg("rotate credentials")
-		writeError(w, http.StatusInternalServerError, err.Error())
+		switch {
+		case errors.Is(err, errRotateEnumerate):
+			writeError(w, http.StatusInternalServerError, "failed to enumerate existing credentials")
+		case errors.Is(err, errRotateMint):
+			writeError(w, http.StatusInternalServerError, "failed to mint new credentials")
+		default:
+			writeError(w, http.StatusInternalServerError,
+				"new credentials minted but in-cluster Secret patch failed; retry rotate")
+		}
 		return
 	}
 	if len(stranded) > 0 {
