@@ -1029,11 +1029,11 @@ func buildVMManifest(spec models.VMSpec, namespace, imageID, storageClass, mac s
 	}
 
 	// ── CPU model (gotcha 2) ──────────────────────────────────────────────────
-	// The lk-dev cluster has heterogeneous nodes (Skylake + IvyBridge). To enable
+	// The development cluster has heterogeneous nodes (Skylake + IvyBridge). To enable
 	// live migration across both, we pin cpu.model = IvyBridge (highest common
 	// denominator). A production cluster with homogeneous CPUs does not need this;
-	// omitting the field lets KubeVirt optimise. We set it unconditionally for the
-	// lk cluster to match the verified spike configuration.
+	// omitting the field lets KubeVirt optimise. We set it unconditionally to
+	// match the verified configuration.
 	// TODO(ops): query node cpu-model labels and compute intersection at deploy time.
 	cpuSpec := map[string]interface{}{
 		"cores": spec.CPU,

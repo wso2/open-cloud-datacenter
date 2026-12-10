@@ -17,16 +17,15 @@ type Config struct {
 	// BFF and the API surface authenticate against the same Asgardeo org.
 	Issuer string
 
-	// Confidential Asgardeo application's client_id and client_secret.
-	// Created in 03-asgardeo-auth as a NEW app — *not* the public SPA
-	// client (that one stays for now to avoid breaking the
-	// VITE_DEV_TOKEN escape hatch).
+	// The confidential OIDC client's client_id and client_secret. It is
+	// the only client cloud-ui signs in through; there is no separate
+	// browser-side client.
 	ClientID     string
 	ClientSecret string
 
 	// Public dc-api URL the user-agent lands on after Asgardeo's redirect
-	// (e.g. https://dcapi.lk-dev.internal.wso2.com/v1/auth/callback).
-	// Must be added verbatim to the BFF app's callback_urls in Asgardeo.
+	// (e.g. https://dc-api.example.com/v1/auth/callback).
+	// Must be registered verbatim as a redirect URI on the BFF client.
 	RedirectURL string
 
 	// Where to send the browser after a successful login — the cloud-ui

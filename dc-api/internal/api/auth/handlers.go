@@ -150,15 +150,15 @@ func (s *Service) HandleCallback(log zerolog.Logger) http.HandlerFunc {
 
 		// Seal the session cookie. We store the *ID token* here, not the
 		// OAuth access token, even though the field is named AccessToken.
-		// Reason: Asgardeo's per-app default omits the `groups` claim
-		// from access tokens issued to `cloud_ui_bff` (confirmed empirically
-		// on 2026-05-16 — the access token only carries `scope: "groups …"`,
-		// not the claim itself), so the middleware's group→tenant mapping
-		// produces an empty tenantID and 403s every /v1/* call. The ID
-		// token from the same callback DOES carry `groups` and is signed
-		// by the same JWKS, so the middleware accepts it identically.
-		// TODO(F7-followup): switch Asgardeo's `cloud_ui_bff` app to
-		// include groups in the access token too, then drop this swap.
+		// Reason: by default Asgardeo omits the `groups` claim from access
+		// tokens issued to the BFF client (seen on 2026-05-16 — the access
+		// token only carries `scope: "groups …"`, not the claim itself), and
+		// the middleware needs `groups` to recognise platform admins
+		// (DCAPI_ADMIN_GROUP). The ID token from the same callback DOES carry
+		// `groups` and is signed by the same JWKS, so the middleware accepts
+		// it identically.
+		// TODO: configure the IdP client to include groups in the access
+		// token too, then drop this swap.
 		sess := &Session{
 			AccessToken:  rawIDToken,
 			RefreshToken: token.RefreshToken,

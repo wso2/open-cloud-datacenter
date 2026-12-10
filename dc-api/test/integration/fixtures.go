@@ -120,7 +120,7 @@ func ensureDefaultProject(t *testing.T, tenantID string) {
 		require.NoError(t, err, "ensureDefaultProject: CreateProject for %q", tenantID)
 	}
 
-	// Create the K8s project namespace (+ ResourceQuota) on harvester-dev.
+	// Create the K8s project namespace (+ ResourceQuota) on the Harvester cluster.
 	// CreateProject only writes the DB row; without this call, downstream
 	// provider operations (CreateSubnet's NAD create, VM launch) fail with
 	// "namespace dc-<tenant>-<project> not found". Idempotent.

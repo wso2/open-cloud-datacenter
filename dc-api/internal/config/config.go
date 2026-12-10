@@ -38,7 +38,7 @@ type Config struct {
 	// OIDCIssuer is the identity provider's issuer URL.
 	// DC-API is provider-agnostic — this works with any OIDC-compliant IdP.
 	//
-	//   Asgardeo: https://api.asgardeo.io/t/<your-org>
+	//   Asgardeo: https://api.asgardeo.io/t/<your-org>/oauth2/token
 	//   Keycloak: https://keycloak.example.com/realms/<realm>
 	//   Okta:     https://<domain>.okta.com/oauth2/default
 	//
@@ -211,21 +211,21 @@ type Config struct {
 	VPCDNSImage        string `envconfig:"VPC_DNS_IMAGE"          default:""`
 	VPCDNSSearchDomain string `envconfig:"VPC_DNS_SEARCH_DOMAIN"  default:""`
 
-	// ── F7 BFF (Backend-for-Frontend) — cloud-ui Asgardeo session ────────────
+	// ── BFF (Backend-for-Frontend) — cloud-ui's session login ────────────────
 	// Set BFFClientID to a non-empty value to enable. When enabled, dc-api
 	// serves /v1/auth/{login,callback,logout,me} and accepts a session
 	// cookie (dcapi_session) in addition to Bearer headers on /v1/*.
 	//
-	// BFFClientID + ClientSecret are a NEW confidential Asgardeo app
-	// (distinct from the public cloud-ui SPA client). Get them from
-	// 03-asgardeo-auth's TF outputs once the new resource lands.
+	// BFFClientID + ClientSecret belong to a confidential OIDC client
+	// registered for the BFF; it is the only client cloud-ui signs in
+	// through. docs/asgardeo-setup.md shows how to create it in Asgardeo.
 	BFFClientID     string `envconfig:"BFF_CLIENT_ID"     default:""`
 	BFFClientSecret string `envconfig:"BFF_CLIENT_SECRET" default:""`
 	// BFFRedirectURL must match a callback_urls entry on the BFF app.
-	// Example: https://dcapi.lk-dev.internal.wso2.com/v1/auth/callback
+	// Example: https://dc-api.example.com/v1/auth/callback
 	BFFRedirectURL string `envconfig:"BFF_REDIRECT_URL" default:""`
 	// BFFPostLoginRedirect is the cloud-ui origin (where the browser
-	// lands after callback). Example: https://cloud.lk-dev.internal.wso2.com
+	// lands after callback). Example: https://cloud.example.com
 	BFFPostLoginRedirect string `envconfig:"BFF_POST_LOGIN_REDIRECT" default:""`
 	// BFFPostLogoutRedirect is where Asgardeo's end_session bounces the
 	// browser back to. Usually the same as PostLoginRedirect.
@@ -233,7 +233,7 @@ type Config struct {
 	// BFFCookieDomain controls the Domain attribute on dcapi_session.
 	// Empty = host-only cookie (safer; only works when dc-api and
 	// cloud-ui share the exact hostname). For prod, set to the parent
-	// domain both share (e.g. .lk-dev.internal.wso2.com).
+	// domain both share (e.g. .example.com).
 	BFFCookieDomain string `envconfig:"BFF_COOKIE_DOMAIN" default:""`
 	// BFFCookieSecure flips the Secure attribute on session+state
 	// cookies. Default true; flip to false ONLY for local http://

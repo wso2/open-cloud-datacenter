@@ -29,7 +29,7 @@
 //
 //	export DCWEBHOOK_CERT_FILE=/tmp/wh.crt
 //	export DCWEBHOOK_KEY_FILE=/tmp/wh.key
-//	export DCWEBHOOK_KUBECONFIG=$(base64 < ~/.kube/harvester-dev.yaml)
+//	export DCWEBHOOK_KUBECONFIG=$(base64 < ~/.kube/harvester.yaml)
 //	./webhook
 //
 // The binary does not connect to PostgreSQL or an OIDC provider — it only

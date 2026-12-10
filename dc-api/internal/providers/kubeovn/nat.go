@@ -39,9 +39,9 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-// ── GVRs for F15 NAT resources ────────────────────────────────────────────────
+// ── GVRs for the VPC NAT resources ────────────────────────────────────────────
 //
-// All verified against KubeOVN v1.15 on lk-dev (2026-05-11):
+// All verified against KubeOVN v1.15 on a development cluster (2026-05-11):
 //
 //	kubectl get crd | grep -E 'iptables|vpcnatgw|providernetwork|vlan'
 var (
@@ -71,8 +71,8 @@ type ExternalNetworkConfig struct {
 	// ProviderNetwork bound to a dedicated NIC. When either is set, dc-api
 	// REFERENCES that object and does not create it, leaving its spec alone.
 	// Empty keeps the original behaviour: derive the name and create it.
-	ProviderNetwork string // existing ProviderNetwork, e.g. "ovnpn"
-	VlanName        string // existing Vlan, e.g. "vlan702"
+	ProviderNetwork string // existing ProviderNetwork, e.g. "provider-net"
+	VlanName        string // existing Vlan, e.g. "vlan100"
 
 	// ClusterNetwork sets the external NAD's Harvester clusternetwork label
 	// explicitly. Empty keeps the legacy derive-from-Bridge behaviour.

@@ -41,10 +41,9 @@ func (n noopHelper) Logf(format string, args ...interface{})        { n.LogfFn(f
 // if the API path timed out (>3min `WaitVNetGone`) the sweep clears the
 // kubeovn side so the next test run doesn't inherit zombie state.
 //
-// Pre-F24 a long test session would leave dozens of orphaned VPCs on
-// harvester-dev — enough to overload `kube-ovn-controller` reconciliation
-// and make brand-new test runs fail with VNet-create timeouts. See
-// FOLLOWUPS.md F24 for the original incident write-up.
+// Before this sweep existed, a long test session could leave dozens of
+// orphaned VPCs on the cluster — enough to overload `kube-ovn-controller`
+// reconciliation and make brand-new test runs fail with VNet-create timeouts.
 //
 // All steps are idempotent and best-effort — not-found is fine, other
 // errors are logged via `t.Logf` but never fail the test (sweep failures

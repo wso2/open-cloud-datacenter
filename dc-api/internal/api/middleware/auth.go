@@ -19,7 +19,7 @@
 //
 //	Provider    | DCAPI_OIDC_ISSUER example
 //	------------|--------------------------------------------------
-//	Asgardeo    | https://api.asgardeo.io/t/<org>
+//	Asgardeo    | https://api.asgardeo.io/t/<org>/oauth2/token
 //	Keycloak    | https://keycloak.example.com/realms/<realm>
 //	Okta        | https://<domain>.okta.com/oauth2/default
 //	Auth0       | https://<domain>.auth0.com/
@@ -268,7 +268,7 @@ type Auth struct {
 
 // NewAuth creates an Auth middleware.
 //
-// issuerURL: the OIDC issuer (e.g., "https://api.asgardeo.io/t/myorg").
+// issuerURL: the OIDC issuer (e.g., "https://api.asgardeo.io/t/myorg/oauth2/token").
 //
 //	go-oidc fetches /.well-known/openid-configuration automatically.
 //

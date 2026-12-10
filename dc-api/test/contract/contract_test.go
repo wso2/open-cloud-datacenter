@@ -47,8 +47,8 @@ import (
 func TestSpec_Conformance(t *testing.T) {
 	schemathesisPath := schemathesisOrSkip(t)
 
-	// 8-minute budget. Locally a full run completes in ~17s; the in-cluster
-	// dc-runner is ~5x slower (Examples phase alone took 13.88s on
+	// 8-minute budget. Locally a full run completes in ~17s; a CI runner
+	// can be ~5x slower (Examples phase alone took 13.88s on
 	// 2026-05-16, vs ~3s locally) and a 3-minute cap was killing the
 	// fuzzing phase with SIGKILL mid-run. Keep generous headroom — the
 	// outer `go test -timeout` in contract.yaml is the real ceiling.

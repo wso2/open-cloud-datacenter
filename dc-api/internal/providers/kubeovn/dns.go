@@ -129,7 +129,7 @@ func (c *Client) EnsureVpcDNSBootstrap(ctx context.Context) error {
 	log.Info().
 		Strs("forwarders", c.dnsForwarders()).
 		Str("image", c.dnsImage()).
-		Msg("kubeovn: F20 DNS bootstrap complete (SA ready; Corefile CMs are per-VPC)")
+		Msg("kubeovn: per-VPC DNS bootstrap complete (SA ready; Corefile CMs are per-VPC)")
 	return nil
 }
 

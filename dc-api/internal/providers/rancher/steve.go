@@ -77,7 +77,7 @@ type SteveClient struct {
 }
 
 // NewSteveClient creates a SteveClient.
-// baseURL: Rancher base URL, e.g. "https://rancher-lk-dev.wso2.com" (no trailing slash).
+// baseURL: Rancher base URL, e.g. "https://rancher.example.com" (no trailing slash).
 // token: Rancher API token, e.g. "token-xxxxx:yyyyyyy".
 // httpClient: caller-provided client; pass an InsecureTLSClient for dev environments.
 // The http.Client's transport and timeout are fully controlled by the caller.

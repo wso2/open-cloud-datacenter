@@ -1,5 +1,9 @@
-// Package kubeovn implements the NetworkProvider interface against self-managed
-// upstream KubeOVN running as a Multus secondary CNI on the Harvester cluster.
+// Package kubeovn implements the NetworkProvider interface against the KubeOVN
+// running on the Harvester cluster. That is normally Harvester's bundled
+// kubeovn-operator add-on; a standalone upstream install also works. Never run
+// both on one cluster. dc-api can adopt an existing ProviderNetwork and Vlan
+// for its external network instead of creating them (see
+// ExternalNetworkConfig).
 //
 // ── Architecture overview ────────────────────────────────────────────────────
 //
@@ -101,8 +105,8 @@ import (
 
 // ── GroupVersionResources ─────────────────────────────────────────────────────
 //
-// Plural resource names verified against a KubeOVN v1.15 installation on the
-// lk-dev Harvester cluster (2026-05-06):
+// Plural resource names verified against a KubeOVN v1.15 installation on a
+// development Harvester cluster (2026-05-06):
 //
 //   kubectl get crd | grep kubeovn.io
 //   → vpcs.kubeovn.io
