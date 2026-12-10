@@ -609,6 +609,12 @@ func (h *KeyVaultHandler) RotateCredentials(w http.ResponseWriter, r *http.Reque
 	if !requireAction(w, r, h.repo, rbac.ActionVaultWrite) {
 		return
 	}
+	// The response carries a new secret_id, which is credential data: the
+	// control-plane write above is not enough on its own. Contributor holds
+	// vaults/write but not vaults/credentials/read.
+	if !requireAction(w, r, h.repo, rbac.ActionVaultCredentialsRead) {
+		return
+	}
 	if h.kvi == nil {
 		writeError(w, http.StatusNotImplemented,
 			"credentials rotation requires the KVI operator integration; not available on this dc-api deployment")
@@ -674,47 +680,21 @@ func (h *KeyVaultHandler) RotateCredentials(w http.ResponseWriter, r *http.Reque
 	}
 	defer func() { token = "" }()
 
-	// (1) List + destroy old accessors. Best-effort: if one destroy fails we
-	// continue and still mint, but surface a 500 at the end so the caller
-	// knows the rotation wasn't atomic.
-	accessors, err := h.kvi.ListSecretIDAccessors(r.Context(), kv.TenantID, podName, roleName, token)
+	// Mint first, then write the Secret, then revoke what the new secret_id
+	// replaces. Revoking first could leave the vault with no working
+	// credentials if the mint failed.
+	newSecretID, _, stranded, err := rotateSecretID(r.Context(), h.kvi,
+		kv.TenantID, podName, roleName, ns, st.SecretRefName, token)
 	if err != nil {
-		h.log.Error().Err(err).Str("role", roleName).Msg("list secret-id accessors")
-		writeError(w, http.StatusInternalServerError, "failed to enumerate existing credentials")
+		h.log.Error().Err(err).Str("role", roleName).Msg("rotate credentials")
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	for _, acc := range accessors {
-		if err := h.kvi.DestroySecretIDAccessor(r.Context(), kv.TenantID, podName, roleName, acc, token); err != nil {
-			h.log.Error().Err(err).Str("role", roleName).Str("accessor", acc).Msg("destroy secret-id accessor")
-			writeError(w, http.StatusInternalServerError, "failed to invalidate existing credentials; rotation aborted")
-			return
-		}
-	}
-
-	// (2) Mint fresh secret_id.
-	newSecretID, _, err := h.kvi.GenerateSecretID(r.Context(), kv.TenantID, podName, roleName, token)
-	if err != nil {
-		h.log.Error().Err(err).Str("role", roleName).Msg("generate secret_id")
-		writeError(w, http.StatusInternalServerError, "failed to mint new credentials")
-		return
-	}
-
-	// (3) Patch in-cluster Secret so anything reading it directly sees
-	// the new value. role_id is unchanged; we only update secret_id.
-	if err := h.kvi.PatchCredentialsSecret(r.Context(), ns, st.SecretRefName, map[string][]byte{
-		"secret_id": []byte(newSecretID),
-	}); err != nil {
-		h.log.Error().Err(err).
-			Str("vault_id", kv.ID.String()).
-			Str("secret", ns+"/"+st.SecretRefName).
-			Msg("patch credentials secret")
-		// We've already minted + destroyed at OpenBao — the new secret_id
-		// is valid but the in-cluster Secret is stale. Return 500 so the
-		// caller knows to retry; the next rotate will re-list/destroy/mint
-		// and re-patch.
-		writeError(w, http.StatusInternalServerError,
-			"new credentials minted but in-cluster Secret patch failed; retry rotate")
-		return
+	if len(stranded) > 0 {
+		h.log.Warn().
+			Str("role", roleName).
+			Strs("accessors", stranded).
+			Msg("new credentials are live but some old secret_id accessors could not be revoked")
 	}
 
 	// (4) Read back the Secret to get the unchanged fields (role_id, mount,
