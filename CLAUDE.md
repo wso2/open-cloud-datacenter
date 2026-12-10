@@ -1,9 +1,9 @@
 # CLAUDE.md — Open Cloud Datacenter Control Plane
 
 You're on the **`controlplane`** branch of `open-cloud-datacenter`. This branch
-holds the control-plane services — **dc-api** (Go REST API), **dcctl** (CLI), and
-**cloud-ui** (React web app) — that turn raw Harvester + Rancher infrastructure
-into a self-service Cloud Provider experience.
+holds the control-plane services — **dc-api** (Go REST API), **dcctl** (CLI),
+**cloud-ui** (React web app) and **dc-agent** (per-zone agent) — that turn raw
+Harvester + Rancher infrastructure into a self-service Cloud Provider experience.
 
 ## THE BIG PICTURE (read this first, every time)
 
@@ -20,7 +20,12 @@ dcctl / cloud-ui  →  OIDC (any provider)  →  DC-API  →  PostgreSQL (state)
                                                      →  Harvester (VMs via KubeVirt CRDs)
                                                      →  Rancher   (RKE2 clusters via REST v3)
                                                      →  KubeOVN   (tenant VPC networking)
+                                                     ←  dc-agent  (per zone; dials out over WSS)
 ```
+
+cloud-ui signs in through dc-api's BFF (`/v1/auth/login`, session cookie); dcctl
+uses OIDC Authorization Code + PKCE. A dc-agent in each zone dials out to
+`/v1/agent/ws`, and dc-api can route that zone's Harvester calls through it.
 
 **When you go down a rabbit hole** (debugging, testing, fixing a specific thing),
 return to: *Does this unblock the current goal?* For the technical deep dive see
@@ -32,8 +37,9 @@ return to: *Does this unblock the current goal?* For the technical deep dive see
 
 | Repo / branch | Purpose |
 |---|---|
-| `open-cloud-datacenter` @ **`controlplane`** (this branch) | dc-api + dcctl + cloud-ui — the control plane (monorepo) |
+| `open-cloud-datacenter` @ **`controlplane`** (this branch) | dc-api + dcctl + cloud-ui + dc-agent — the control plane (monorepo) |
 | `open-cloud-datacenter` @ **`terraform`** | Shared Terraform module catalog (`platform/`, `tenancy/`, `cloud/`, `operators/`) that stands up Harvester + Rancher + networking |
+| `open-cloud-datacenter` @ **`operators`** | keyvault-operator source (the DBaaS operator lives in a separate repository) |
 | A consumer / instance repo | Per-environment Terraform + Flux overlays that deploy this control plane onto a cluster |
 
 This is a **two-repo split**: the *source* (modules + control-plane code here) vs
@@ -53,7 +59,7 @@ open-cloud-datacenter (controlplane)/
 │   ├── go.mod                      module: github.com/wso2/dc-api, go 1.26
 │   ├── Dockerfile                  Multi-stage; ships distroless/static:nonroot
 │   ├── openapi.yaml                The API contract (source of truth — see below)
-│   ├── deploy/                     Legacy K8s skeletons — NOT applied (see "Deployment")
+│   ├── Dockerfile.webhook          dc-api-webhook image (cmd/webhook; runs on the Harvester host)
 │   └── internal/
 │       ├── config/config.go        Env-var config (DCAPI_* prefix, 12-factor)
 │       ├── models/                 Domain types: Resource, VMSpec, ClusterSpec, Quota, RBAC
@@ -64,24 +70,31 @@ open-cloud-datacenter (controlplane)/
 │       ├── providers/
 │       │   ├── interface.go        Compute/Cluster/Network provider interfaces (Strategy)
 │       │   ├── factory.go          NewComputeProvider / NewClusterProvider (Factory)
+│       │   ├── registry.go         Provider sets keyed by (region, zone); direct vs agent routing
+│       │   ├── clusteraccess/      capabilities.go — what may go through dc-agent
 │       │   ├── harvester/          Harvester driver — dynamic client, KubeVirt CRDs
 │       │   ├── rancher/            Rancher driver — REST v3
-│       │   └── kubeovn/            KubeOVN driver — tenant VPC networking
+│       │   ├── kubeovn/            KubeOVN driver — tenant VPC networking
+│       │   ├── kvi/                Key Vault driver — keyvault-operator CRs
+│       │   └── dbaas/              DBaaS driver — DBInstance CRs
 │       ├── api/
 │       │   ├── middleware/         OIDC JWT validation → tenant/principal in context
-│       │   ├── handlers/           vm, cluster, project, member, network, keyvault, …
+│       │   ├── handlers/           vm, cluster, project, role assignments, network, keyvault, …
 │       │   └── router.go           Chi router composition root (Dependency Injection)
+│       ├── teardown/               Finishes async tenant and project deletes
 │       └── reconciler/             Background goroutine: PENDING/DELETING → real state
 │
-├── dcctl/                          Cobra CLI (go 1.22; OIDC Authorization Code + PKCE)
+├── dcctl/                          Cobra CLI (go 1.24; OIDC Authorization Code + PKCE, refresh-token renewal)
 │   ├── cmd/                        noun-verb groups: cmd/<noun>/<verb>.go (vm, cluster, image, vnet, tenant, project, admin, …)
 │   └── internal/{auth,config,client}
 │
+├── dc-agent/                       Go agent: dials out to dc-api over WSS, runs ops in its zone
 ├── cloud-ui/                       React + Oxygen UI web app (Vite + pnpm)
 ├── flux/                           GitOps deployment recipes (infrastructure/ + platform/)
-├── examples/consumer/flux/         Per-environment overlay template
+├── examples/consumer/flux/         Overlay template for the control-plane cluster
+├── examples/consumer/flux-harvester/  Overlay template for the Harvester host cluster
 ├── scripts/                        bootstrap.sh, dev-up.sh (local dev loop), init-flux.sh
-├── .github/workflows/              dc-api.yaml, cloud-ui.yaml, contract.yaml
+├── .github/workflows/              dc-api, cloud-ui, dc-webhook, dc-agent, contract, authz, controlplane-release
 ├── docs/                           Architecture, runbooks, decisions, lessons learned
 └── CLAUDE.md                       This file
 ```
@@ -94,8 +107,9 @@ open-cloud-datacenter (controlplane)/
 |---|---|---|
 | **Strategy** | `providers/interface.go` | Handlers only see the interface. Never import `harvester`/`rancher`/`kubeovn` packages from handlers. |
 | **Factory** | `providers/factory.go` | Adding a provider = new case here + new `internal/providers/<name>/`. Nothing else changes. |
+| **Registry** | `providers/registry.go` | Handlers resolve providers per resource with `For(region, zone)`. The registry decides whether a call goes direct or through that zone's dc-agent. |
 | **Repository** | `db/db.go` | All SQL lives in the db package. Handlers call `repo.Create()`, never `pool.Query()` directly. |
-| **Dependency Injection** | `router.go` → `handlers/` | Handlers receive `repo` and `provider` via constructor. Never instantiate them inside a handler. |
+| **Dependency Injection** | `router.go` → `handlers/` | Handlers receive `repo` and the provider resolver via constructor. Never instantiate them inside a handler. |
 | **Middleware Chain** | `middleware/auth.go` | Auth runs before every `/v1/*` handler. Handlers read tenant/user from `context`, never from the token. |
 
 ---
@@ -148,7 +162,9 @@ be invoked (not paraphrased) whenever a task adds or changes an endpoint.**
    public API or CLI output.
 
 2. **Rancher and Harvester credentials never leave dc-api.** dc-api holds one
-   master Harvester kubeconfig and one Rancher admin token. Teams get dc-api roles
+   Rancher admin token and, in single-cluster mode, one master Harvester
+   kubeconfig (with `DCAPI_ZONES_ENABLED=true` it holds none; each zone's
+   dc-agent holds its own cluster access). Teams get dc-api roles
    (owner/member/viewer at tenant/project scope). No team ever gets direct Rancher
    or Harvester access via dc-api.
 
@@ -185,36 +201,64 @@ cd dcctl && go mod tidy && go build -o ~/bin/dcctl .
 
 - **Full local dev loop** (Postgres + dc-api + cloud-ui): `scripts/dev-up.sh
   local-stack`. See [`docs/local-dev.md`](docs/local-dev.md) for the walk-through.
-- **Config:** `DCAPI_*` env vars. [`.env.example`](.env.example) is the source of
-  truth and documents every variable; the README has a grouped reference table.
+- **Config:** `DCAPI_*` env vars. The struct tags in
+  `dc-api/internal/config/config.go` are the complete list; the README has a
+  grouped reference table, and [`.env.example`](.env.example) is a commented
+  starting point. When you add a variable, add it to all three.
 
 ---
 
 ## Deployment is GitOps-driven (Flux)
 
-dc-api and cloud-ui are deployed by **Flux GitOps**, not by hand and not by
-`kubectl apply`. The deployment recipes live in **[`flux/`](flux)**
-(`infrastructure/` = cert-manager/ingress-nginx/sealed-secrets; `platform/` =
-dc-api/cloud-ui/dc-postgres/…). A consumer repo Kustomize-references
-`flux/platform/` as a remote base and overlays its environment (hostnames,
-sealed secrets, image pins). `ImageUpdateAutomation` rolls new images as CI
+Everything is deployed by **Flux GitOps**, not by hand and not by
+`kubectl apply`. The deployment recipes live in **[`flux/`](flux)**, and Flux
+runs on two clusters:
+
+- **Control-plane cluster** — reconciles `flux/infrastructure`
+  (cert-manager, ingress-nginx, sealed-secrets) and `flux/platform`
+  (dc-api, cloud-ui, dc-postgres). Overlay template:
+  [`examples/consumer/flux`](examples/consumer/flux).
+- **Harvester host cluster** — its own Flux instance runs cert-manager,
+  keyvault-operator, dc-webhook and dc-agent (their bases also live under
+  `flux/platform/`). Overlay template:
+  [`examples/consumer/flux-harvester`](examples/consumer/flux-harvester).
+
+A consumer repo Kustomize-references these bases remotely and overlays its
+environment (hostnames, sealed secrets, image pins).
+[`scripts/init-flux.sh`](scripts/init-flux.sh) renders the overlay (`init`) and
+seals its secrets (`seal`). `ImageUpdateAutomation` rolls new images as CI
 publishes them. See [`flux/DEPLOY.md`](flux/DEPLOY.md) and
 [`flux/README.md`](flux/README.md).
 
-- The `cloud-ui/deploy/*.yaml` files are **legacy skeletons** — they are NOT
-  applied to any cluster; editing them changes nothing.
+- **KubeOVN comes from Harvester's bundled `kubeovn-operator` add-on.** Set
+  `DCAPI_VPC_EXTERNAL_PROVIDER_NETWORK` and `DCAPI_VPC_EXTERNAL_VLAN_NAME` to
+  adopt an existing ProviderNetwork and Vlan (whoever created them) instead of
+  having dc-api create them; with those empty it creates its own.
+  `DCAPI_VPC_EXTERNAL_CLUSTER_NETWORK` sets the external NAD's Harvester
+  ClusterNetwork label. dc-api always creates the `ovn-vpc-external-network`
+  Subnet and NAD.
+  [`flux/infrastructure/kube-ovn`](flux/infrastructure/kube-ovn) is a
+  standalone upstream install, only for clusters without the add-on. Never run
+  both on one cluster.
 - **Don't hand-edit live Secrets or manifests** (`kubectl edit secret …`). Change
   them through the consumer's Flux overlay (sealed secrets) — a manual edit is
   reverted on the next reconcile.
-- CI (`.github/workflows/{dc-api,cloud-ui}.yaml`) builds and publishes
-  `ghcr.io/wso2/{dc-api,dc-api-webhook,cloud-ui}` on every merge to `controlplane`.
+- **Images ship on two channels.** Every merge to `controlplane` publishes
+  `dev-<timestamp>-<sha>` tags of `ghcr.io/wso2/{dc-api,cloud-ui,dc-api-webhook,dc-agent}`
+  (`.github/workflows/{dc-api,cloud-ui,dc-webhook,dc-agent}.yaml`). A
+  `controlplane/vX.Y.Z` tag runs `controlplane-release.yaml`, which publishes
+  `X.Y.Z` for all four. The Flux image policies follow `X.Y.Z` releases; an
+  environment opts into the dev channel in its overlay (`flux/DEPLOY.md`,
+  "Image channels").
 
 ---
 
 ## Before pushing changes
 
-CI runs unit tests on every push, but **integration tests are not gated in CI**
-(they need a live Harvester + KubeOVN cluster). Before pushing a change that
+CI runs unit tests and a cluster-free slice of the integration suite
+(authorization, tenant/project create and delete; `.github/workflows/authz.yaml`)
+on every PR, but **the resource integration tests are not gated in CI** (they
+need a live Harvester + KubeOVN cluster). Before pushing a change that
 touches the KubeOVN driver, network handlers, the DB layer, or the auth
 middleware, run the integration suite locally against your dev cluster:
 
@@ -249,16 +293,40 @@ looks right but isn't" bugs.
 
 ## What exists today
 
-Shipped and running: **M1** core (domain models, Postgres schema + repository,
-Harvester + Rancher drivers, OIDC auth middleware, async VM/cluster handlers, the
-reconciler, dcctl). **M1.5** RBAC (role assignments, service accounts, member
-management). **M2** networking (VPC/Subnet/NSG/Peering/RouteTable/PrivateDnsZone on
-self-managed KubeOVN, per-VPC NAT gateway + CoreDNS, bastions). **M2.5** the
-`Tenant → Project → Resource` hierarchy with hybrid quota caps, across dc-api +
-dcctl + cloud-ui. **M3** Key Vault (chunks 1–2 shipped; per-tenant OpenBao HA
-spiked — see [`docs/spike-m3-keyvault-openbao-ha.md`](docs/spike-m3-keyvault-openbao-ha.md)).
+Shipped and running:
 
-In flight / next: M2 storage (volumes, snapshots, LB IPAM); the managed-services
+- **Core** — domain models, Postgres schema + repository, Harvester + Rancher
+  drivers, OIDC auth middleware, async VM/cluster handlers, the reconciler, and
+  dcctl (which renews its access token with its refresh token).
+- **Access control** — role assignments at tenant, project and resource scope,
+  service accounts, invites (optionally by email through a read-only SCIM2
+  directory), and a per-project activity feed. Only `DCAPI_ADMIN_GROUP` is read
+  from the IdP; tenant membership lives in role assignments.
+- **Networking** — VPC/Subnet/NSG/Peering/RouteTable/PrivateDnsZone on KubeOVN
+  from Harvester's bundled `kubeovn-operator` add-on (see "Deployment" above),
+  per-VPC NAT gateway + CoreDNS, bastions.
+- **Tenants and projects** — the `Tenant → Project → Resource` hierarchy with
+  hybrid quota caps, across dc-api + dcctl + cloud-ui. Tenants and empty
+  projects can be deleted (dc-api and dcctl); the delete is async and never
+  removes a namespace that another tenant or project still uses.
+- **Key Vault** — keyvault-operator reconciles a per-tenant OpenBao cluster;
+  private endpoints expose it inside a VPC.
+- **DBaaS** — dc-api creates `DBInstance` CRs (`dbaas.opencloud.wso2.com`); the
+  operator lives in a separate repository.
+- **Regions and zones** — `regions` and `zones` tables, a provider registry
+  keyed by region and zone (`providers/registry.go`), and dc-agent, which dials
+  out over WSS to `/v1/agent/ws` with a token from
+  `POST /v1/admin/regions/{region}/zones/{zone}/agent-token`. The capability
+  registry (`providers/clusteraccess/capabilities.go`) decides what may go
+  through the agent: VMs, VM images, VPC/Subnet/NAD, and creating service
+  accounts, role bindings and secrets. NAT gateways, per-VPC DNS, namespaces
+  and quota, Key Vault (OpenBao REST), DBaaS and Rancher still go direct.
+  Settings: `DCAPI_ZONES_ENABLED`, `DCAPI_LOCAL_REGION`, `DCAPI_LOCAL_ZONE`,
+  `DCAPI_AGENT_ROUTE_READS`, `DCAPI_AGENT_ROUTE_WRITES`.
+- **cloud-ui** — on Oxygen UI (`@wso2/oxygen-ui`, based on MUI), signing in
+  through dc-api's BFF.
+
+In flight / next: storage (volumes, snapshots, LB IPAM); the managed-services
 framework ([`docs/managed-services-integration.md`](docs/managed-services-integration.md),
 [`docs/managed-services-framework.md`](docs/managed-services-framework.md)); the
 Terraform provider; and defense-in-depth hardening
@@ -324,10 +392,12 @@ touching networking, the DB layer, or CI.
 
 | For | See |
 |---|---|
+| Index of every doc | [`docs/README.md`](docs/README.md) |
 | Why each design choice was made | [`docs/decisions.md`](docs/decisions.md) |
 | Project-specific traps already paid for | [`docs/lessons-learned.md`](docs/lessons-learned.md) |
-| Every `DCAPI_*` env var | [`.env.example`](.env.example) + the README reference table |
+| Every `DCAPI_*` env var | `dc-api/internal/config/config.go` + the [README reference table](README.md#environment-variables-reference) |
 | Technical architecture deep dive | [`docs/dc-api-architecture.md`](docs/dc-api-architecture.md) |
+| Regions, zones and dc-agent | [`docs/multi-region.md`](docs/multi-region.md), [`dc-agent/README.md`](dc-agent/README.md) |
 | RBAC model | [`docs/rbac.md`](docs/rbac.md) |
 | Local development walk-through | [`docs/local-dev.md`](docs/local-dev.md) |
 | GitOps deployment | [`flux/DEPLOY.md`](flux/DEPLOY.md) |

@@ -1,5 +1,7 @@
 # SUSE Support Scope: KubeOVN on Harvester
 
+> **Status (2026-12-10): needs revisiting.** This analysis was written for a standalone upstream KubeOVN v1.15 install with Harvester's bundled add-on disabled. Since October 2026 the reference deployment runs Harvester's bundled `kubeovn-operator` add-on instead, and dc-api adopts an existing ProviderNetwork and Vlan rather than creating its own (see decision #12 in [`decisions.md`](decisions.md)). The matrix, deviations and commitments below describe the earlier setup, not the current one.
+
 ## Context & Determination
 
 We evaluated the support status of running upstream KubeOVN v1.15 as an additive secondary Multus CNI on a Harvester cluster to provide tenant-isolated overlay networking. On 2026-06-18, following our support engagement on this exact integration pattern, SUSE published a public Knowledge Base article, **"Guidelines, Limitations, and Support Scope for Installing Custom Applications and Controllers on Harvester"** — [support.scc.suse.com KB](https://support.scc.suse.com/s/kb/Guidelines-Limitations-and-Support-Scope-for-Installing-Custom-Applications-and-Controllers-on-Harvester?language=en_US).

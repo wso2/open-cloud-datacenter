@@ -47,6 +47,7 @@ failure mode.
    `DCAPI_IDP_*` config is unset.
 
 9. **KubeOVN as an upstream secondary CNI under SUSE's Standard Extension Model.**
+   *Superseded by #12 (2026-10-20).*
    dc-api runs upstream KubeOVN v1.15 (version-pinned to Harvester's bundled
    KubeOVN) as an additive secondary Multus CNI on the Harvester cluster, with
    Harvester's native KubeOVN/VPC addon disabled. SUSE confirms this is a
@@ -60,3 +61,65 @@ failure mode.
    a remediation: moving the per-VPC CoreDNS Deployment out of `kube-system`.
    See `docs/suse-support-scope.md` for the compliance matrix and forward risks
    (native VPC GA may require a driver swap).
+
+Entries from here on carry the date the decision took effect. Where one
+replaces or extends an earlier entry, it says so.
+
+10. **(2026-05-28) Flux GitOps deploys the platform workloads.** The
+    control-plane cluster runs Flux with `flux/infrastructure`
+    (sealed-secrets, cert-manager, ingress-nginx) and `flux/platform`
+    (dc-api, dc-postgres, cloud-ui). The Harvester host cluster runs its own
+    Flux for cert-manager, keyvault-operator, dc-webhook and dc-agent. This
+    repo ships the bases; each consumer keeps per-environment overlays in its
+    own repo, pinned to a ref of this one, and `scripts/init-flux.sh`
+    renders the overlay and seals its secrets. CI only builds and publishes
+    images; Flux image automation rolls them out. Terraform still
+    bootstraps the clusters and Flux itself, but no longer applies the
+    workloads. This replaces manifests applied by hand, an in-cluster CI
+    runner that pushed deploys, and Terraform layers that applied the
+    workloads. The pre-Flux manifests were removed on
+    2026-12-09. Runbook: `flux/DEPLOY.md`.
+
+11. **(2026-06-24) Each resource is served by its own zone, directly or
+    through that zone's dc-agent.** Extends #5. Every regional resource
+    records a `(region, zone)`, and dc-api resolves its providers per
+    resource through a registry keyed on that pair
+    (`dc-api/internal/providers/registry.go`). A zone's Kubernetes operations
+    go either to the direct dynamic client or to the zone's dc-agent, which
+    dials out to dc-api over WSS, so no datacenter accepts inbound
+    connections. One capability registry
+    (`dc-api/internal/providers/clusteraccess/capabilities.go`) declares which
+    resource families may go through the agent and generates the agent's
+    RBAC. An unknown zone, or a remote zone with no connected agent, returns
+    an error; it never falls back to the local cluster. Design and current
+    coverage: `docs/multi-region.md`.
+
+12. **(2026-10-20) Tenant SDN on Harvester's bundled KubeOVN add-on.**
+    Supersedes #9. The reference deployment runs tenant networking on
+    Harvester's bundled `kubeovn-operator` add-on (KubeOVN v1.16.2) and has
+    retired its standalone upstream v1.15.4 install. Set
+    `DCAPI_VPC_EXTERNAL_PROVIDER_NETWORK` and `DCAPI_VPC_EXTERNAL_VLAN_NAME`
+    to adopt an existing ProviderNetwork and Vlan instead of having dc-api
+    create them; dc-api then leaves their specs alone, whoever created them.
+    `DCAPI_VPC_EXTERNAL_CLUSTER_NETWORK` sets the Harvester cluster-network
+    label on dc-api's external NAD. dc-api still creates the
+    `ovn-vpc-external-network` Subnet and its NAD. With the adoption
+    settings empty, dc-api creates its own ProviderNetwork and Vlan, so a
+    standalone install keeps working. Never run the add-on and a standalone
+    install on one cluster: KubeOVN's CRDs are cluster-scoped and the OVN
+    database is a singleton, so two installs fight over the same objects.
+    Adopting matters for a similar reason: a second ProviderNetwork on a
+    port that already has one, with the same VLAN tag, puts KubeOVN into a
+    conflict state.
+    `docs/suse-support-scope.md` was written for the standalone install and
+    needs revisiting.
+
+13. **(2026-10-21) cloud-ui signs in only through dc-api's BFF.** Extends
+    #3. The browser goes to `/v1/auth/login`; dc-api runs the authorization
+    code flow with PKCE as a confidential client (`DCAPI_BFF_CLIENT_ID`,
+    `DCAPI_BFF_CLIENT_SECRET`), stores the access and refresh tokens in an
+    encrypted HttpOnly `dcapi_session` cookie, and accepts that cookie on
+    `/v1/*` when a request has no `Authorization` header. The browser never
+    holds a token, and there is no separate SPA OIDC client. cloud-ui has
+    signed in this way since the control-plane code was imported
+    (2026-05-27); the SPA client was dropped from deployments on 2026-10-21.
