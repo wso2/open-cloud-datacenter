@@ -8,7 +8,7 @@ date: 2026-06-12
 
 This document is the in-repo design reference for taking DC-API from a single-site control plane to one that deploys and manages resources across many datacenters — the way a public cloud exposes regions. It consolidates the design discussed and agreed in [discussion #157](https://github.com/wso2/open-cloud-datacenter/discussions/157) (including the agent-scope addendum). For the current single-site architecture this design extends, see [`dc-api-architecture.md`](dc-api-architecture.md).
 
-Status: design accepted; implementation phased (see §13). The `dc-agent/` module in this repo is the phase-2 transport skeleton — comms-only today.
+Status (checked against the code on 2026-12-10): design accepted. Phases 0–2 are mostly implemented and phase 3 is not; §13 lists what is done and what is left. `dc-agent/` implements protocol v0 and the v1 operations, and dc-api can route VM, image, network and cluster-bootstrap operations through it. NAT, per-VPC DNS, namespaces, key vaults, databases, private endpoints and Rancher still use dc-api's direct credentials (§13.2).
 
 ---
 
@@ -187,13 +187,13 @@ A scope question resolved in the discussion's addendum: since the agent is deplo
 
 # 13. Phasing
 
-| Phase | Scope |
-|---|---|
-| 0 — schema readiness | `region`/`zone` columns on regional tables (defaulted to the current site), read-only in API/UI. Cheap; protects against painful retrofits. |
-| 1 — model + registry | Region/zone API objects, per-region provider registry, containment validation, region in create flows (CLI flag, UI selector), per-region reconcilers, per-region quotas. |
-| 2 — agent transport | dc-agent (WSS dial-out, bootstrap-token registration, credential locality), control plane speaks to ALL regions — including local — through agents. Region health surfaced. |
-| 3 — second region GA | Bootstrap the new datacenter via the agent, image catalog story, runbooks, dashboards. |
-| later | Cross-region VNet peering, placement policies, DR automation, multi-zone scheduling within a region. |
+| Phase | Scope | Status (2026-12-10) |
+|---|---|---|
+| 0 — schema readiness | `region`/`zone` columns on regional tables (defaulted to the current site), read-only in API/UI. Cheap; protects against painful retrofits. | **Done.** `region` and `zone` columns on `resources`, `key_vaults`, `databases`, `private_endpoints` and `vnets`, with existing rows backfilled to the seeded region and zone (`dc-api/internal/db/schema.sql`). Not done: a foreign key from `(region, zone)` to `zones`; the columns are plain `TEXT`. |
+| 1 — model + registry | Region/zone API objects, per-region provider registry, containment validation, region in create flows (CLI flag, UI selector), per-region reconcilers, per-region quotas. | **Mostly done.** `GET /v1/regions` with health derived from each zone's agent `last_seen`; a provider registry keyed by `(region, zone)` (`dc-api/internal/providers/registry.go`); containment through the placement registry (`dc-api/internal/placement`), which returns 400 on a cross-region mismatch and 422 on a cross-zone one; VNet create takes a `region` and an optional `zone` (dcctl `vnet create --region --zone`; cloud-ui has a zone picker and offers a single region). Not done: per-region reconciler loops (one reconciler resolves each resource's zone and isolates failures per resource), per-region quotas, per-region image catalogs (image reads use the local zone). |
+| 2 — agent transport | dc-agent (WSS dial-out, bootstrap-token registration, credential locality), control plane speaks to ALL regions — including local — through agents. Region health surfaced. | **Mostly done.** dc-agent dials `/v1/agent/ws` with a `dcagent_` token minted per `(region, zone)` by `POST /v1/admin/regions/{region}/zones/{zone}/agent-token` (`dcctl admin agent-token create`). Protocol v1 operations: `apply`, `delete`, `get_status`, `watch_status`, `list`, `get_object`, `get_inventory`. Routing is per resource family (§13.2) and off by default (`DCAPI_AGENT_ROUTE_READS`, `DCAPI_AGENT_ROUTE_WRITES`). `DCAPI_ZONES_ENABLED=true` makes every zone, the local one included, agent-only, with no Harvester kubeconfig in dc-api. Not done: the one-time token exchange of §6.1 (tokens are long-lived bearer tokens stored as SHA-256 digests, with no revoke endpoint); the families §13.2 lists as direct, which run only against the local cluster of a single-cluster deployment (`DCAPI_ZONES_ENABLED=false`); Rancher credential locality (dc-api holds the one Rancher token that every zone shares). |
+| 3 — second region GA | Bootstrap the new datacenter via the agent, image catalog story, runbooks, dashboards. | **Not done.** Depends on the direct-only families in §13.2 moving to the agent. |
+| later | Cross-region VNet peering, placement policies, DR automation, multi-zone scheduling within a region. | Not started. |
 
 The bias recorded in the discussion: ship multi-region *semantics* first behind the registry (phase 1, over existing private connectivity), so the agent slots in as a transport later without API changes.
 
@@ -202,15 +202,15 @@ The bias recorded in the discussion: ship multi-region *semantics* first behind 
 The agent's `(region, zone)` is established **once, at token mint** (`POST /v1/admin/regions/{region}/zones/{zone}/agent-token` → `EnsureRegionZone` into `regions`+`zones` → `CreateAgentToken`) and recorded only in the `agent_tokens` row. That row is the **single source of truth** for which zone a credential carries. On connect, dc-api's `LookupAgentToken(hash) → (region, zone)` is authoritative and **overrides** the agent's `hello` claim. Everything else derives from the token:
 
 - **Agent identity.** `DCAGENT_ZONE` / `DCAGENT_REGION` are no longer required and are **ignored for identity**. They are still read into config so they continue to flow onto the `hello` frame (byte-identical wire for existing overlays), but a missing value is no longer fatal and a present value is advisory only. The agent fails fast solely on a missing/invalid token. A one-time deprecation `Warn` fires if either env var is set.
-- **Loud validation replaces silent fallback.** The original incident (a token minted for zone `colombo` while dc-api routed to its configured `DCAPI_LOCAL_ZONE=zone-1`) was invisible: dc-api found no agent for `zone-1` and **silently** used the direct path. Phase-2 makes the three relevant facts loud: (a) at startup dc-api logs the routing target (`route_region`/`route_zone` + the reads/writes/gateway toggles); (b) at connect, if routing is enabled and the agent's **token zone** differs from the routing zone, dc-api logs a clear `WARNING` that this agent will not receive routed traffic; (c) at routing time, if a verb's toggle is on but no agent is connected for the routing zone, dc-api logs a **rate-limited** `WARNING` (≥30 s per zone) instead of silently using direct. The direct fallthrough behaviour is unchanged in every case — these are observability-only.
+- **Loud validation replaces silent fallback.** The original incident (a token minted for one zone while dc-api routed to a different `DCAPI_LOCAL_ZONE`) was invisible: dc-api found no agent for its configured zone and **silently** used the direct path. Two checks now make this visible: (a) at startup dc-api logs the local region and zone and the reads/writes/gateway toggles; (b) at routing time, if a verb's toggle is on but no agent is connected for the resource's zone, dc-api logs a **rate-limited** `WARNING` (at most once per zone per interval). For the local zone the call then takes the direct path; for a remote zone it fails with an error. A connect-time check also exists: an agent whose token zone differs from the local zone gets an informational log line, not a warning, because route-by-resource-zone (below) sends it traffic for resources placed in its zone.
 
-### Deferred: derive the local routing zone from source (route-by-resource-zone)
+### Route-by-resource-zone (shipped 2026-06-24)
 
-Phase-2 deliberately **kept** `DCAPI_LOCAL_ZONE` as the routing key rather than deriving it from "the registered agent", because deriving now would regress multi-agent: there can be **0 agents at boot** (the local provider set is built before any agent connects, so there is nothing to derive from), and there can be **N agents in N zones** (a hard invariant), so "the registered agent" is ambiguous. The decisive fix — which removes `DCAPI_LOCAL_ZONE` as a routing knob entirely — is **route-by-resource-zone**, deferred because it needs a resource zone-attribute model that does not exist yet:
+The earlier phase-2 work kept `DCAPI_LOCAL_ZONE` as the routing key, because deriving the zone from "the registered agent" breaks with 0 agents at boot or N agents in N zones. The fix that removed it as a routing key is route-by-resource-zone: each resource carries its zone and is routed by it.
 
-- **Model.** Add a `zone TEXT` column alongside the existing `region TEXT` on the regional tables (`resources`, `key_vaults`, `databases`, `private_endpoints`; vnets already carry region). Backfill `zone='zone-1'` for `region='lk'` to match the seed. Constrain `(region, zone)` to name a row in `zones` (PK `region_name,name`). Child resources **inherit** `(region, zone)` from their parent by containment (VM/cluster/bastion from VNet; subnets/peerings/DNS from the parent VNet) — the §4 region rule extended to zone. Only root resources (VNets, key vaults) choose a zone; a child whose zone disagrees with its parent is a `422`, mirroring the existing cross-region `422`. Add `Zone` to `models.Resource`; stamp it on create with `DCAPI_LOCAL_ZONE` as the default.
-- **Routing.** The registry holds **>1 ProviderSet** (one per zone the control plane can serve directly) and resolves the set **through the resource's `(region, zone)`** at request time, instead of the single startup `For(LocalZone)`. Handlers and the reconciler stop holding a single static compute/cluster/network and resolve per-resource. `agentDecision` then looks up `Session(resource.region, resource.zone)`, not the fixed local zone. The reconciler runs per-zone loops so one zone's outage cannot stall another.
-- **Outcome.** At that point `DCAPI_LOCAL_ZONE` survives only as the default zone for root-resource creation (not a routing input); the token + the resource zone-attribute become the sole sources of truth, and no drift surface remains. Multi-agent is preserved by construction: `Session(resource.region, resource.zone)` per resource over a registry holding one set per zone.
+- **Model.** `zone TEXT` sits beside `region` on `resources`, `key_vaults`, `databases`, `private_endpoints` and `vnets`; existing rows were backfilled to the seeded zone. The placement registry (`dc-api/internal/placement/registry.go`) declares how each family gets its `(region, zone)`: VNets, key vaults, databases and private endpoints are root families stamped with the local region and zone; VNet create may name a zone instead. VMs, clusters and bastions inherit both from their parent VNet; subnets, route tables, NSGs, peerings and DNS zones derive them from the parent VNet by containment. A cross-zone mismatch is a `422` and a cross-region one a `400`. Not done: the composite foreign key from `(region, zone)` to `zones`.
+- **Routing.** The registry holds one provider set per zone. In single-cluster mode (`DCAPI_ZONES_ENABLED=false`) the local set is built at startup from the Harvester kubeconfig. A set for any other zone in the `zones` catalog is built on first use and is agent-only. An unknown zone returns an error and builds nothing. Handlers and the reconciler call `For(resource.Region, resource.Zone)` per resource, and the agent decision looks up `Session(region, zone)` for that resource's zone. A remote zone with no connected agent returns an error; it never falls back to the local cluster. The reconciler is still one loop rather than per-zone loops: it resolves each resource's zone separately and bounds each resource with a timeout, so one unreachable zone does not stall the others.
+- **What `DCAPI_LOCAL_ZONE` still does.** It is the default zone stamped on root resources, the zone that rows with an empty zone resolve to, and, in single-cluster mode, the zone whose direct provider set dc-api builds at startup and the only zone where it provisions NAT and per-VPC DNS. It is no longer the routing key for resources that carry a zone.
 
 ## 13.2 Routing a resource family through the agent (the capability registry)
 
@@ -218,15 +218,21 @@ Which resources the agent is allowed to manage, and which permissions its Servic
 
 The decision of whether to route is made **per resource family**, not globally: `agentDecision` looks up the specific resource's allowed verbs (`RoutableVerbs(gvr)`), so one family routing a verb never causes another family to route it. This is what lets more than one family be onboarded safely.
 
-Onboarded so far:
+Onboarded (as of 2026-12-10):
 
-- **Virtual machines** (KubeVirt) — create, read, delete.
-- **KubeOVN network resources** — the VPC, subnet, and network-attachment-definition create/read/delete that the network reconciler drives end to end. A VNet or subnet is created and deleted entirely through the agent, so a single resource's lifecycle never splits across two credentials.
+- **Virtual machines** (KubeVirt `VirtualMachine`) — get, list, create, delete.
+- **VM images** (Harvester `VirtualMachineImage`) — get, list, create. Image delete stays direct.
+- **KubeOVN network resources** — `Vpc` and `Subnet` get, create, apply and delete; `NetworkAttachmentDefinition` get, list, create and delete. `apply` carries the VNet peering, route-table and NSG rule writes, each a server-side apply of one spec list. Every CRD verb of a VNet or subnet is routable, so while routing is on a single resource's lifecycle does not split across two credentials.
+- **Cluster cloud-provider bootstrap** — the ServiceAccount, RoleBinding and token Secret that RKE2 node VMs use to reach Harvester: create, plus get on the Secret.
+- `VirtualMachineInstance` is mapped for the wire but has no routed verbs and no RBAC.
 
-Deliberately still on the direct client (a later change):
+Still on dc-api's direct client, so these run only against the local cluster of a single-cluster deployment:
 
-- The **plumbing layered on top** of those resources: the per-VPC NAT gateway, the per-VPC DNS, namespace and quota setup, and the best-effort stuck-finalizer cleanup. Routing these needs verbs (pods, IPs, configmaps, patch-on-parent) that the network families don't declare, so they are better moved as their own coherent change.
-- Resources reached over a **REST API** rather than the cluster's Kubernetes API — Rancher clusters and the OpenBao key vault. The agent only performs Kubernetes operations on its own cluster, so these would need a different kind of agent capability and are out of scope for now.
+- The **network plumbing layered on top**: the per-VPC NAT gateway, the per-VPC CoreDNS, private DNS zone and record ConfigMaps, namespace and ResourceQuota setup, and the best-effort stuck-finalizer recovery. These need verbs (pods, IPs, configmaps) that no onboarded family declares.
+- **Key vaults**: the `KeyVaultBackend` and `KeyVaultInstance` CRs, and the OpenBao secret calls dc-api makes through the Kubernetes API server's pod proxy.
+- **Databases**: the `DBInstance` CRs.
+- **Private endpoints**: the KubeOVN `Vip`, the proxy Deployment and its ConfigMap.
+- **Rancher clusters**, reached over Rancher's REST API rather than a Kubernetes API, through one Rancher client shared by every zone. The agent only performs Kubernetes operations on its own cluster, so this would need a different kind of agent capability.
 
 ---
 
@@ -244,6 +250,7 @@ Deliberately still on the direct client (a later change):
 | For | See |
 |---|---|
 | The design's discussion history and feedback | [discussion #157](https://github.com/wso2/open-cloud-datacenter/discussions/157) |
-| The agent implementation (protocol v0, comms-only) | [`dc-agent/README.md`](../dc-agent/README.md) |
+| The agent implementation | [`dc-agent/README.md`](../dc-agent/README.md), `dc-agent/internal/executor/` |
+| The protocol v1 request/response design | [`multi-region-protocol-v1.md`](multi-region-protocol-v1.md) |
 | The single-site architecture this extends | [`dc-api-architecture.md`](dc-api-architecture.md) |
 | The managed-services operator contract referenced in §11 | [`managed-services-framework.md`](managed-services-framework.md) |
