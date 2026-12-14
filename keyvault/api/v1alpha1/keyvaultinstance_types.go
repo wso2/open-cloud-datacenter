@@ -17,8 +17,9 @@ type KeyVaultInstanceSpec struct {
 	// +required
 	BackendRef BackendReference `json:"backendRef"`
 
-	// SoftDeleteDays is honoured by OpenBao's KV-v2 metadata
-	// delete_version_after configuration. Default 30, min 7, max 90.
+	// SoftDeleteDays is how long a deleted secret can be restored before
+	// the operator purges it with all its versions. Deleting the instance
+	// itself is immediate. Default 30, min 7, max 90.
 	// +kubebuilder:validation:Minimum=7
 	// +kubebuilder:validation:Maximum=90
 	// +kubebuilder:default=30

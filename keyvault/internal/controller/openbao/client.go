@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -59,6 +60,12 @@ func (c *Client) SetToken(token string) { c.token = token }
 // and the response has a JSON body, it is decoded into out. Returns the
 // HTTP status code and a typed error for non-2xx responses.
 func (c *Client) do(ctx context.Context, method, path string, body, out any) (int, error) {
+	return c.doQuery(ctx, method, path, nil, body, out)
+}
+
+// doQuery is do with query parameters. They must be passed here, not
+// appended to path: a "?" in path is escaped as part of it.
+func (c *Client) doQuery(ctx context.Context, method, path string, query url.Values, body, out any) (int, error) {
 	var rdr io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -71,6 +78,11 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) (in
 		c.namespace, c.pod, c.port, path)
 
 	req := c.rest.Verb(method).AbsPath(absPath)
+	for k, vs := range query {
+		for _, v := range vs {
+			req = req.Param(k, v)
+		}
+	}
 	if rdr != nil {
 		req = req.Body(rdr)
 	}
