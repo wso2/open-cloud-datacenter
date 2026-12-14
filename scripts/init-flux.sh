@@ -293,12 +293,27 @@ SLUG_RE='^[a-zA-Z0-9_-]+$'
 # Falls back to interactive prompt when the output isn't there.
 
 # resolve_layer_dir: maps bare layer name ("rancher-auth") to actual dir path
-# under $consumer_dir/environments/$env_name/. Matches tf.sh behaviour.
+# under $consumer_dir/environments/$env_name/: the exact name, else the first
+# "*-<name>" directory by sort order.
+#
+# Only directories with .tf files count. When a consumer renames or removes a
+# layer, git takes its .tf files but leaves the ignored .terraform/ and tfvars
+# behind, and `terraform output` in that leftover still reads the old layout's
+# state. Picking it would seal stale values without any warning.
 resolve_layer_dir() {
   local layer="$1"
   local env_dir="$consumer_dir/environments/$env_name"
-  [[ -d "$env_dir/$layer" ]] && { echo "$env_dir/$layer"; return; }
-  find "$env_dir" -maxdepth 1 -type d -name "*-${layer}" 2>/dev/null | sort | head -1
+  local d
+  if compgen -G "$env_dir/$layer/*.tf" >/dev/null; then
+    echo "$env_dir/$layer"
+    return
+  fi
+  while IFS= read -r d; do
+    if compgen -G "$d/*.tf" >/dev/null; then
+      echo "$d"
+      return
+    fi
+  done < <(find "$env_dir" -maxdepth 1 -type d -name "*-${layer}" 2>/dev/null | sort)
 }
 
 # tf_get: echo the raw value of an output from a layer; empty if missing.
@@ -310,7 +325,6 @@ tf_get() {
   (cd "$dir" && terraform output -raw "$out_name" 2>/dev/null) || true
 }
 
-# auto_or_ask: use terraform output if present, else prompt.
 # All root outputs of a layer as one JSON document (empty if unavailable).
 # Read several related outputs from this single snapshot rather than with one
 # tf_get each, so they cannot come from different states.
@@ -322,6 +336,40 @@ tf_get_json() {
   (cd "$dir" && terraform output -json 2>/dev/null) || true
 }
 
+# find_harvester_kubeconfig: set harvester_kubeconfig_path from the first
+# layer output that names a readable file, newest consumer layout first:
+#   harvester-config.harvester_kubeconfig_path   (Harvester split into layers)
+#   harvester-bootstrap.harvester_kubeconfig     (Harvester split into layers)
+#   bootstrap.harvester_kubeconfig_path          (one bootstrap layer)
+# Each output is relative to ITS layer's directory (that is how the harvester
+# provider resolves it), so it is joined there rather than against our cwd.
+# Leaves the variable empty when no output names a readable file.
+find_harvester_kubeconfig() {
+  local src layer out dir rel path
+  harvester_kubeconfig_path=""
+  for src in harvester-config:harvester_kubeconfig_path \
+             harvester-bootstrap:harvester_kubeconfig \
+             bootstrap:harvester_kubeconfig_path; do
+    layer="${src%%:*}" out="${src#*:}"
+    dir="$(resolve_layer_dir "$layer")"
+    rel="$(tf_get "$layer" "$out")"
+    [[ -n "$dir" && -n "$rel" ]] || continue
+    case "$rel" in
+      /*) path="$rel" ;;
+       *) path="$dir/${rel#./}" ;;
+    esac
+    # -f as well as -r: a readable DIRECTORY passes -r, and the kubectl
+    # --from-file below would then fail with something far less obvious than
+    # the prompt this is meant to avoid.
+    if [[ -f "$path" && -r "$path" ]]; then
+      harvester_kubeconfig_path="$path"
+      echo "  ✓ Harvester kubeconfig  ← from TF ($layer.$out): $path"
+      return
+    fi
+    echo "  !  $layer.$out points at $path, which is not readable"
+  done
+}
+
 # True when $1 (certificate PEM) and $2 (private key PEM) parse and the key
 # belongs to the certificate.
 tls_pair_matches() {
@@ -331,15 +379,20 @@ tls_pair_matches() {
   [[ -n "$cert_pub" && "$cert_pub" == "$key_pub" ]]
 }
 
+# auto_or_ask: use terraform output if present, else prompt. $3 may list
+# several layers, space-separated: the first one that has the output wins,
+# which lets one call cover consumer layouts that moved an output.
 auto_or_ask() {
-  local var="$1" prompt="$2" layer="$3" out_name="$4" default="${5:-}" pattern="${6:-}"
-  local tf_val
-  tf_val="$(tf_get "$layer" "$out_name")"
-  if [[ -n "$tf_val" ]]; then
-    printf -v "$var" '%s' "$tf_val"
-    echo "  ✓ $prompt  ← from TF ($layer.$out_name)"
-    return
-  fi
+  local var="$1" prompt="$2" layers="$3" out_name="$4" default="${5:-}" pattern="${6:-}"
+  local layer tf_val
+  for layer in $layers; do
+    tf_val="$(tf_get "$layer" "$out_name")"
+    if [[ -n "$tf_val" ]]; then
+      printf -v "$var" '%s' "$tf_val"
+      echo "  ✓ $prompt  ← from TF ($layer.$out_name)"
+      return
+    fi
+  done
   ask "$var" "$prompt" "$default" "$pattern"
 }
 
@@ -526,7 +579,7 @@ cmd_init() {
   echo "  (values marked ← from TF are auto-resolved; the rest get prompts)"
   echo
 
-  auto_or_ask rancher_hostname    "Rancher hostname"          "bootstrap"        "rancher_hostname"  ""                  "$HOSTNAME_RE"
+  auto_or_ask rancher_hostname    "Rancher hostname"          "rancher-install bootstrap" "rancher_hostname" ""            "$HOSTNAME_RE"
   auto_or_ask dcapi_hostname      "dc-api hostname"           "dc-controlplane"  "dcapi_hostname"    ""                  "$HOSTNAME_RE"
   auto_or_ask cloudui_hostname    "cloud-ui hostname"         "dc-controlplane"  "cloud_ui_hostname" ""                  "$HOSTNAME_RE"
 
@@ -694,33 +747,13 @@ cmd_seal() {
 
   # Cluster-only / operator-only — stay prompts.
 
-  # Harvester kubeconfig: the bootstrap layer already takes this as an input, so
-  # read it back rather than asking. The output is relative to THAT layer's
-  # directory (it is how the harvester provider resolves it), so join it there
-  # rather than against our cwd.
+  # Harvester kubeconfig: the Terraform layers already know it, so read it
+  # back rather than asking.
   echo
-  harvester_kubeconfig_path=""
-  local _bs_dir _bs_rel
-  _bs_dir="$(resolve_layer_dir bootstrap)"
-  _bs_rel="$(tf_get bootstrap harvester_kubeconfig_path)"
-  if [[ -n "$_bs_dir" && -n "$_bs_rel" ]]; then
-    case "$_bs_rel" in
-      /*) harvester_kubeconfig_path="$_bs_rel" ;;
-       *) harvester_kubeconfig_path="$_bs_dir/${_bs_rel#./}" ;;
-    esac
-    # -f as well as -r: a readable DIRECTORY passes -r, and the kubectl
-    # --from-file below would then fail with something far less obvious than
-    # the prompt this is meant to avoid.
-    if [[ -f "$harvester_kubeconfig_path" && -r "$harvester_kubeconfig_path" ]]; then
-      echo "  ✓ Harvester kubeconfig  ← from TF (bootstrap.harvester_kubeconfig_path): $harvester_kubeconfig_path"
-    else
-      echo "  !  bootstrap.harvester_kubeconfig_path points at $harvester_kubeconfig_path, which is not readable"
-      harvester_kubeconfig_path=""
-    fi
-  fi
+  find_harvester_kubeconfig
   if [[ -z "$harvester_kubeconfig_path" ]]; then
-    echo "  ℹ  Harvester kubeconfig: the file you used in TF for the 00-bootstrap"
-    echo "     layer. Typically: <consumer-repo>/environments/<env>/00-bootstrap/harvester.kubeconfig"
+    echo "  ℹ  Harvester kubeconfig: the file your Terraform layers use for Harvester,"
+    echo "     e.g. <consumer-repo>/environments/<env>/00-harvester-bootstrap/harvester.kubeconfig"
     ask_file harvester_kubeconfig_path "Path to Harvester kubeconfig file"
   fi
 
