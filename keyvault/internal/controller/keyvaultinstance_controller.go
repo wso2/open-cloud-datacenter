@@ -2,7 +2,7 @@
 //   1. Resolve the parent KeyVaultBackend; wait until it's Ready.
 //   2. Find the Backend's current Raft leader pod.
 //   3. Enable a kv-v2 mount at tenants/<tenant-uuid>/<resource-uuid>/.
-//   4. Configure the kv-v2 soft-delete window.
+//   4. Turn off kv-v2 version expiry (see openbao.ConfigureKVv2).
 //   5. Write an ACL policy scoped to the mount path.
 //   6. Enable approle auth on the Backend (idempotent, once per Backend).
 //   7. Create an AppRole bound to the policy.
@@ -10,6 +10,8 @@
 //   9. Persist {role_id, secret_id, mount_path, backend_address,
 //      backend_port} in an owned credentials Secret in the project ns.
 //   10. Set status.endpoint + Phase=Ready.
+//   11. Hourly, purge secrets deleted longer ago than softDeleteDays
+//      (keyvaultinstance_sweep.go).
 package controller
 
 import (
@@ -17,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -61,6 +64,10 @@ type KeyVaultInstanceReconciler struct {
 	client.Client
 	Scheme     *runtime.Scheme
 	RESTConfig *rest.Config
+
+	// lastSweep records when each instance (by UID) last had its deleted
+	// secrets swept. In memory only: a restart sweeps every instance once.
+	lastSweep sync.Map
 }
 
 // +kubebuilder:rbac:groups=keyvault.opencloud.wso2.com,resources=keyvaultinstances,verbs=get;list;watch;create;update;patch;delete
@@ -160,13 +167,13 @@ func (r *KeyVaultInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		return r.transientKVI(ctx, &cr, "enable mount", err)
 	}
 
-	// 6. Configure soft-delete window. Spec value (or default 30 days)
-	// converted to Go-duration hours, which OpenBao accepts.
+	// 6. Turn off version expiry. The recovery window for deleted secrets
+	// (spec.softDeleteDays, default 30) is enforced by the sweep in step 13.
 	softDeleteDays := cr.Spec.SoftDeleteDays
 	if softDeleteDays == 0 {
 		softDeleteDays = defaultSoftDeleteDays
 	}
-	if err := cli.ConfigureKVv2(ctx, mountPath, fmt.Sprintf("%dh", softDeleteDays*24)); err != nil {
+	if err := cli.ConfigureKVv2(ctx, mountPath); err != nil {
 		return r.transientKVI(ctx, &cr, "configure mount", err)
 	}
 
@@ -248,6 +255,9 @@ path "%s/metadata/*" { capabilities = ["list","read","delete"] }
 		return ctrl.Result{}, fmt.Errorf("update KVI status: %w", err)
 	}
 
+	// 13. Purge secrets deleted longer ago than the recovery window.
+	r.maybeSweep(ctx, &cr, cli, mountPath, softDeleteDays)
+
 	// Steady-state: re-reconcile every 5 min to surface drift (the AppRole
 	// being deleted out-of-band, mount being disabled, etc.).
 	return ctrl.Result{RequeueAfter: 5 * time.Minute}, nil
@@ -269,6 +279,7 @@ func (r *KeyVaultInstanceReconciler) handleDelete(ctx context.Context, cr *keyva
 		// Nothing to do — finalizer already removed in a prior pass.
 		return ctrl.Result{}, nil
 	}
+	r.lastSweep.Delete(cr.UID)
 
 	_ = r.updateKVIStatus(ctx, client.ObjectKey{Namespace: cr.Namespace, Name: cr.Name},
 		func(s *keyvaultv1alpha1.KeyVaultInstanceStatus) {
