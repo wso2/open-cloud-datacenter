@@ -37,24 +37,24 @@ export default function KeyVaultCreateDrawer({ open, onClose, onCreated }: Props
   // ── Form state ────────────────────────────────────────────────────────────
 
   const [name, setName] = useState('');
-  const [softDeleteDays, setSoftDeleteDays] = useState(7);
+  const [softDeleteDays, setSoftDeleteDays] = useState(30);
 
   // ── Validation ────────────────────────────────────────────────────────────
 
   const nameValid = /^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$/.test(name);
-  const softDeleteValid = softDeleteDays >= 1 && softDeleteDays <= 90;
+  const softDeleteValid = softDeleteDays >= 7 && softDeleteDays <= 90;
 
   const validationIssues: ValidationIssue[] = [];
   if (!nameValid)
     validationIssues.push({ message: 'Key vault name is missing or invalid', targetStep: STEP_BASICS });
   if (!softDeleteValid)
-    validationIssues.push({ message: 'Soft-delete retention must be 1-90 days', targetStep: STEP_BASICS });
+    validationIssues.push({ message: 'Soft-delete retention must be 7-90 days', targetStep: STEP_BASICS });
 
   // ── Reset ─────────────────────────────────────────────────────────────────
 
   const resetFormState = () => {
     setName('');
-    setSoftDeleteDays(7);
+    setSoftDeleteDays(30);
   };
 
   // ── Mutation ──────────────────────────────────────────────────────────────
@@ -134,11 +134,11 @@ export default function KeyVaultCreateDrawer({ open, onClose, onCreated }: Props
               label="Soft-delete (days)"
               helperText={
                 !softDeleteValid
-                  ? 'Must be between 1 and 90.'
-                  : 'How long a deleted secret version is recoverable before being purged. 1-90.'
+                  ? 'Must be between 7 and 90.'
+                  : 'How long a deleted secret can be restored before it is purged. 7-90.'
               }
               error={!softDeleteValid}
-              min={1}
+              min={7}
               max={90}
               value={softDeleteDays}
               onChange={setSoftDeleteDays}

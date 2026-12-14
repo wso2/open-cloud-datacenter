@@ -223,7 +223,7 @@ export default function KeyVaultSecretsTab({ vaultId }: Props) {
   const onDelete = async (key: string) => {
     const ok = await confirmDialog({
       title: `Soft-delete secret "${key}"?`,
-      body: 'The latest version is soft-deleted. Prior versions remain readable by version number until the vault\'s soft-delete window elapses.',
+      body: 'You can restore it until the vault\'s soft-delete window ends; then it is purged with all its versions. Until then, earlier versions stay readable by version number.',
       confirmLabel: 'Delete',
       destructive: true,
     });
