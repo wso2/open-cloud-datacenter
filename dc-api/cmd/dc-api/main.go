@@ -112,6 +112,20 @@ func main() {
 	// + validated only — routing still keys off DCAPI_LOCAL_ZONE (unchanged).
 	repo.SetLocalZone(cfg.LocalZone)
 
+	// Tenant address ranges that must not overlap the cluster's own. Applied
+	// after Migrate so the configured list replaces the schema seed's.
+	reservedCIDRs, err := cfg.ParseReservedCIDRs()
+	if err != nil {
+		log.Fatal().Err(err).Msg("invalid DCAPI_RESERVED_CIDRS")
+	}
+	if len(reservedCIDRs) > 0 {
+		if err := repo.SetRegionReservedCIDRs(ctx, cfg.LocalRegion, reservedCIDRs); err != nil {
+			log.Fatal().Err(err).Msg("failed to apply DCAPI_RESERVED_CIDRS")
+		}
+		log.Info().Str("region", cfg.LocalRegion).Strs("reserved_cidrs", reservedCIDRs).
+			Msg("reserved tenant CIDRs applied from configuration")
+	}
+
 	// ── Agent registry (must exist BEFORE providers) ──────────────────────────
 	// The Registry holds the live per-zone dc-agent Sessions. M-C gives it a
 	// SECOND consumer beyond the WS/inventory handlers: provider read-routing.
@@ -216,6 +230,7 @@ func main() {
 				ProviderNetwork: cfg.VPCExternalProviderNetwork,
 				VlanName:        cfg.VPCExternalVlanName,
 				ClusterNetwork:  cfg.VPCExternalClusterNetwork,
+				Subnet:          cfg.VPCExternalSubnet,
 			})
 			natProvisioner = kvClient
 
@@ -228,10 +243,15 @@ func main() {
 					log.Fatal().Err(err).Msg("failed to bootstrap external network resources (ProviderNetwork/Vlan/Subnet/NAD)")
 				}
 			}
-			log.Info().
-				Str("cidr", cfg.VPCExternalCIDR).
-				Strs("reserved_ips", cfg.ParseReservedIPs()).
-				Msg("kubeovn: external network bootstrap verified")
+			if cfg.VPCExternalSubnet != "" {
+				log.Info().Str("subnet", cfg.VPCExternalSubnet).
+					Msg("kubeovn: external network bootstrap verified (adopted subnet)")
+			} else {
+				log.Info().
+					Str("cidr", cfg.VPCExternalCIDR).
+					Strs("reserved_ips", cfg.ParseReservedIPs()).
+					Msg("kubeovn: external network bootstrap verified")
+			}
 
 			// ── Step 2: F20 bootstrap (1 min budget) ──────────────────────────────
 			// Bootstrap BEFORE backfill so the SA/ConfigMap are present even if

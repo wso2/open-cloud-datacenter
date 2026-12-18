@@ -176,18 +176,21 @@ Open `.env` and replace every placeholder. The required variables are:
 | `DCAPI_RANCHER_URL`                   | Your Rancher server URL.                                                            |
 | `DCAPI_RANCHER_TOKEN`                 | Rancher → User Settings → API Keys → Create (no scope, no expiry).                  |
 | `DCAPI_RANCHER_HARVESTER_CREDENTIAL`  | Cloud-credential secret name from Rancher → Cluster Management → Cloud Credentials. |
-| `DCAPI_VPC_EXTERNAL_BRIDGE`           | Linux bridge on Harvester hosts (e.g. `mgmt-br`).                                   |
-| `DCAPI_VPC_EXTERNAL_CIDR`             | CIDR of that external network (e.g. `192.168.10.0/24`).                             |
-| `DCAPI_VPC_EXTERNAL_GATEWAY`          | Upstream gateway IP inside the CIDR.                                                |
+| `DCAPI_VPC_EXTERNAL_BRIDGE`           | Linux bridge on Harvester hosts (e.g. `mgmt-br`). Not needed with `_SUBNET` or `_PROVIDER_NETWORK`. |
+| `DCAPI_VPC_EXTERNAL_CIDR`             | CIDR of that external network (e.g. `192.168.10.0/24`). Not needed with `_SUBNET`.  |
+| `DCAPI_VPC_EXTERNAL_GATEWAY`          | Upstream gateway IP inside the CIDR. Not needed with `_SUBNET`.                     |
 
 `.env.example` documents every variable with a comment; the [reference table](#environment-variables-reference) below lists them all, apart from the test-only `DCAPI_TEST_MODE*` pair. See [`docs/local-dev.md`](docs/local-dev.md) for the rationale behind each one.
 
 > **Why the KubeOVN VPC vars are required:** dc-api defaults to KubeOVN as the
 > network provider (`DCAPI_NETWORK_PROVIDER=kubeovn`). At startup it sets up the
-> external network that tenant NAT gateways use: it always creates the
-> `ovn-vpc-external-network` Subnet and NAD, and it creates its own
-> ProviderNetwork and Vlan unless you name existing ones. Without
-> `DCAPI_VPC_EXTERNAL_BRIDGE`, `_CIDR` and `_GATEWAY`, dc-api exits at startup.
+> external network that tenant NAT gateways use: it creates the
+> `ovn-vpc-external-network` Subnet and NAD, and its own ProviderNetwork and
+> Vlan unless you name existing ones. Without `DCAPI_VPC_EXTERNAL_CIDR` and
+> `_GATEWAY`, dc-api exits at startup. If the cluster already has an external
+> Subnet (an underlay on a Vlan, with its NAD) that serves as the external IP
+> pool, set `DCAPI_VPC_EXTERNAL_SUBNET` to adopt it instead: dc-api then
+> creates none of these and needs neither variable.
 >
 > On Harvester, KubeOVN comes from the bundled `kubeovn-operator` add-on. If the
 > cluster already has a ProviderNetwork and Vlan for the external network
@@ -310,14 +313,15 @@ invalid.
 | `DCAPI_NETWORK_PROVIDER`              |          | `kubeovn`                | SDN backend (only `kubeovn` is supported).                              |
 | `DCAPI_KUBEOVN_NAMESPACE`             |          | `kube-ovn`               | Accepted and stored, but nothing reads it today.                        |
 | **KubeOVN VPC external network**      |          |                          | The SNAT network tenant NAT gateways use. Required when `DCAPI_NETWORK_PROVIDER=kubeovn` (the default). |
-| `DCAPI_VPC_EXTERNAL_BRIDGE`           | ✅       |                          | Linux bridge on Harvester hosts.                                        |
-| `DCAPI_VPC_EXTERNAL_CIDR`             | ✅       |                          | CIDR of that external network.                                          |
-| `DCAPI_VPC_EXTERNAL_GATEWAY`          | ✅       |                          | Upstream gateway IP inside the CIDR.                                    |
+| `DCAPI_VPC_EXTERNAL_BRIDGE`           | ✅       |                          | Linux bridge on Harvester hosts; not needed with `_SUBNET` or `_PROVIDER_NETWORK`. |
+| `DCAPI_VPC_EXTERNAL_CIDR`             | ✅       |                          | CIDR of that external network; not needed with `_SUBNET`. |
+| `DCAPI_VPC_EXTERNAL_GATEWAY`          | ✅       |                          | Upstream gateway IP inside the CIDR; not needed with `_SUBNET`. |
 | `DCAPI_VPC_EXTERNAL_RESERVED_IPS`     |          |                          | Comma-separated IPs KubeOVN's IPAM must skip.                           |
 | `DCAPI_VPC_EXTERNAL_VLAN_ID`          |          | `0`                      | 0 = untagged. Ignored when adopting a Vlan (its own id applies).        |
 | `DCAPI_VPC_EXTERNAL_PROVIDER_NETWORK` |          |                          | Existing ProviderNetwork to adopt, whoever created it; dc-api leaves its spec untouched. Empty: dc-api creates its own, named after the bridge. |
 | `DCAPI_VPC_EXTERNAL_VLAN_NAME`        |          |                          | Existing Vlan to adopt; its `spec.provider` must match the ProviderNetwork in use. Empty: dc-api creates `ext-vlan-<id>`. |
 | `DCAPI_VPC_EXTERNAL_CLUSTER_NETWORK`  |          |                          | Harvester ClusterNetwork for the external NAD's label. Empty: the bridge name minus `-br`, else `mgmt`. Set it when adopting. |
+| `DCAPI_VPC_EXTERNAL_SUBNET`           |          |                          | Existing external Subnet to adopt as the external IP pool; dc-api creates none of the objects above and names it on every NAT gateway and EIP. Its own CIDR, gateway and excludeIps apply; `_RESERVED_IPS` must be empty. |
 | **Per-VPC CoreDNS**                   |          |                          |                                                                         |
 | `DCAPI_VPC_DNS_FORWARDERS`            |          | `1.1.1.1,8.8.8.8`        | Upstream resolvers for per-VPC CoreDNS.                                 |
 | `DCAPI_VPC_DNS_IMAGE`                 |          | auto-detect              | CoreDNS image to run.                                                   |
@@ -328,6 +332,7 @@ invalid.
 | `DCAPI_BASTION_MGMT_NAD`              |          | `iaas/vm-network-001`    | NAD for the bastion's operator-reachable NIC.                           |
 | `DCAPI_BASTION_IMAGE`                 |          | `rancher-infra/ubuntu-22-04` | VM image used for bastions.                                         |
 | `DCAPI_INFRA_RESERVED_NADS`           |          | `dc-api/dc-api-mgmt`     | NADs tenant VMs MUST NOT attach to.                                     |
+| `DCAPI_RESERVED_CIDRS`                |          |                          | `<cidr>[:<label>]` ranges tenant VNets must not overlap in the local region; replaces the stored list at startup. Empty keeps it. |
 | **M3 Key Vault**                      |          |                          |                                                                         |
 | `DCAPI_KV_BACKEND_ADDR`               |          | `openbao.dc-api-vault.svc.cluster.local` | OpenBao Service backing Key Vault endpoints.            |
 | `DCAPI_KV_BACKEND_PORT`               |          | `8200`                   | OpenBao port.                                                           |

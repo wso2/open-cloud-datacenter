@@ -14,7 +14,10 @@
 //
 // Recipe reference: memory/project_f15_recipe.md (proven 2026-05-11).
 // Three hard-coded gotchas from the recipe are called out inline:
-//  1. External subnet name is hardcoded "ovn-vpc-external-network".
+//  1. The external subnet dc-api creates is named "ovn-vpc-external-network",
+//     the name kube-ovn assumes when a gateway or EIP names none. An adopted
+//     subnet (ExternalNetworkConfig.Subnet) keeps its own name, and dc-api
+//     names it on every gateway and EIP instead.
 //  2. Subnet provider must be 3-dot-segment: <name>.<ns>.ovn.
 //  3. VPC 0.0.0.0/0 route is YOUR responsibility; merge, don't overwrite.
 package kubeovn
@@ -77,6 +80,28 @@ type ExternalNetworkConfig struct {
 	// ClusterNetwork sets the external NAD's Harvester clusternetwork label
 	// explicitly. Empty keeps the legacy derive-from-Bridge behaviour.
 	ClusterNetwork string
+
+	// Subnet adopts an existing external Subnet - an underlay on a Vlan, with
+	// its NAD - that the operator manages as the external IP pool. When set,
+	// dc-api creates no ProviderNetwork, Vlan, NAD or Subnet: it verifies the
+	// existing ones and names this Subnet on every VpcNatGateway and
+	// IptablesEIP. Bridge, CIDR, Gateway, ReservedIPs, VLANID and
+	// ClusterNetwork are then unused; the Subnet's own spec is the source of
+	// truth. Empty keeps the create-our-own behaviour.
+	Subnet string
+}
+
+// defaultExternalSubnet is the external subnet dc-api creates when it does not
+// adopt one, and the name kube-ovn falls back to when a VpcNatGateway or
+// IptablesEIP names no external subnet.
+const defaultExternalSubnet = "ovn-vpc-external-network"
+
+// externalSubnetName returns the Subnet NAT gateways and EIPs attach to.
+func (c *Client) externalSubnetName() string {
+	if c.extNet != nil && c.extNet.Subnet != "" {
+		return c.extNet.Subnet
+	}
+	return defaultExternalSubnet
 }
 
 // externalNet is stored on the Client after WithExternalNetwork() is called.
@@ -101,11 +126,19 @@ func (c *Client) WithExternalNetwork(cfg ExternalNetworkConfig) {
 //     gotcha 1: name is hardcoded in kube-ovn-controller's vpc_nat_gw_eip.go.
 //  4. NetworkAttachmentDefinition "ovn-vpc-external-network" in kube-system —
 //     used by VpcNatGateway pods to acquire their external NIC.
+//
+// With ExternalNetworkConfig.Subnet set, none of these are created: the
+// operator's Subnet and the Vlan, ProviderNetwork and NAD behind it are
+// verified instead (adoptExternalSubnet).
 func (c *Client) EnsureExternalNetworkBootstrap(ctx context.Context) error {
 	if c.extNet == nil {
 		return fmt.Errorf("EnsureExternalNetworkBootstrap: external network config not set — call WithExternalNetwork first")
 	}
 	cfg := c.extNet
+
+	if cfg.Subnet != "" {
+		return c.adoptExternalSubnet(ctx)
+	}
 
 	// 1. ProviderNetwork — adopted when the operator named an existing one,
 	// otherwise derived from the bridge and created.
@@ -218,6 +251,9 @@ func (c *Client) EnsureVpcNAT(
 				"vpc":    vpcName,
 				"subnet": tenantSubnetName,
 				"lanIp":  lanIP.String(),
+				// Named explicitly so an adopted external subnet is used; kube-ovn
+				// derives the gateway's external NAD from this Subnet's provider.
+				"externalSubnets": []interface{}{c.externalSubnetName()},
 			},
 		},
 	}
@@ -225,12 +261,15 @@ func (c *Client) EnsureVpcNAT(
 	// An existing gateway keeps the one it was created with, which differs
 	// from lanIP when a partial chain is completed from another subnet.
 	routeIP := lanIP
+	// Likewise the EIP must come from the external subnet the gateway pod has
+	// a NIC on, which for an existing gateway is the one it was created with.
+	extSubnet := c.externalSubnetName()
 	if _, err := c.dynamic.Resource(vpcNatGatewayGVR).Create(ctx, gw, metav1.CreateOptions{}); err != nil {
 		if !k8serrors.IsAlreadyExists(err) {
 			return nil, fmt.Errorf("ensure vpc nat: create VpcNatGateway %q: %w", gwName, err)
 		}
 		log.Debug().Str("gw", gwName).Msg("kubeovn: VpcNatGateway already exists — skipping create")
-		existingIP, err := c.gatewayLanIP(ctx, gwName)
+		existingIP, existingExt, err := c.gatewayLanIPAndExternalSubnet(ctx, gwName)
 		if err != nil {
 			return nil, fmt.Errorf("ensure vpc nat: read VpcNatGateway %q: %w", gwName, err)
 		}
@@ -238,6 +277,11 @@ func (c *Client) EnsureVpcNAT(
 			log.Info().Str("gw", gwName).Stringer("lan_ip", existingIP).Stringer("requested_lan_ip", lanIP).
 				Msg("kubeovn: existing VpcNatGateway keeps its LAN IP; routing through it")
 			routeIP = existingIP
+		}
+		if existingExt != extSubnet {
+			log.Warn().Str("gw", gwName).Str("external_subnet", existingExt).Str("configured_external_subnet", extSubnet).
+				Msg("kubeovn: existing VpcNatGateway keeps its external subnet; its EIP comes from that subnet")
+			extSubnet = existingExt
 		}
 	}
 
@@ -261,6 +305,9 @@ func (c *Client) EnsureVpcNAT(
 			},
 			"spec": map[string]interface{}{
 				"natGwDp": gwName,
+				// Must match the gateway's external subnet: kube-ovn allocates the
+				// EIP from this Subnet, not from the gateway's.
+				"externalSubnet": extSubnet,
 				// v4ip intentionally omitted — KubeOVN picks an unused IP from the
 				// external subnet (status.ip after ready). Removes the parallel-
 				// allocator collision we'd hit if dc-api picked too.
@@ -538,15 +585,22 @@ func (c *Client) RunNATSweep(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// gatewayLanIP returns the LAN IP an existing VpcNatGateway was created with,
-// or nil if its spec has none.
-func (c *Client) gatewayLanIP(ctx context.Context, gwName string) (net.IP, error) {
+// gatewayLanIPAndExternalSubnet returns the LAN IP an existing VpcNatGateway
+// was created with (nil if its spec has none) and the external subnet its pod
+// is attached to.
+func (c *Client) gatewayLanIPAndExternalSubnet(ctx context.Context, gwName string) (net.IP, string, error) {
 	obj, err := c.dynamic.Resource(vpcNatGatewayGVR).Get(ctx, gwName, metav1.GetOptions{})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	s, _, _ := unstructured.NestedString(obj.Object, "spec", "lanIp")
-	return net.ParseIP(s), nil
+	// kube-ovn uses the first entry and falls back to its default name when
+	// the list is empty, as gateways created before it was set have it.
+	ext := defaultExternalSubnet
+	if subnets, _, _ := unstructured.NestedStringSlice(obj.Object, "spec", "externalSubnets"); len(subnets) > 0 && subnets[0] != "" {
+		ext = subnets[0]
+	}
+	return net.ParseIP(s), ext, nil
 }
 
 // WaitVpcNATPodsGone polls kube-system until all StatefulSet pods for the VPC's
@@ -684,6 +738,87 @@ func (c *Client) ensureVlan(ctx context.Context, name, providerName string, vlan
 		return fmt.Errorf("create Vlan %q: %w", name, err)
 	}
 	return nil
+}
+
+// adoptExternalSubnet verifies an operator-managed external Subnet instead of
+// creating one. It must be an underlay: on a Vlan, whose ProviderNetwork
+// exists, with a provider that names an existing NAD - kube-ovn attaches each
+// NAT gateway's external NIC through that NAD. Any configured ProviderNetwork
+// or Vlan name must match what the Subnet actually uses, so a typo fails here
+// rather than as a gateway pod that never gets its external NIC.
+//
+// It changes nothing: the Subnet's CIDR, gateway and excludeIps stay the
+// operator's.
+func (c *Client) adoptExternalSubnet(ctx context.Context) error {
+	cfg := c.extNet
+	name := cfg.Subnet
+
+	sub, err := c.dynamic.Resource(subnetGVR).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		if k8serrors.IsNotFound(err) {
+			return fmt.Errorf("adopt external subnet: subnets %q not found — it must already exist when configured for adoption", name)
+		}
+		return fmt.Errorf("adopt external subnet: get %q: %w", name, err)
+	}
+
+	vlanName, _, _ := unstructured.NestedString(sub.Object, "spec", "vlan")
+	if vlanName == "" {
+		return fmt.Errorf("adopt external subnet: Subnet %q has no spec.vlan — the external network must be an underlay on a Vlan", name)
+	}
+	if cfg.VlanName != "" && cfg.VlanName != vlanName {
+		return fmt.Errorf("adopt external subnet: Subnet %q is on Vlan %q but DCAPI_VPC_EXTERNAL_VLAN_NAME is %q", name, vlanName, cfg.VlanName)
+	}
+
+	vlan, err := c.dynamic.Resource(vlanGVR).Get(ctx, vlanName, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("adopt external subnet: Subnet %q is on Vlan %q, which could not be read: %w", name, vlanName, err)
+	}
+	providerName, _, _ := unstructured.NestedString(vlan.Object, "spec", "provider")
+	if cfg.ProviderNetwork != "" && cfg.ProviderNetwork != providerName {
+		return fmt.Errorf("adopt external subnet: Vlan %q is on ProviderNetwork %q but DCAPI_VPC_EXTERNAL_PROVIDER_NETWORK is %q", vlanName, providerName, cfg.ProviderNetwork)
+	}
+	if err := c.assertExists(ctx, providerNetworkGVR, providerName); err != nil {
+		return fmt.Errorf("adopt external subnet: Vlan %q names ProviderNetwork %q: %w", vlanName, providerName, err)
+	}
+
+	provider, _, _ := unstructured.NestedString(sub.Object, "spec", "provider")
+	nadName, nadNS, ok := nadFromProvider(provider)
+	if !ok {
+		return fmt.Errorf("adopt external subnet: Subnet %q has provider %q, which names no NAD — want <nad>.<namespace>.ovn", name, provider)
+	}
+	if _, err := c.dynamic.Resource(nadGVR).Namespace(nadNS).Get(ctx, nadName, metav1.GetOptions{}); err != nil {
+		return fmt.Errorf("adopt external subnet: Subnet %q needs NAD %s/%s, which could not be read: %w", name, nadNS, nadName, err)
+	}
+
+	cidr, _, _ := unstructured.NestedString(sub.Object, "spec", "cidrBlock")
+	gateway, _, _ := unstructured.NestedString(sub.Object, "spec", "gateway")
+	log.Info().Str("subnet", name).Str("cidr", cidr).Str("gateway", gateway).
+		Str("vlan", vlanName).Str("providerNetwork", providerName).Str("nad", nadNS+"/"+nadName).
+		Msg("kubeovn: adopting externally-managed external subnet")
+
+	// Switching an existing install to adoption moves no VPC: gateways and EIPs
+	// made on dc-api's own subnet stay there. Say so, since that subnet keeps
+	// handing out addresses on its VLAN alongside the adopted one.
+	if name != defaultExternalSubnet {
+		if _, err := c.dynamic.Resource(subnetGVR).Get(ctx, defaultExternalSubnet, metav1.GetOptions{}); err == nil {
+			log.Warn().Str("subnet", defaultExternalSubnet).Str("adopted", name).
+				Msg("kubeovn: dc-api's own external subnet still exists; NAT gateways created on it keep using it")
+		}
+	}
+	return nil
+}
+
+// nadFromProvider parses a kube-ovn Subnet provider into the NAD it names,
+// the same way kube-ovn does: "<name>.<namespace>.ovn" or "<name>.<namespace>".
+func nadFromProvider(provider string) (name, namespace string, ok bool) {
+	fields := strings.Split(provider, ".")
+	switch {
+	case len(fields) == 3 && fields[2] == "ovn":
+		return fields[0], fields[1], true
+	case len(fields) == 2:
+		return fields[0], fields[1], true
+	}
+	return "", "", false
 }
 
 // ensureExternalSubnet creates (or verifies existence of) the cluster-scoped

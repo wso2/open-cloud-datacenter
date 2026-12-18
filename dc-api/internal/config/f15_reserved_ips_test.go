@@ -67,6 +67,7 @@ func TestValidateReservedEntry(t *testing.T) {
 // takes 172.22.101.64-.125 while the other team's subnetexternal keeps .2-.63.
 func TestValidateF15_LkDevSharedVlan(t *testing.T) {
 	c := &Config{
+		VPCExternalBridge:  "ext-br",
 		VPCExternalCIDR:    "172.22.101.0/25",
 		VPCExternalGateway: "172.22.101.126",
 		VPCExternalReservedIPs: strings.Join([]string{

@@ -185,7 +185,9 @@ for VM provisioning.
 **Required when `DCAPI_NETWORK_PROVIDER=kubeovn` (the default).** At startup
 dc-api creates the `ovn-vpc-external-network` `Subnet` and
 `NetworkAttachmentDefinition` on Harvester, plus a `ProviderNetwork` and `Vlan`
-unless you adopt existing ones. dc-api validates these values at startup and
+unless you adopt existing ones. If the cluster already has an external Subnet
+that should be the external IP pool, adopt it instead (see below): dc-api then
+creates nothing and needs none of the bridge, CIDR or gateway values. dc-api validates these values at startup and
 exits on missing or invalid ones. The objects are create-only: dc-api doesn't
 update them once they exist, so changing a value later means deleting them
 first.
@@ -207,6 +209,24 @@ DCAPI_VPC_EXTERNAL_VLAN_NAME=""
 # Empty = derived from the bridge ("<name>-br" gives "<name>", else "mgmt").
 DCAPI_VPC_EXTERNAL_CLUSTER_NETWORK=""
 ```
+
+To adopt an existing external Subnet instead, set only this (plus, optionally,
+the ProviderNetwork and Vlan names above, which are then cross-checked). The
+Subnet must sit on a Vlan, and its `spec.provider` must name an existing NAD
+(`<nad>.<namespace>.ovn`). Its `excludeIps` decide which addresses are never
+handed out; dc-api doesn't write them, so `DCAPI_VPC_EXTERNAL_RESERVED_IPS`
+must stay empty. Add the NAD to `DCAPI_INFRA_RESERVED_NADS` so tenant VMs
+can't attach to it directly.
+
+```bash
+DCAPI_VPC_EXTERNAL_SUBNET="public-pool"
+DCAPI_INFRA_RESERVED_NADS="dc-api/dc-api-mgmt,kube-system/public-pool"
+```
+
+`DCAPI_RESERVED_CIDRS` lists the ranges tenant VNets must not overlap (host
+pod and service networks, management networks, the external pool), as
+`<cidr>[:<label>]` entries. When set, it replaces the local region's list at
+every startup; empty keeps the built-in list.
 
 The bridge is used only when dc-api creates its own ProviderNetwork. Don't
 let it create a second ProviderNetwork on a NIC that an existing one already
@@ -276,6 +296,9 @@ kubectl get crd subnets.kubeovn.io vpcs.kubeovn.io providernetworks.kubeovn.io
 # If you adopt: the ProviderNetwork and Vlan you named exist and are healthy
 kubectl get providernetworks.kubeovn.io <provider-network>   # READY true
 kubectl get vlans.kubeovn.io <vlan>
+
+# If you adopt a Subnet: it exists, sits on a Vlan, and its NAD exists.
+kubectl get subnets.kubeovn.io <subnet> -o jsonpath='{.spec.vlan} {.spec.provider}{"\n"}'
 
 # If dc-api creates its own: the bridge name you put in
 # DCAPI_VPC_EXTERNAL_BRIDGE actually exists on at least one Harvester node.
@@ -463,7 +486,7 @@ cd cloud-ui && pnpm gen:api
 
 | Symptom                                                                          | Likely cause                                                                  | Fix                                                                                                                                                  |
 |----------------------------------------------------------------------------------|-------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `failed to load configuration — DCAPI_VPC_EXTERNAL_BRIDGE missing`               | Missing external network vars and `NETWORK_PROVIDER` defaults to `kubeovn`.   | Fill in the required `DCAPI_VPC_EXTERNAL_*` vars. `kubeovn` is the only supported network provider.                                                  |
+| `VPC external network config is invalid — DCAPI_VPC_EXTERNAL_CIDR "" is not a valid CIDR` (or `DCAPI_VPC_EXTERNAL_BRIDGE is required ...`) | Missing external network vars and `NETWORK_PROVIDER` defaults to `kubeovn`.   | Fill in the `DCAPI_VPC_EXTERNAL_*` vars, or set `DCAPI_VPC_EXTERNAL_SUBNET` to adopt an existing external Subnet. `kubeovn` is the only supported network provider. |
 | `VPC external network config is invalid — DCAPI_VPC_EXTERNAL_GATEWAY is not inside CIDR` | Gateway IP outside the CIDR (typo in either var).                             | Re-check `ip route show default` on a Harvester node.                                                                                                |
 | `failed to bootstrap external network resources` (`ProviderNetwork/Vlan/Subnet/NAD`) | KubeOVN missing on Harvester, the bridge name is wrong, or an adopted ProviderNetwork/Vlan doesn't exist or doesn't match (`... not found — it must already exist when configured for adoption`, `adopted Vlan ... has spec.provider ...`). | Run §4 sanity checks. If the CRDs are absent, enable Harvester's `kubeovn-operator` add-on (or, without the add-on, the standalone `flux/infrastructure/kube-ovn` install). Fix the adopt names. |
 | `failed to initialise OIDC auth middleware` / `oidc: issuer did not match`       | `DCAPI_OIDC_ISSUER` does not exactly match the IdP's published issuer.        | `curl <issuer>/.well-known/openid-configuration` and copy the `issuer` field verbatim. Trailing slashes matter.                                       |

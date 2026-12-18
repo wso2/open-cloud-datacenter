@@ -102,8 +102,10 @@ replaces or extends an earlier entry, it says so.
     to adopt an existing ProviderNetwork and Vlan instead of having dc-api
     create them; dc-api then leaves their specs alone, whoever created them.
     `DCAPI_VPC_EXTERNAL_CLUSTER_NETWORK` sets the Harvester cluster-network
-    label on dc-api's external NAD. dc-api still creates the
-    `ovn-vpc-external-network` Subnet and its NAD. With the adoption
+    label on dc-api's external NAD. dc-api creates the
+    `ovn-vpc-external-network` Subnet and its NAD, unless
+    `DCAPI_VPC_EXTERNAL_SUBNET` names an existing external Subnet to adopt
+    (added 2026-12), in which case it creates neither. With the adoption
     settings empty, dc-api creates its own ProviderNetwork and Vlan, so a
     standalone install keeps working. Never run the add-on and a standalone
     install on one cluster: KubeOVN's CRDs are cluster-scoped and the OVN

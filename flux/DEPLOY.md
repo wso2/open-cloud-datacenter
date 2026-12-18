@@ -291,7 +291,16 @@ installs KubeOVN. dc-api then needs an external network for VPC SNAT:
   let it put a second ProviderNetwork on a NIC that one already claims.
 
 Either way dc-api creates the `ovn-vpc-external-network` Subnet and NAD
-on first boot, and doesn't update them afterwards. The standalone
+on first boot, and doesn't update them afterwards. If the cluster
+already has an external Subnet that serves as the external IP pool (an
+underlay on a Vlan, with its NAD), set `DCAPI_VPC_EXTERNAL_SUBNET` to
+adopt it instead. dc-api then creates nothing, checks the Subnet, Vlan,
+ProviderNetwork and NAD at startup, and names that Subnet on every NAT
+gateway and EIP. Reserve addresses on the Subnet itself.
+
+Set `DCAPI_RESERVED_CIDRS` to the ranges tenant VNets must not overlap
+(host pod and service networks, the external IP pool, management
+networks). dc-api applies it to its region at every startup. The standalone
 `flux/infrastructure/kube-ovn` base is only for Harvester clusters
 without the add-on. Never run both.
 
