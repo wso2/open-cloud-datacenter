@@ -300,7 +300,8 @@ gateway and EIP. Reserve addresses on the Subnet itself.
 
 Set `DCAPI_RESERVED_CIDRS` to the ranges tenant VNets must not overlap
 (host pod and service networks, the external IP pool, management
-networks). dc-api applies it to its region at every startup. The standalone
+networks). dc-api applies it to its region at every startup. Left empty, a
+region the schema seeds gets the built-in list. The standalone
 `flux/infrastructure/kube-ovn` base is only for Harvester clusters
 without the add-on. Never run both.
 

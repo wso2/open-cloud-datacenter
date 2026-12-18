@@ -481,20 +481,6 @@ func (r *Repository) GetRegionReservedCIDRs(ctx context.Context, region string) 
 	return cidrs, nil
 }
 
-// SetRegionReservedCIDRs replaces a region's reserved_cidrs with the given
-// "<cidr>[:<label>]" entries, creating the region row if it does not exist.
-// dc-api calls it at startup with DCAPI_RESERVED_CIDRS, after the schema seed
-// has run, so the configured list is the one in force.
-func (r *Repository) SetRegionReservedCIDRs(ctx context.Context, region string, cidrs []string) error {
-	const q = `
-		INSERT INTO regions (name, reserved_cidrs) VALUES ($1, $2)
-		ON CONFLICT (name) DO UPDATE SET reserved_cidrs = EXCLUDED.reserved_cidrs`
-	if _, err := r.pool.Exec(ctx, q, region, cidrs); err != nil {
-		return fmt.Errorf("db set region %s reserved cidrs: %w", region, err)
-	}
-	return nil
-}
-
 // ─────────────────────────── Subnet ──────────────────────────────────────────
 
 // CreateSubnet inserts a new Subnet row in PENDING status.

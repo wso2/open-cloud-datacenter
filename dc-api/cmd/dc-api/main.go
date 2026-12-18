@@ -98,8 +98,22 @@ func main() {
 	// ── Database migration ────────────────────────────────────────────────────
 	// Applies schema.sql if the tables don't exist yet. Safe to run on every
 	// startup — it checks first and skips if already applied.
-	if err := db.Migrate(ctx, pool); err != nil {
+	//
+	// Tenant address ranges that must not overlap the cluster's own replace the
+	// schema seed's in the same transaction, so no request sees the seed's.
+	reservedCIDRs, err := cfg.ParseReservedCIDRs()
+	if err != nil {
+		log.Fatal().Err(err).Msg("invalid DCAPI_RESERVED_CIDRS")
+	}
+	if err := db.MigrateWith(ctx, pool, db.MigrateOptions{
+		Region:        cfg.LocalRegion,
+		ReservedCIDRs: reservedCIDRs,
+	}); err != nil {
 		log.Fatal().Err(err).Msg("database migration failed")
+	}
+	if len(reservedCIDRs) > 0 {
+		log.Info().Str("region", cfg.LocalRegion).Strs("reserved_cidrs", reservedCIDRs).
+			Msg("reserved tenant CIDRs applied from configuration")
 	}
 
 	repo := db.NewRepository(pool)
@@ -111,20 +125,6 @@ func main() {
 	// on root resources; VPC children inherit their parent VNet's zone. Recorded
 	// + validated only — routing still keys off DCAPI_LOCAL_ZONE (unchanged).
 	repo.SetLocalZone(cfg.LocalZone)
-
-	// Tenant address ranges that must not overlap the cluster's own. Applied
-	// after Migrate so the configured list replaces the schema seed's.
-	reservedCIDRs, err := cfg.ParseReservedCIDRs()
-	if err != nil {
-		log.Fatal().Err(err).Msg("invalid DCAPI_RESERVED_CIDRS")
-	}
-	if len(reservedCIDRs) > 0 {
-		if err := repo.SetRegionReservedCIDRs(ctx, cfg.LocalRegion, reservedCIDRs); err != nil {
-			log.Fatal().Err(err).Msg("failed to apply DCAPI_RESERVED_CIDRS")
-		}
-		log.Info().Str("region", cfg.LocalRegion).Strs("reserved_cidrs", reservedCIDRs).
-			Msg("reserved tenant CIDRs applied from configuration")
-	}
 
 	// ── Agent registry (must exist BEFORE providers) ──────────────────────────
 	// The Registry holds the live per-zone dc-agent Sessions. M-C gives it a

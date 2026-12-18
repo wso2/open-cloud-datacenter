@@ -149,7 +149,8 @@ type Config struct {
 	// "<cidr>[:<label>]" entries; the label is shown in the rejection message.
 	// When set, it replaces the region's reserved_cidrs at every startup, so
 	// adding a range is a configuration change and a restart. Empty (the
-	// default) leaves the region's stored list, seeded by schema.sql, as is.
+	// default) leaves the list to schema.sql's seed: a region it seeds gets the
+	// built-in list back at every startup, any other keeps its own.
 	ReservedCIDRs []string `envconfig:"RESERVED_CIDRS" default:""`
 
 	// ── Provider selection ────────────────────────────────────────────────────

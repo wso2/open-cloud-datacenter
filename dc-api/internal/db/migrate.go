@@ -35,10 +35,29 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
+// MigrateOptions is configuration Migrate applies in the same transaction as
+// schema.sql, so no reader sees the seed values it replaces.
+type MigrateOptions struct {
+	// ReservedCIDRs, when non-empty, replaces Region's reserved_cidrs, creating
+	// the row if the seed has none. Empty leaves the list to the seed: a seeded
+	// region gets the built-in list back, any other keeps the one it has.
+	Region        string
+	ReservedCIDRs []string
+}
+
 // Migrate runs schema.sql against the target database, then performs the
 // Phase 6a tenant_uuid backfill.
 // It is safe to call on every boot regardless of database state.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
+	return MigrateWith(ctx, pool, MigrateOptions{})
+}
+
+// MigrateWith is Migrate with configuration applied alongside the schema.
+func MigrateWith(ctx context.Context, pool *pgxpool.Pool, opts MigrateOptions) error {
+	if len(opts.ReservedCIDRs) > 0 && opts.Region == "" {
+		return fmt.Errorf("reserved CIDRs given without a region")
+	}
+
 	// Enum extension must run as its own statement: Postgres rejects
 	// ALTER TYPE … ADD VALUE inside the multi-statement script's implicit
 	// transaction. IF NOT EXISTS keeps it idempotent across boots; running
@@ -53,8 +72,8 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 
 	log.Info().Msg("applying database schema (idempotent)…")
-	if _, err := pool.Exec(ctx, schemaSQL); err != nil {
-		return fmt.Errorf("apply schema.sql: %w", err)
+	if err := applySchema(ctx, pool, opts); err != nil {
+		return err
 	}
 	log.Info().Msg("database schema applied")
 
@@ -160,6 +179,35 @@ func backfillTenantUUIDs(ctx context.Context, pool *pgxpool.Pool) error {
 
 	if totalUpdated == 0 && orphans.RowsAffected() == 0 {
 		log.Debug().Msg("phase 6a: nothing to backfill")
+	}
+	return nil
+}
+
+const setRegionReservedCIDRsSQL = `
+INSERT INTO regions (name, reserved_cidrs) VALUES ($1, $2)
+ON CONFLICT (name) DO UPDATE SET reserved_cidrs = EXCLUDED.reserved_cidrs`
+
+// applySchema runs schema.sql and the configured overrides of its seeds in
+// one transaction.
+func applySchema(ctx context.Context, pool *pgxpool.Pool, opts MigrateOptions) error {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("apply schema.sql: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// No arguments, so pgx sends the script as one simple-protocol query,
+	// which is what lets it hold many statements.
+	if _, err := tx.Exec(ctx, schemaSQL); err != nil {
+		return fmt.Errorf("apply schema.sql: %w", err)
+	}
+	if len(opts.ReservedCIDRs) > 0 {
+		if _, err := tx.Exec(ctx, setRegionReservedCIDRsSQL, opts.Region, opts.ReservedCIDRs); err != nil {
+			return fmt.Errorf("set region %s reserved cidrs: %w", opts.Region, err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("apply schema.sql: commit: %w", err)
 	}
 	return nil
 }
