@@ -29,11 +29,18 @@ data:
   DCAPI_BFF_POST_LOGOUT_REDIRECT: ""
   DCAPI_BFF_COOKIE_DOMAIN: ""
   DCAPI_BFF_COOKIE_SECURE: "true"
+  # External network for VPC NAT gateways: either name an existing underlay
+  # Subnet to adopt (DCAPI_VPC_EXTERNAL_SUBNET), or set the bridge, CIDR and
+  # gateway for dc-api to create its own.
+  DCAPI_VPC_EXTERNAL_SUBNET: ""
   DCAPI_VPC_EXTERNAL_BRIDGE: ""
   DCAPI_VPC_EXTERNAL_CIDR: ""
   DCAPI_VPC_EXTERNAL_GATEWAY: ""
   DCAPI_VPC_EXTERNAL_RESERVED_IPS: ""
   DCAPI_VPC_EXTERNAL_VLAN_ID: "0"
+  # Ranges tenant VNets must not overlap, as "<cidr>[:<label>]" entries.
+  # Empty keeps the region's stored list.
+  DCAPI_RESERVED_CIDRS: ""
   # IdP directory (SCIM2) — optional. Left empty (with the
   # DCAPI_IDP_CLIENT_ID/SECRET secret keys absent) the directory feature
   # stays dark and invites require a raw OIDC sub.

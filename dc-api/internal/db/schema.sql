@@ -178,6 +178,8 @@ CREATE TABLE IF NOT EXISTS regions (
 -- boot so the seeded list always reflects the actual cluster claims. Tenants
 -- that pick an overlapping address space get a 400 instead of silently owning
 -- IPs that collide with infrastructure pods. (Absorbs former F45 logic.)
+-- DCAPI_RESERVED_CIDRS, when set, replaces the local region's list right after
+-- this runs; these values are only the fallback when it is empty.
 INSERT INTO regions (name, description, reserved_cidrs)
 VALUES (
     'lk',

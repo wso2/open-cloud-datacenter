@@ -142,6 +142,16 @@ type Config struct {
 	// additional bridges.
 	InfraReservedNADs []string `envconfig:"INFRA_RESERVED_NADS" default:"dc-api/dc-api-mgmt"`
 
+	// ReservedCIDRs lists the address ranges tenant VNets and subnets must not
+	// overlap in this control plane's region (DCAPI_LOCAL_REGION): ranges the
+	// cluster already uses, such as the host pod and service networks, the
+	// external IP pool and the management networks. Comma-separated
+	// "<cidr>[:<label>]" entries; the label is shown in the rejection message.
+	// When set, it replaces the region's reserved_cidrs at every startup, so
+	// adding a range is a configuration change and a restart. Empty (the
+	// default) leaves the region's stored list, seeded by schema.sql, as is.
+	ReservedCIDRs []string `envconfig:"RESERVED_CIDRS" default:""`
+
 	// ── Provider selection ────────────────────────────────────────────────────
 	VMProvider      string `envconfig:"VM_PROVIDER"      default:"harvester"`
 	ClusterProvider string `envconfig:"CLUSTER_PROVIDER" default:"rancher"`
@@ -157,9 +167,11 @@ type Config struct {
 	KubeOVNNamespace string `envconfig:"KUBEOVN_NAMESPACE" default:"kube-ovn"`
 
 	// ── F15 VPC external network / SNAT pool ─────────────────────────────────
-	// These six variables define the external (physical) network that VpcNatGateway
+	// These variables define the external (physical) network that VpcNatGateway
 	// pods use to SNAT outbound traffic from tenant VPCs to the internet.
-	// All six are required when the network provider is "kubeovn".
+	// When the network provider is "kubeovn", either DCAPI_VPC_EXTERNAL_SUBNET
+	// adopts an existing external Subnet (see below), or dc-api creates its own
+	// from the bridge, CIDR and gateway set here, which ValidateF15 then requires.
 	//
 	// VPCExternalBridge: the Linux bridge on Harvester hosts that is connected to
 	//   the upstream router (matches the Harvester host NIC / bond name, e.g. "mgmt-br").
@@ -170,9 +182,9 @@ type Config struct {
 	//   Optional — empty means KubeOVN can allocate any IP in the CIDR except .0,
 	//   the gateway, and the broadcast.
 	// VPCExternalVLANID: VLAN tag for the external network (0 = untagged).
-	VPCExternalBridge      string `envconfig:"VPC_EXTERNAL_BRIDGE"        required:"true"`
-	VPCExternalCIDR        string `envconfig:"VPC_EXTERNAL_CIDR"          required:"true"`
-	VPCExternalGateway     string `envconfig:"VPC_EXTERNAL_GATEWAY"       required:"true"`
+	VPCExternalBridge      string `envconfig:"VPC_EXTERNAL_BRIDGE"        default:""`
+	VPCExternalCIDR        string `envconfig:"VPC_EXTERNAL_CIDR"          default:""`
+	VPCExternalGateway     string `envconfig:"VPC_EXTERNAL_GATEWAY"       default:""`
 	VPCExternalReservedIPs string `envconfig:"VPC_EXTERNAL_RESERVED_IPS"  default:""`
 	VPCExternalVLANID      int    `envconfig:"VPC_EXTERNAL_VLAN_ID"       default:"0"`
 
@@ -198,6 +210,17 @@ type Config struct {
 	VPCExternalProviderNetwork string `envconfig:"VPC_EXTERNAL_PROVIDER_NETWORK" default:""`
 	VPCExternalVlanName        string `envconfig:"VPC_EXTERNAL_VLAN_NAME"        default:""`
 	VPCExternalClusterNetwork  string `envconfig:"VPC_EXTERNAL_CLUSTER_NETWORK"  default:""`
+
+	// VPCExternalSubnet adopts an existing external Subnet: an underlay on a
+	// Vlan, with its NAD, that the operator manages as the external IP pool.
+	// dc-api then creates no ProviderNetwork, Vlan, NAD or Subnet, verifies the
+	// existing ones at startup, and names this Subnet on every NAT gateway and
+	// EIP. The Subnet's own CIDR, gateway and excludeIps govern the pool, so
+	// BRIDGE, CIDR, GATEWAY, VLAN_ID and CLUSTER_NETWORK are unused, and
+	// RESERVED_IPS is refused (it could not take effect). PROVIDER_NETWORK and
+	// VLAN_NAME, if set, must match what the Subnet uses. Empty (the default)
+	// keeps the create-our-own behaviour.
+	VPCExternalSubnet string `envconfig:"VPC_EXTERNAL_SUBNET" default:""`
 
 	// ── F20 Per-VPC CoreDNS ───────────────────────────────────────────────────
 	// VPCDNSForwarders: comma-separated upstream DNS servers used in the
@@ -443,9 +466,23 @@ func (c *Config) ParseDNSForwarders() []string {
 // Call this after Load(), before starting the server, when NetworkProvider == "kubeovn".
 //
 // KubeOVN's IPAM owns the external subnet — we don't allocate IPs ourselves.
-// We just need a valid CIDR, a gateway inside it, and (optionally) a list of
-// IPs to keep KubeOVN's IPAM away from (host nodes, ingress LB, etc.).
+// With DCAPI_VPC_EXTERNAL_SUBNET set, the adopted Subnet carries all of this
+// and only a conflicting reserved-IP list is rejected. Otherwise we need a
+// valid CIDR, a gateway inside it, (optionally) a list of IPs to keep KubeOVN's
+// IPAM away from (host nodes, ingress LB, etc.), and a bridge unless the
+// ProviderNetwork is adopted.
 func (c *Config) ValidateF15() error {
+	if c.VPCExternalSubnet != "" {
+		// The adopted Subnet's excludeIps are the operator's; dc-api never writes
+		// them, so a reserved list here would protect nothing while looking as
+		// if it did.
+		if len(c.ParseReservedIPs()) > 0 {
+			return fmt.Errorf("DCAPI_VPC_EXTERNAL_RESERVED_IPS cannot be used with DCAPI_VPC_EXTERNAL_SUBNET %q: dc-api does not manage that Subnet's excludeIps — reserve the addresses on the Subnet itself",
+				c.VPCExternalSubnet)
+		}
+		return nil
+	}
+
 	_, extNet, err := net.ParseCIDR(c.VPCExternalCIDR)
 	if err != nil {
 		return fmt.Errorf("DCAPI_VPC_EXTERNAL_CIDR %q is not a valid CIDR: %w", c.VPCExternalCIDR, err)
@@ -464,6 +501,12 @@ func (c *Config) ValidateF15() error {
 		if err := validateReservedEntry(entry, extNet); err != nil {
 			return err
 		}
+	}
+
+	// dc-api names and creates the ProviderNetwork from the bridge unless an
+	// existing one is adopted.
+	if c.VPCExternalProviderNetwork == "" && strings.TrimSpace(c.VPCExternalBridge) == "" {
+		return fmt.Errorf("DCAPI_VPC_EXTERNAL_BRIDGE is required unless DCAPI_VPC_EXTERNAL_SUBNET or DCAPI_VPC_EXTERNAL_PROVIDER_NETWORK is set")
 	}
 
 	return nil
@@ -520,6 +563,31 @@ func validateReservedEntry(entry string, extNet *net.IPNet) error {
 		return fmt.Errorf("DCAPI_VPC_EXTERNAL_RESERVED_IPS range %s is reversed (low bound is above high bound)", entry)
 	}
 	return nil
+}
+
+// ParseReservedCIDRs returns the DCAPI_RESERVED_CIDRS entries trimmed and
+// validated, in the "<cidr>[:<label>]" form the regions table stores. Each
+// CIDR is written in its network form ("10.42.1.0/16" becomes "10.42.0.0/16")
+// so the stored list reads the way the rejection message quotes it.
+func (c *Config) ParseReservedCIDRs() ([]string, error) {
+	out := make([]string, 0, len(c.ReservedCIDRs))
+	for _, e := range c.ReservedCIDRs {
+		e = strings.TrimSpace(e)
+		if e == "" {
+			continue
+		}
+		cidr, label, hasLabel := strings.Cut(e, ":")
+		_, n, err := net.ParseCIDR(strings.TrimSpace(cidr))
+		if err != nil {
+			return nil, fmt.Errorf("DCAPI_RESERVED_CIDRS entry %q is not <cidr>[:<label>]: %w", e, err)
+		}
+		entry := n.String()
+		if label = strings.TrimSpace(label); hasLabel && label != "" {
+			entry += ":" + label
+		}
+		out = append(out, entry)
+	}
+	return out, nil
 }
 
 // ParseReservedIPs splits VPCExternalReservedIPs on commas and trims whitespace.

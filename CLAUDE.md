@@ -235,8 +235,9 @@ publishes them. See [`flux/DEPLOY.md`](flux/DEPLOY.md) and
   adopt an existing ProviderNetwork and Vlan (whoever created them) instead of
   having dc-api create them; with those empty it creates its own.
   `DCAPI_VPC_EXTERNAL_CLUSTER_NETWORK` sets the external NAD's Harvester
-  ClusterNetwork label. dc-api always creates the `ovn-vpc-external-network`
-  Subnet and NAD.
+  ClusterNetwork label. dc-api creates the `ovn-vpc-external-network`
+  Subnet and NAD unless `DCAPI_VPC_EXTERNAL_SUBNET` names an existing
+  external Subnet to adopt.
   [`flux/infrastructure/kube-ovn`](flux/infrastructure/kube-ovn) is a
   standalone upstream install, only for clusters without the add-on. Never run
   both on one cluster.

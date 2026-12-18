@@ -111,6 +111,7 @@ The reference deployment runs Harvester's bundled `kubeovn-operator` add-on (Kub
 - Leave them empty and dc-api creates its own ProviderNetwork (named after `DCAPI_VPC_EXTERNAL_BRIDGE`) and Vlan.
 - `DCAPI_VPC_EXTERNAL_CLUSTER_NETWORK` sets the Harvester cluster-network label on dc-api's external NAD; empty derives it from the bridge name.
 - In both cases dc-api creates the cluster-scoped `ovn-vpc-external-network` Subnet and its NAD (in `kube-system`), which the per-VPC NAT gateways use (§10.1).
+- Set `DCAPI_VPC_EXTERNAL_SUBNET` to adopt an existing external Subnet (an underlay on a Vlan, with its NAD) as the external IP pool instead. dc-api then creates none of the above, checks that the Subnet, its Vlan, ProviderNetwork and NAD exist and agree, and names the Subnet on every NAT gateway (`spec.externalSubnets`) and EIP (`spec.externalSubnet`).
 
 Never run the add-on and a standalone KubeOVN install on one cluster: KubeOVN's CRDs are cluster-scoped and its OVN database is a singleton, so two installs fight. See `decisions.md` #12.
 
@@ -458,7 +459,7 @@ Every VPC created by DC-API gets automatic outbound internet access via SNAT —
 
 **When.** The NAT chain is created when the first subnet of a VPC is created, and removed when its last subnet, or the VNet, is deleted. If the NAT objects cannot be removed, the delete stops so the user can retry, rather than leave an external IP held.
 
-**External IPs.** dc-api does not pick the EIP: KubeOVN's IPAM allocates it from the `ovn-vpc-external-network` subnet (`DCAPI_VPC_EXTERNAL_CIDR`, gateway `DCAPI_VPC_EXTERNAL_GATEWAY`). That subnet's `excludeIps` holds the gateway and every entry in `DCAPI_VPC_EXTERNAL_RESERVED_IPS` (host nodes, VIPs, load balancers), so KubeOVN never hands those out. The assigned EIP is stored on the VNet row for display.
+**External IPs.** dc-api does not pick the EIP: KubeOVN's IPAM allocates it from the external subnet named on the gateway and the EIP. By default that is dc-api's own `ovn-vpc-external-network` subnet (`DCAPI_VPC_EXTERNAL_CIDR`, gateway `DCAPI_VPC_EXTERNAL_GATEWAY`), whose `excludeIps` hold the gateway and every entry in `DCAPI_VPC_EXTERNAL_RESERVED_IPS` (host nodes, VIPs, load balancers), so KubeOVN never hands those out. With `DCAPI_VPC_EXTERNAL_SUBNET` set it is that adopted subnet, whose `excludeIps` are the operator's. A gateway keeps the external subnet it was created with: switching the setting moves no existing VPC, and an EIP added to an existing gateway comes from the gateway's subnet. The assigned EIP is stored on the VNet row for display.
 
 **Cluster CNI compatibility.** SNAT operates at the VPC logical-router boundary, not inside VMs. Traffic from any cluster CNI (Cilium, Calico, Flannel) is VXLAN-encapsulated by the time it reaches the SNAT rule — the cluster CNI is completely opaque to the SNAT layer.
 
