@@ -59,7 +59,8 @@ func TestMigrateWith_ReservedCIDRs(t *testing.T) {
 	}
 
 	want := []string{"10.42.0.0/16:host-pod-network", "198.51.100.0/25:external-ip-pool"}
-	for _, region := range []string{"lk", "new-region"} {
+	// lk last, so the empty-list run below starts from lk's custom list.
+	for _, region := range []string{"new-region", "lk"} {
 		if err := MigrateWith(ctx, pool, MigrateOptions{Region: region, ReservedCIDRs: want}); err != nil {
 			t.Fatalf("migrate with %s list: %v", region, err)
 		}
