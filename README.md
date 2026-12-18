@@ -332,7 +332,7 @@ invalid.
 | `DCAPI_BASTION_MGMT_NAD`              |          | `iaas/vm-network-001`    | NAD for the bastion's operator-reachable NIC.                           |
 | `DCAPI_BASTION_IMAGE`                 |          | `rancher-infra/ubuntu-22-04` | VM image used for bastions.                                         |
 | `DCAPI_INFRA_RESERVED_NADS`           |          | `dc-api/dc-api-mgmt`     | NADs tenant VMs MUST NOT attach to.                                     |
-| `DCAPI_RESERVED_CIDRS`                |          |                          | `<cidr>[:<label>]` ranges tenant VNets must not overlap in the local region; replaces the stored list at startup. Empty keeps it. |
+| `DCAPI_RESERVED_CIDRS`                |          |                          | `<cidr>[:<label>]` ranges tenant VNets must not overlap in the local region; replaces the stored list at startup. Empty: a region the schema seeds (`lk`) gets the built-in list back; any other keeps its own. |
 | **M3 Key Vault**                      |          |                          |                                                                         |
 | `DCAPI_KV_BACKEND_ADDR`               |          | `openbao.dc-api-vault.svc.cluster.local` | OpenBao Service backing Key Vault endpoints.            |
 | `DCAPI_KV_BACKEND_PORT`               |          | `8200`                   | OpenBao port.                                                           |

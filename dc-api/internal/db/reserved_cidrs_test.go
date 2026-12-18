@@ -11,9 +11,11 @@ import (
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 )
 
-// TestSetRegionReservedCIDRs: the configured list replaces the schema seed for
-// an existing region and creates the row for a region the seed doesn't know.
-func TestSetRegionReservedCIDRs(t *testing.T) {
+// TestMigrateWith_ReservedCIDRs: a configured list replaces the seed for a
+// seeded region and creates the row for a region the seed doesn't know. With
+// no list, the seeded region gets the built-in list back and the other keeps
+// its own.
+func TestMigrateWith_ReservedCIDRs(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 
@@ -38,22 +40,45 @@ func TestSetRegionReservedCIDRs(t *testing.T) {
 		t.Fatalf("connect: %v", err)
 	}
 	t.Cleanup(pool.Close)
-	if err := Migrate(ctx, pool); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
 	repo := NewRepository(pool)
-
-	for _, region := range []string{"lk", "new-region"} {
-		want := []string{"10.42.0.0/16:host-pod-network", "198.51.100.0/25:external-ip-pool"}
-		if err := repo.SetRegionReservedCIDRs(ctx, region, want); err != nil {
-			t.Fatalf("set %s: %v", region, err)
-		}
+	get := func(region string) []string {
+		t.Helper()
 		got, err := repo.GetRegionReservedCIDRs(ctx, region)
 		if err != nil {
 			t.Fatalf("get %s: %v", region, err)
 		}
-		if !reflect.DeepEqual(got, want) {
+		return got
+	}
+
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	seeded := get("lk")
+	if len(seeded) == 0 {
+		t.Fatal("schema seed must give lk a reserved list")
+	}
+
+	want := []string{"10.42.0.0/16:host-pod-network", "198.51.100.0/25:external-ip-pool"}
+	for _, region := range []string{"lk", "new-region"} {
+		if err := MigrateWith(ctx, pool, MigrateOptions{Region: region, ReservedCIDRs: want}); err != nil {
+			t.Fatalf("migrate with %s list: %v", region, err)
+		}
+		if got := get(region); !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s reserved_cidrs = %v, want %v", region, got, want)
 		}
+	}
+
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatalf("migrate without a list: %v", err)
+	}
+	if got := get("lk"); !reflect.DeepEqual(got, seeded) {
+		t.Fatalf("lk without a list = %v, want the seed %v", got, seeded)
+	}
+	if got := get("new-region"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("new-region without a list = %v, want its own %v", got, want)
+	}
+
+	if err := MigrateWith(ctx, pool, MigrateOptions{ReservedCIDRs: want}); err == nil {
+		t.Fatal("a list without a region must be refused")
 	}
 }

@@ -226,7 +226,8 @@ DCAPI_INFRA_RESERVED_NADS="dc-api/dc-api-mgmt,kube-system/public-pool"
 `DCAPI_RESERVED_CIDRS` lists the ranges tenant VNets must not overlap (host
 pod and service networks, management networks, the external pool), as
 `<cidr>[:<label>]` entries. When set, it replaces the local region's list at
-every startup; empty keeps the built-in list.
+every startup. Empty leaves it to the schema seed: a region the seed knows
+(`lk`) gets the built-in list back, any other keeps the one it has.
 
 The bridge is used only when dc-api creates its own ProviderNetwork. Don't
 let it create a second ProviderNetwork on a NIC that an existing one already
