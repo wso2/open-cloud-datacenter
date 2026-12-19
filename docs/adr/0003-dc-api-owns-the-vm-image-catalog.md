@@ -35,15 +35,22 @@ download URL.
   Every two minutes, when a zone's agent connects and after each admin
   change, it compares each zone's `dc-images` namespace with the catalog:
   it downloads missing images, corrects display names, retries a failed
-  download after 30 minutes, and deletes images that left the catalog once
-  no disk uses them. It only deletes images it created (label
-  `dc-api/managed`).
+  download after 30 minutes, replaces a copy whose source URL is no longer
+  the catalog's, and deletes images that left the catalog once no disk uses
+  them.
+- **Each catalog touches only its own images.** The database holds a
+  catalog ID, and the sync labels the images it creates with it
+  (`dc-api/image-catalog`). It changes and deletes only images with its own
+  ID. Two deployments with separate databases can share a Harvester
+  cluster, as a local dc-api does with a shared dev one, without fighting
+  over images; an image of the same name and URL serves both.
 - **A new database starts with Ubuntu 24.04, Ubuntu 22.04 and Debian 12**,
   once (`DCAPI_IMAGE_CATALOG_SEED`, on by default). Images an admin deletes
   stay deleted.
 - **Creates accept only a ready catalog image.** VM and cluster creates
-  return 400 for an image outside the catalog and 409 for one not yet ready
-  in their zone. Image settings for bastions and database VMs default to
+  return 400 for an image outside the catalog, and 409 while their zone has
+  no ready copy from the catalog's URL. A zone copy from another URL never
+  counts, so nothing boots content the catalog no longer names. Image settings for bastions and database VMs default to
   `dc-images/ubuntu-22-04`.
 
 dc-agent stays a plain executor: it carries dc-api's reads and writes to
@@ -60,7 +67,9 @@ its zone and has no image logic of its own.
   reach.
 - Tenants who need another image ask the platform team.
 - Removing an image from the catalog takes effect at once for new VMs, but
-  its copies stay in each zone while disks still use them.
+  its copies stay in each zone while disks still use them. Re-adding the
+  name with a new URL leaves the image unavailable in a zone until no disk
+  uses the old copy there, because Harvester keeps one image per name.
 - dc-agent's ServiceAccount can now create, patch and delete
   VirtualMachineImages. dc-api only touches `dc-images`, but the generated
   ClusterRole is not limited to that namespace.
