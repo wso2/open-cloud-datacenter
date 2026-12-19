@@ -7,7 +7,7 @@ What each file under `docs/` is for. "Current reference" docs describe the syste
 - The repository [`README.md`](../README.md) and [`CLAUDE.md`](../CLAUDE.md) for layout and working conventions.
 - [`dc-api-architecture.md`](dc-api-architecture.md) for how the components, flows and deployment fit together.
 - [`local-dev.md`](local-dev.md) to get dc-api and dcctl running against a dev cluster.
-- [`decisions.md`](decisions.md) for what is settled, and which later decisions replaced earlier ones.
+- [`decisions.md`](decisions.md) for what is settled, and which later decisions replaced earlier ones, then [`adr/`](adr/README.md) for decisions made since 2026-12-19.
 - [`rbac-v2.md`](rbac-v2.md) and [`multi-region.md`](multi-region.md) for authorization, and for regions, zones and dc-agent.
 - [`../flux/DEPLOY.md`](../flux/DEPLOY.md) for how a deployment is assembled.
 
@@ -16,7 +16,8 @@ What each file under `docs/` is for. "Current reference" docs describe the syste
 | File | What it's for |
 |---|---|
 | [`dc-api-architecture.md`](dc-api-architecture.md) | Technical overview of dc-api: components, code layout, data model, key flows, deployment, API surface, operations. |
-| [`decisions.md`](decisions.md) | Settled decisions and the reason for each; dated later entries say what they supersede or extend. |
+| [`decisions.md`](decisions.md) | Settled decisions and the reason for each; dated later entries say what they supersede or extend. New decisions go in `adr/`. |
+| [`adr/`](adr/README.md) | Architecture decision records: one file per decision since 2026-12-19, with its context, alternatives and consequences. The README has the template and the index. |
 | [`multi-region.md`](multi-region.md) | Design of the region/zone model and the outbound dc-agent transport; §13 tracks what is implemented. |
 | [`rbac-v2.md`](rbac-v2.md) | The authorization model dc-api enforces: built-in roles granted at tenant, project or resource scope and inherited downward. Its header still says draft; the built-in roles shipped, custom roles did not. |
 | [`kvi-controller-design.md`](kvi-controller-design.md) | Design of keyvault-operator (`crds/keyvault/`): the `KeyVaultBackend` (per-tenant OpenBao) and `KeyVaultInstance` CRDs. The operator is built; check the code where details differ. |

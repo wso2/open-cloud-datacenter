@@ -394,7 +394,7 @@ touching networking, the DB layer, or CI.
 | For | See |
 |---|---|
 | Index of every doc | [`docs/README.md`](docs/README.md) |
-| Why each design choice was made | [`docs/decisions.md`](docs/decisions.md) |
+| Why each design choice was made | [`docs/adr/`](docs/adr/README.md) (since 2026-12-19; write one for each significant decision) and [`docs/decisions.md`](docs/decisions.md) (earlier) |
 | Project-specific traps already paid for | [`docs/lessons-learned.md`](docs/lessons-learned.md) |
 | Every `DCAPI_*` env var | `dc-api/internal/config/config.go` + the [README reference table](README.md#environment-variables-reference) |
 | Technical architecture deep dive | [`docs/dc-api-architecture.md`](docs/dc-api-architecture.md) |

@@ -4,6 +4,9 @@ Foundational decisions for dc-api. Don't re-debate these without a good reason �
 each one is here because the alternative was tried, considered, or has a known
 failure mode.
 
+> From 2026-12-19, new decisions are recorded as architecture decision records
+> in [`adr/`](adr/README.md). The entries below stay as written.
+
 1. **Async provisioning.** `POST /v1/.../virtual-machines` returns `202 Accepted`
    immediately; the caller polls `GET /{id}` for status. VM creation takes
    2–5 minutes — a synchronous call would time out.
