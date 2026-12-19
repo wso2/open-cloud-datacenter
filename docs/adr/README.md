@@ -62,3 +62,4 @@ Each option we rejected, and why.
 |---|---|---|
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions as ADRs | Accepted |
 | [0002](0002-let-cdi-read-vm-images.md) | Let CDI read the images dc-api clones VM disks from | Accepted |
+| [0003](0003-dc-api-owns-the-vm-image-catalog.md) | dc-api owns the VM image catalog; only platform admins change it | Accepted |
