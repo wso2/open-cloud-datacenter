@@ -118,6 +118,34 @@ admission, and KubeVirt only runs there. The host cluster's Flux
 deploys it from `flux/platform/dc-webhook/base`; Terraform no longer
 does. cert-manager on the host cluster issues its serving cert.
 
+### VM image namespaces
+
+Harvester v1.9.1 and later only let a disk (PVC) be created from a VM image
+when the requester may read that image. dc-api's VM disks are DataVolumes,
+so CDI's ServiceAccount creates them. The dc-webhook base therefore ships a
+`dc-cdi-image-reader` ClusterRole and binds it to `harvester-system/cdi-sa`
+in `default`, where dc-api uploads images. If the cluster keeps VM images in
+other namespaces, bind it in each of them from the Harvester overlay, or VMs
+from those images stay `Provisioning` with their DataVolume `Pending`:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dc-cdi-image-reader
+  namespace: images            # your image catalog namespace
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: dc-cdi-image-reader
+subjects:
+  - kind: ServiceAccount
+    name: cdi-sa
+    namespace: harvester-system
+```
+
+Why a per-namespace grant: [`docs/adr/0002-let-cdi-read-vm-images.md`](../docs/adr/0002-let-cdi-read-vm-images.md).
+
 Terraform keeps two things on the host cluster that Flux must not own:
 
 - **The keyvault CRDs.** They are cluster-scoped and hold live tenant

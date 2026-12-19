@@ -1,0 +1,38 @@
+# Let CDI read the VM images dc-api clones disks from.
+#
+# Harvester v1.9.1+ only lets a PVC be created from a VM image's StorageClass
+# when the requester may `get` that VirtualMachineImage. dc-api creates each
+# VM's root disk as a DataVolume, so CDI's ServiceAccount creates the PVC and,
+# without this, is denied: the VM stays Provisioning. Harmless on older
+# Harvester. Why this approach: docs/adr/0002-let-cdi-read-vm-images.md.
+#
+# It lives in the dc-webhook base because every Harvester that runs dc-api's
+# VMs deploys this base.
+#
+# Bound per namespace, never cluster-wide, so images elsewhere keep Harvester's
+# check. This base binds `default`, where dc-api uploads images. A deployment
+# that keeps images in other namespaces (an image catalog) adds a RoleBinding
+# to this ClusterRole for each one in its overlay; see
+# examples/consumer/flux-harvester/platform-overlay/kustomization.yaml.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: dc-cdi-image-reader
+rules:
+  - apiGroups: ["harvesterhci.io"]
+    resources: ["virtualmachineimages"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dc-cdi-image-reader
+  namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: dc-cdi-image-reader
+subjects:
+  - kind: ServiceAccount
+    name: cdi-sa
+    namespace: harvester-system

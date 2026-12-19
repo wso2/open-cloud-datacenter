@@ -17,6 +17,13 @@ resources:
   # public image. Needs its connect endpoint (patched below) and its token
   # Secret, which Terraform creates before Flux bootstraps.
   - https://github.com/wso2/open-cloud-datacenter//flux/platform/dc-agent/base?ref=controlplane
+  # VM image namespaces (Harvester v1.9.1+). The dc-webhook base lets CDI read
+  # images in `default`, where dc-api uploads them. If this cluster keeps VM
+  # images in other namespaces too (an image catalog), bind the base's
+  # dc-cdi-image-reader ClusterRole to harvester-system/cdi-sa in each one, or
+  # VMs from those images stay Provisioning. Example in OCD's flux/DEPLOY.md,
+  # "VM image namespaces".
+  # - ./cdi-image-catalog.yaml
 
 # ── Host-cluster patches ─────────────────────────────────────────────────────
 # The pull-secret strip that used to live here is gone: the OCD bases no longer

@@ -8,3 +8,4 @@ resources:
   - deployment.yaml
   - webhook.yaml
   - image-automation.yaml
+  - cdi-image-reader.yaml
