@@ -50,7 +50,8 @@ download URL.
 - **Creates accept only a ready catalog image.** VM and cluster creates
   return 400 for an image outside the catalog, and 409 while their zone has
   no ready copy from the catalog's URL. A zone copy from another URL never
-  counts, so nothing boots content the catalog no longer names. Image settings for bastions and database VMs default to
+  counts, so nothing boots content the catalog no longer names. Image
+  settings for bastions and database VMs default to
   `dc-images/ubuntu-22-04`.
 
 dc-agent stays a plain executor: it carries dc-api's reads and writes to
@@ -70,6 +71,13 @@ its zone and has no image logic of its own.
   its copies stay in each zone while disks still use them. Re-adding the
   name with a new URL leaves the image unavailable in a zone until no disk
   uses the old copy there, because Harvester keeps one image per name.
+- An existing deployment moves over when it upgrades. The sync downloads
+  the built-in images into `dc-images`, and dc-api stops using images in
+  any other namespace: new VMs and clusters must name a catalog image.
+  Running VMs and clusters keep their disks. The operator removes bastion
+  and database image settings that name another namespace (dc-api warns
+  about them at start-up), then deletes the old images once no disk uses
+  them. dc-api never deletes images it did not create.
 - dc-agent's ServiceAccount can now create, patch and delete
   VirtualMachineImages. dc-api only touches `dc-images`, but the generated
   ClusterRole is not limited to that namespace.
