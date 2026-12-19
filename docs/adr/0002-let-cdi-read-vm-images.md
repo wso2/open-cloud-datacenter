@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-19
-- Issue: #394 (record), #395 (ship the grant in the bases)
+- Issue: #394 (record), #398 (ship it with the image catalog)
 
 ## Context
 
@@ -38,26 +38,23 @@ the PVCs.
 ## Decision
 
 Grant `cdi-sa` `get` on `virtualmachineimages.harvesterhci.io` in the
-namespaces dc-api clones disks from, and nowhere else:
+`dc-images` namespace only. That namespace holds dc-api's image catalog in
+every zone ([0003](0003-dc-api-owns-the-vm-image-catalog.md)), and dc-api
+clones VM disks from no other namespace.
 
-- `default`, where dc-api uploads images (`CreateImage` in the same file); and
-- each deployment's image catalog namespace.
-
-One ClusterRole holds the rule. It is bound to `cdi-sa` with a RoleBinding per
-namespace, never a ClusterRoleBinding. Until #395 ships it in a Harvester base,
-each deployment adds it to its own Harvester Flux overlay.
+A ClusterRole, `dc-cdi-image-reader`, holds the rule; a RoleBinding in
+`dc-images` binds it to `cdi-sa`. Both ship in the dc-agent Flux base
+(`flux/platform/dc-agent/base/image-catalog.yaml`) with the namespace itself,
+so every zone that runs dc-agent gets them and deployments add nothing.
 
 ## Consequences
 
 - dc-api's VM code is unchanged and works on Harvester both before and after
   v1.9.1.
-- Anyone who can create a DataVolume on the Harvester cluster can clone images
-  from those namespaces. They hold the shared catalog that every tenant may
-  use anyway. dc-api, not Harvester RBAC, decides which images a tenant may
-  use.
+- Anyone who can create a DataVolume on the Harvester cluster can clone the
+  catalog images. Every tenant may use those images anyway; dc-api, not
+  Harvester RBAC, decides who boots what.
 - Images in any other namespace keep Harvester's check.
-- A new image namespace needs its own RoleBinding, or VMs from it fail the
-  same way.
 - Harvester's per-user image permissions do not apply to dc-api's VMs.
 
 ## Alternatives considered
@@ -71,5 +68,9 @@ each deployment adds it to its own Harvester Flux overlay.
   checking DataVolume-created PVCs against the DataVolume's creator.
 - **A ClusterRoleBinding for `cdi-sa`.** Simpler, but it opens images in
   every namespace, including other teams' images on a shared Harvester.
+- **A RoleBinding in each deployment's own image namespace, added by the
+  deployment.** Every deployment would need the same extra config to create
+  any VM, and a deployment that forgot it would find out only when VM creates
+  hung. A fixed namespace shipped in the base avoids both.
 - **Stay on Harvester before v1.9.1.** That only postpones the problem and
   forgoes the upgrade's fixes.
