@@ -79,6 +79,8 @@ interface Image {
   id: string;
   display_name: string;
   namespace: string;
+  /** The image's state in the queried zone; only a ready image can be used. */
+  status: 'pending' | 'importing' | 'ready' | 'failed' | 'unknown';
 }
 
 interface Network {
@@ -92,6 +94,8 @@ interface VNet {
   name: string;
   status: string;
   address_space: string[];
+  region: string;
+  zone: string;
 }
 
 interface Subnet {
@@ -187,18 +191,6 @@ export default function ClusterCreateDrawer({
 
   // ── Data fetching ─────────────────────────────────────────────────────────
 
-  const imagesQuery = useQuery({
-    queryKey: ['images', tenantId],
-    enabled: open && Boolean(tenantId),
-    queryFn: async () => {
-      const { data, error } = await api.GET('/v1/tenants/{tenant_id}/images', {
-        params: { path: { tenant_id: tenantId! } },
-      });
-      if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
-      return (data ?? []) as Image[];
-    },
-  });
-
   const networksQuery = useQuery({
     queryKey: ['networks', tenantId],
     enabled: open && networkMode === 'legacy' && Boolean(tenantId),
@@ -225,6 +217,25 @@ export default function ClusterCreateDrawer({
     refetchInterval: (query) => {
       const data = query.state.data as VNet[] | undefined;
       return data?.some((v) => v.status === 'PENDING') ? 3000 : false;
+    },
+  });
+
+  // Image states come from the zone the resource will run in: the selected
+  // VNet's zone, else (legacy networks, or no VNet picked yet) the local one.
+  const imageVnet =
+    networkMode === 'vpc' ? vnetsQuery.data?.find((v) => v.id === vnetId) : undefined;
+  const imagesQuery = useQuery({
+    queryKey: ['images', tenantId, imageVnet?.region, imageVnet?.zone],
+    enabled: open && Boolean(tenantId),
+    queryFn: async () => {
+      const { data, error } = await api.GET('/v1/tenants/{tenant_id}/images', {
+        params: {
+          path: { tenant_id: tenantId! },
+          query: imageVnet ? { region: imageVnet.region, zone: imageVnet.zone } : undefined,
+        },
+      });
+      if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
+      return (data ?? []) as Image[];
     },
   });
 
@@ -802,10 +813,18 @@ export default function ClusterCreateDrawer({
               label="Image"
               required
               helperText="Base OS image for every node."
-              placeholder={imagesQuery.isLoading ? 'Loading images…' : 'Select an image'}
+              placeholder={
+                imagesQuery.isLoading
+                  ? 'Loading images…'
+                  : (imagesQuery.data ?? []).some((i) => i.status === 'ready')
+                    ? 'Select an image'
+                    : 'No images ready yet'
+              }
               value={imageId}
               onChange={setImageId}
-              options={(imagesQuery.data ?? []).map((i) => ({ value: i.id, label: i.display_name }))}
+              options={(imagesQuery.data ?? [])
+                .filter((i) => i.status === 'ready')
+                .map((i) => ({ value: i.id, label: i.display_name }))}
             />
             <Box>
               <FormLabel component="div" required id="cluster-network-mode">

@@ -40,7 +40,7 @@ After bootstrap, ongoing operation is hands-off: every `controlplane/vX.Y.Z` rel
 
 ```
 dcctl vm create --name web-01 --size medium \
-  --image default/image-rflb5 --network default/vm-net-100 \
+  --image ubuntu-24-04 --network default/vm-net-100 \
   --save-key ~/.ssh/web-01.pem
 ```
 
@@ -259,7 +259,7 @@ dcctl subnet create --vnet app-net --name app-sub --cidr 10.10.0.0/24
 # Then a VM on that subnet:
 dcctl vm create \
   --name web-01 --size medium \
-  --image rancher-infra/ubuntu-22-04 \
+  --image ubuntu-24-04 \
   --vnet app-net --subnet app-sub \
   --save-key ~/.ssh/web-01.pem
 
@@ -330,14 +330,16 @@ invalid.
 | `DCAPI_CLUSTER_MGMT_NAD`              |          | `iaas/vm-network-001`    | NAD for the outbound NIC on RKE2 cluster nodes.                         |
 | `DCAPI_CLUSTER_VM_NAMESPACE`          |          | `default`                | Fallback Harvester namespace for cluster node VMs off the VPC path.     |
 | `DCAPI_BASTION_MGMT_NAD`              |          | `iaas/vm-network-001`    | NAD for the bastion's operator-reachable NIC.                           |
-| `DCAPI_BASTION_IMAGE`                 |          | `rancher-infra/ubuntu-22-04` | VM image used for bastions.                                         |
+| `DCAPI_BASTION_IMAGE`                 |          | `dc-images/ubuntu-22-04` | Catalog image every bastion boots from.                                 |
 | `DCAPI_INFRA_RESERVED_NADS`           |          | `dc-api/dc-api-mgmt`     | NADs tenant VMs MUST NOT attach to.                                     |
 | `DCAPI_RESERVED_CIDRS`                |          |                          | `<cidr>[:<label>]` ranges tenant VNets must not overlap in the local region; replaces the stored list at startup. Empty: a region the schema seeds (`lk`) gets the built-in list back; any other keeps its own. |
 | **M3 Key Vault**                      |          |                          |                                                                         |
 | `DCAPI_KV_BACKEND_ADDR`               |          | `openbao.dc-api-vault.svc.cluster.local` | OpenBao Service backing Key Vault endpoints.            |
 | `DCAPI_KV_BACKEND_PORT`               |          | `8200`                   | OpenBao port.                                                           |
 | **DBaaS**                             |          |                          |                                                                         |
-| `DCAPI_DBAAS_OS_IMAGE`                |          | `rancher-infra/ubuntu-22-04` | Harvester VM image stamped into every `DBInstance` CR's `spec.osImage`. Set it to an image your cluster has. |
+| `DCAPI_DBAAS_OS_IMAGE`                |          | `dc-images/ubuntu-22-04` | Catalog image stamped into every `DBInstance` CR's `spec.osImage`.      |
+| **VM image catalog**                  |          |                          |                                                                         |
+| `DCAPI_IMAGE_CATALOG_SEED`            |          | `true`                   | Start a new deployment's catalog with Ubuntu 24.04 and 22.04 and Debian 12 (once per database). Turn off where zones can't reach the internet. |
 | **BFF (cloud-ui session login)**      |          |                          | Leave empty to disable; dcctl never needs these.                        |
 | `DCAPI_BFF_CLIENT_ID`                 |          |                          | Asgardeo confidential client ID for the BFF.                            |
 | `DCAPI_BFF_CLIENT_SECRET`             |          |                          | Asgardeo client secret.                                                 |
@@ -433,8 +435,7 @@ Each path below is rooted at `/v1/tenants/{tenant_id}/projects/{project_id}`.
 
 | Method | Path                                            | Description                                  |
 |--------|-------------------------------------------------|----------------------------------------------|
-| `GET`  | `/v1/tenants/{tenant_id}/images`                | List available VM images.                    |
-| `POST` | `/v1/tenants/{tenant_id}/images`                | Register a new image (provider downloads it).|
+| `GET`  | `/v1/tenants/{tenant_id}/images`                | The VM image catalog, with each image's state in the local zone. |
 | `GET`  | `/v1/tenants/{tenant_id}/networks`              | List legacy bridge networks (pre-VNet).      |
 
 ### Regions and zones
@@ -444,6 +445,17 @@ Each path below is rooted at `/v1/tenants/{tenant_id}/projects/{project_id}`.
 | `GET`  | `/v1/regions`                                                | Regions and zones, with dc-agent health.     |
 | `POST` | `/v1/admin/regions/{region}/zones/{zone}/agent-token`        | Platform-admin: mint a dc-agent token (shown once); registers the region and zone if new. |
 | `GET`  | `/v1/admin/regions/{region}/zones/{zone}/inventory`          | Platform-admin: live zone inventory from its dc-agent. |
+
+### VM image catalog
+
+One catalog serves every zone. dc-api downloads each catalog image into every zone's Harvester cluster (namespace `dc-images`), including zones added later, and deletes images that leave the catalog once no disk uses them. Tenants only list it; platform admins manage it (`dcctl admin image`).
+
+| Method   | Path                       | Description                                                   |
+|----------|----------------------------|---------------------------------------------------------------|
+| `GET`    | `/v1/admin/images`         | Platform-admin: the catalog, with each image's state per zone. |
+| `POST`   | `/v1/admin/images`         | Platform-admin: add an image; every zone downloads it.        |
+| `PATCH`  | `/v1/admin/images/{image}` | Platform-admin: change an image's display name.               |
+| `DELETE` | `/v1/admin/images/{image}` | Platform-admin: remove an image from the catalog.             |
 
 ### Auth + meta
 

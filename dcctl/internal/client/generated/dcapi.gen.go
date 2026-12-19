@@ -390,6 +390,33 @@ func (e DatabaseNetworkVPCMode) Valid() bool {
 	}
 }
 
+// Defines values for ImageStatus.
+const (
+	ImageStatusFailed    ImageStatus = "failed"
+	ImageStatusImporting ImageStatus = "importing"
+	ImageStatusPending   ImageStatus = "pending"
+	ImageStatusReady     ImageStatus = "ready"
+	ImageStatusUnknown   ImageStatus = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the ImageStatus enum.
+func (e ImageStatus) Valid() bool {
+	switch e {
+	case ImageStatusFailed:
+		return true
+	case ImageStatusImporting:
+		return true
+	case ImageStatusPending:
+		return true
+	case ImageStatusReady:
+		return true
+	case ImageStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LifecycleStatus.
 const (
 	LifecycleActive   LifecycleStatus = "ACTIVE"
@@ -530,25 +557,25 @@ func (e NodePoolSize) Valid() bool {
 
 // Defines values for NodePoolStatus.
 const (
-	Deleting     NodePoolStatus = "deleting"
-	Failed       NodePoolStatus = "failed"
-	Provisioning NodePoolStatus = "provisioning"
-	Ready        NodePoolStatus = "ready"
-	Scaling      NodePoolStatus = "scaling"
+	NodePoolStatusDeleting     NodePoolStatus = "deleting"
+	NodePoolStatusFailed       NodePoolStatus = "failed"
+	NodePoolStatusProvisioning NodePoolStatus = "provisioning"
+	NodePoolStatusReady        NodePoolStatus = "ready"
+	NodePoolStatusScaling      NodePoolStatus = "scaling"
 )
 
 // Valid indicates whether the value is a known member of the NodePoolStatus enum.
 func (e NodePoolStatus) Valid() bool {
 	switch e {
-	case Deleting:
+	case NodePoolStatusDeleting:
 		return true
-	case Failed:
+	case NodePoolStatusFailed:
 		return true
-	case Provisioning:
+	case NodePoolStatusProvisioning:
 		return true
-	case Ready:
+	case NodePoolStatusReady:
 		return true
-	case Scaling:
+	case NodePoolStatusScaling:
 		return true
 	default:
 		return false
@@ -909,6 +936,16 @@ type ActivityPage struct {
 	Total int `json:"total"`
 }
 
+// AdminImage defines model for AdminImage.
+type AdminImage struct {
+	CreatedAt   time.Time         `json:"created_at"`
+	DisplayName string            `json:"display_name"`
+	Name        string            `json:"name"`
+	UpdatedAt   time.Time         `json:"updated_at"`
+	Url         string            `json:"url"`
+	Zones       []ImageZoneStatus `json:"zones"`
+}
+
 // AgentStatus The dc-agent currently (or last) connected for a zone.
 type AgentStatus struct {
 	// LastSeen RFC3339 timestamp of the agent's most recent heartbeat.
@@ -1034,6 +1071,15 @@ type Bastion struct {
 	VnetId   *openapi_types.UUID `json:"vnet_id,omitempty"`
 }
 
+// CatalogImage defines model for CatalogImage.
+type CatalogImage struct {
+	CreatedAt   time.Time `json:"created_at"`
+	DisplayName string    `json:"display_name"`
+	Name        string    `json:"name"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	Url         string    `json:"url"`
+}
+
 // Cluster defines model for Cluster.
 type Cluster struct {
 	CreatedAt time.Time          `json:"created_at"`
@@ -1114,6 +1160,18 @@ type CreateBastionResponse struct {
 	Resource   Bastion `json:"resource"`
 }
 
+// CreateCatalogImageRequest defines model for CreateCatalogImageRequest.
+type CreateCatalogImageRequest struct {
+	// DisplayName Human-readable name, unique in the catalog. No `/`.
+	DisplayName string `json:"display_name"`
+
+	// Name Lowercase DNS label, unique in the catalog
+	Name string `json:"name"`
+
+	// Url HTTP(S) URL every zone downloads the image from
+	Url string `json:"url"`
+}
+
 // CreateClusterRequest Network attachment is mutually exclusive:
 // - **Legacy bridge path**: set `network_name` only.
 // - **VPC path (F32)**:    set `vnet_id` + `subnet_id` only.
@@ -1127,7 +1185,9 @@ type CreateBastionResponse struct {
 // within the cluster and must not be `system` (reserved). Worker pools can
 // also be added after cluster creation via `POST .../clusters/{id}/node-pools`.
 type CreateClusterRequest struct {
-	// ImageName Image ID from `GET /v1/images`
+	// ImageName An image from the image catalog (`GET /v1/tenants/{tenant_id}/images`)
+	// for the cluster's nodes: its `id`, `name` or `display_name`. It must
+	// be `ready` in the cluster's zone.
 	ImageName string `json:"image_name"`
 
 	// K8sVersion RKE2 Kubernetes version string
@@ -1231,15 +1291,6 @@ type CreateDatabaseRequestEngine string
 // CreateDatabaseRequestInstanceClass RDS-style instance size class.
 type CreateDatabaseRequestInstanceClass string
 
-// CreateImageRequest defines model for CreateImageRequest.
-type CreateImageRequest struct {
-	// DisplayName Human-readable label for the image
-	DisplayName string `json:"display_name"`
-
-	// Url HTTP(S) URL from which Harvester downloads the image
-	Url string `json:"url"`
-}
-
 // CreateKeyVaultRequest defines model for CreateKeyVaultRequest.
 type CreateKeyVaultRequest struct {
 	// Name Vault name. Must be a valid DNS label (lowercase alphanumerics and
@@ -1279,10 +1330,9 @@ type CreateNodePoolRequest struct {
 	// Minimum 40 GiB.
 	DiskGb *int `json:"disk_gb,omitempty"`
 
-	// ImageName Optional Harvester VM image for nodes in this pool. Format:
-	// `namespace/image-name` (same as `CreateClusterRequest.image_name`).
-	// Omit to reuse the image already set in the cluster's system pool
-	// (the provider falls back to its configured default).
+	// ImageName Optional catalog image for nodes in this pool, given as for
+	// `CreateClusterRequest.image_name`. Omit to reuse the image already
+	// set in the cluster's system pool.
 	ImageName *string `json:"image_name,omitempty"`
 
 	// Labels Optional node labels (max 50 entries)
@@ -1512,7 +1562,11 @@ type CreateVirtualMachineRequest struct {
 	// Defaults to the size's default disk if omitted or 0.
 	DiskGb *int `json:"disk_gb,omitempty"`
 
-	// ImageName Image ID from `GET /v1/images` (format `namespace/resource-name`)
+	// ImageName An image from the image catalog (`GET /v1/tenants/{tenant_id}/images`):
+	// its `id`, `name` or `display_name`. It must be `ready` in the VM's
+	// zone; otherwise the request fails with 400 (not in the catalog),
+	// 409 (not ready there yet) or 503 (the zone's agent is not
+	// connected).
 	ImageName string `json:"image_name"`
 
 	// Name Unique VM name within the tenant (max 63 chars)
@@ -1734,17 +1788,43 @@ type Error struct {
 	Error string `json:"error"`
 }
 
-// Image defines model for Image.
+// Image A catalog image and its state in the local zone.
 type Image struct {
 	// DisplayName Human-readable name shown in the UI
 	DisplayName string `json:"display_name"`
 
-	// Id Composite identifier in the format `namespace/resource-name`.
-	// Pass this as `image_name` when creating a VM.
-	Id string `json:"id"`
+	// Id `dc-images/<name>`. Pass this, the `name` or the `display_name` as
+	// `image_name` when creating a VM or cluster.
+	Id   string `json:"id"`
+	Name string `json:"name"`
 
-	// Namespace Harvester namespace the image lives in
+	// Namespace Harvester namespace of the image catalog
 	Namespace string `json:"namespace"`
+
+	// Progress Download progress in the zone, in percent
+	Progress int `json:"progress"`
+
+	// Status An image's state in a zone: `pending` (not downloaded there yet),
+	// `importing`, `ready`, `failed` (retried automatically) or `unknown`
+	// (the zone could not be reached). Only `ready` images can be used.
+	Status ImageStatus `json:"status"`
+}
+
+// ImageStatus An image's state in a zone: `pending` (not downloaded there yet),
+// `importing`, `ready`, `failed` (retried automatically) or `unknown`
+// (the zone could not be reached). Only `ready` images can be used.
+type ImageStatus string
+
+// ImageZoneStatus defines model for ImageZoneStatus.
+type ImageZoneStatus struct {
+	Progress int    `json:"progress"`
+	Region   string `json:"region"`
+
+	// Status An image's state in a zone: `pending` (not downloaded there yet),
+	// `importing`, `ready`, `failed` (retried automatically) or `unknown`
+	// (the zone could not be reached). Only `ready` images can be used.
+	Status ImageStatus `json:"status"`
+	Zone   string      `json:"zone"`
 }
 
 // InventoryNode One cluster node's readiness and capacity. CPU is in milli-cores, memory in MiB; "used" is summed from pod requests.
@@ -2553,6 +2633,12 @@ type TenantSummary struct {
 // TenantSummaryRoles defines model for TenantSummary.Roles.
 type TenantSummaryRoles string
 
+// UpdateCatalogImageRequest defines model for UpdateCatalogImageRequest.
+type UpdateCatalogImageRequest struct {
+	// DisplayName Unique in the catalog. No `/`.
+	DisplayName string `json:"display_name"`
+}
+
 // UpdateProjectQuotaRequest Body for `PATCH /v1/tenants/{tenant_id}/projects/{project_id}`.
 // Any subset of quota fields; omitted fields keep current value.
 //
@@ -2761,6 +2847,15 @@ type ListDirectoryUsersParams struct {
 	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
+// ListImagesParams defines parameters for ListImages.
+type ListImagesParams struct {
+	// Region Region of the zone to report on. Give it together with `zone`.
+	Region *string `form:"region,omitempty" json:"region,omitempty"`
+
+	// Zone Zone to report on. Give it together with `region`.
+	Zone *string `form:"zone,omitempty" json:"zone,omitempty"`
+}
+
 // UpdateProjectQuota400JSONResponseBody2 defines parameters for UpdateProjectQuota.
 type UpdateProjectQuota400JSONResponseBody2 struct {
 	Error UpdateProjectQuota400JSONResponseBody2Error `json:"error"`
@@ -2835,14 +2930,17 @@ type AssociateRouteTableJSONBody struct {
 	SubnetId openapi_types.UUID `json:"subnet_id"`
 }
 
+// CreateCatalogImageJSONRequestBody defines body for CreateCatalogImage for application/json ContentType.
+type CreateCatalogImageJSONRequestBody = CreateCatalogImageRequest
+
+// UpdateCatalogImageJSONRequestBody defines body for UpdateCatalogImage for application/json ContentType.
+type UpdateCatalogImageJSONRequestBody = UpdateCatalogImageRequest
+
 // AdminCreateTenantJSONRequestBody defines body for AdminCreateTenant for application/json ContentType.
 type AdminCreateTenantJSONRequestBody = CreateTenantRequest
 
 // AdminUpdateTenantCapJSONRequestBody defines body for AdminUpdateTenantCap for application/json ContentType.
 type AdminUpdateTenantCapJSONRequestBody = UpdateTenantCapRequest
-
-// CreateImageJSONRequestBody defines body for CreateImage for application/json ContentType.
-type CreateImageJSONRequestBody = CreateImageRequest
 
 // CheckPermissionsJSONRequestBody defines body for CheckPermissions for application/json ContentType.
 type CheckPermissionsJSONRequestBody = PermissionsCheckRequest
@@ -3267,6 +3365,22 @@ type ClientInterface interface {
 	// GetHealth request
 	GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListCatalogImages request
+	ListCatalogImages(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateCatalogImageWithBody request with any body
+	CreateCatalogImageWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	CreateCatalogImage(ctx context.Context, body CreateCatalogImageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteCatalogImage request
+	DeleteCatalogImage(ctx context.Context, image string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateCatalogImageWithBody request with any body
+	UpdateCatalogImageWithBody(ctx context.Context, image string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	UpdateCatalogImage(ctx context.Context, image string, body UpdateCatalogImageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// MintAgentToken request
 	MintAgentToken(ctx context.Context, region string, zone string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -3323,12 +3437,7 @@ type ClientInterface interface {
 	ListDirectoryUsers(ctx context.Context, tenantId TenantID, params *ListDirectoryUsersParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListImages request
-	ListImages(ctx context.Context, tenantId TenantID, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CreateImageWithBody request with any body
-	CreateImageWithBody(ctx context.Context, tenantId TenantID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	CreateImage(ctx context.Context, tenantId TenantID, body CreateImageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ListImages(ctx context.Context, tenantId TenantID, params *ListImagesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListNetworks request
 	ListNetworks(ctx context.Context, tenantId TenantID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -3742,6 +3851,78 @@ func (c *Client) GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (
 	return c.Client.Do(req)
 }
 
+func (c *Client) ListCatalogImages(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListCatalogImagesRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) CreateCatalogImageWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateCatalogImageRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) CreateCatalogImage(ctx context.Context, body CreateCatalogImageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateCatalogImageRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) DeleteCatalogImage(ctx context.Context, image string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteCatalogImageRequest(c.Server, image)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) UpdateCatalogImageWithBody(ctx context.Context, image string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateCatalogImageRequestWithBody(c.Server, image, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) UpdateCatalogImage(ctx context.Context, image string, body UpdateCatalogImageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateCatalogImageRequest(c.Server, image, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 func (c *Client) MintAgentToken(ctx context.Context, region string, zone string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewMintAgentTokenRequest(c.Server, region, zone)
 	if err != nil {
@@ -3970,32 +4151,8 @@ func (c *Client) ListDirectoryUsers(ctx context.Context, tenantId TenantID, para
 	return c.Client.Do(req)
 }
 
-func (c *Client) ListImages(ctx context.Context, tenantId TenantID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewListImagesRequest(c.Server, tenantId)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) CreateImageWithBody(ctx context.Context, tenantId TenantID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCreateImageRequestWithBody(c.Server, tenantId, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) CreateImage(ctx context.Context, tenantId TenantID, body CreateImageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCreateImageRequest(c.Server, tenantId, body)
+func (c *Client) ListImages(ctx context.Context, tenantId TenantID, params *ListImagesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListImagesRequest(c.Server, tenantId, params)
 	if err != nil {
 		return nil, err
 	}
@@ -5773,6 +5930,154 @@ func NewGetHealthRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewListCatalogImagesRequest generates requests for ListCatalogImages
+func NewListCatalogImagesRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/admin/images")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateCatalogImageRequest calls the generic CreateCatalogImage builder with application/json body
+func NewCreateCatalogImageRequest(server string, body CreateCatalogImageJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateCatalogImageRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreateCatalogImageRequestWithBody generates requests for CreateCatalogImage with any type of body
+func NewCreateCatalogImageRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/admin/images")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDeleteCatalogImageRequest generates requests for DeleteCatalogImage
+func NewDeleteCatalogImageRequest(server string, image string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "image", image, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/admin/images/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateCatalogImageRequest calls the generic UpdateCatalogImage builder with application/json body
+func NewUpdateCatalogImageRequest(server string, image string, body UpdateCatalogImageJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateCatalogImageRequestWithBody(server, image, "application/json", bodyReader)
+}
+
+// NewUpdateCatalogImageRequestWithBody generates requests for UpdateCatalogImage with any type of body
+func NewUpdateCatalogImageRequestWithBody(server string, image string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "image", image, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/admin/images/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewMintAgentTokenRequest generates requests for MintAgentToken
 func NewMintAgentTokenRequest(server string, region string, zone string) (*http.Request, error) {
 	var err error
@@ -6477,7 +6782,7 @@ func NewListDirectoryUsersRequest(server string, tenantId TenantID, params *List
 }
 
 // NewListImagesRequest generates requests for ListImages
-func NewListImagesRequest(server string, tenantId TenantID) (*http.Request, error) {
+func NewListImagesRequest(server string, tenantId TenantID, params *ListImagesParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -6500,59 +6805,51 @@ func NewListImagesRequest(server string, tenantId TenantID) (*http.Request, erro
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Region != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "region", *params.Region, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Zone != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "zone", *params.Zone, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
-
-	return req, nil
-}
-
-// NewCreateImageRequest calls the generic CreateImage builder with application/json body
-func NewCreateImageRequest(server string, tenantId TenantID, body CreateImageJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewCreateImageRequestWithBody(server, tenantId, "application/json", bodyReader)
-}
-
-// NewCreateImageRequestWithBody generates requests for CreateImage with any type of body
-func NewCreateImageRequestWithBody(server string, tenantId TenantID, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tenant_id", tenantId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/tenants/%s/images", pathParam0)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -12380,6 +12677,22 @@ type ClientWithResponsesInterface interface {
 	// GetHealthWithResponse request
 	GetHealthWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetHealthResp, error)
 
+	// ListCatalogImagesWithResponse request
+	ListCatalogImagesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListCatalogImagesResp, error)
+
+	// CreateCatalogImageWithBodyWithResponse request with any body
+	CreateCatalogImageWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateCatalogImageResp, error)
+
+	CreateCatalogImageWithResponse(ctx context.Context, body CreateCatalogImageJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateCatalogImageResp, error)
+
+	// DeleteCatalogImageWithResponse request
+	DeleteCatalogImageWithResponse(ctx context.Context, image string, reqEditors ...RequestEditorFn) (*DeleteCatalogImageResp, error)
+
+	// UpdateCatalogImageWithBodyWithResponse request with any body
+	UpdateCatalogImageWithBodyWithResponse(ctx context.Context, image string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateCatalogImageResp, error)
+
+	UpdateCatalogImageWithResponse(ctx context.Context, image string, body UpdateCatalogImageJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateCatalogImageResp, error)
+
 	// MintAgentTokenWithResponse request
 	MintAgentTokenWithResponse(ctx context.Context, region string, zone string, reqEditors ...RequestEditorFn) (*MintAgentTokenResp, error)
 
@@ -12436,12 +12749,7 @@ type ClientWithResponsesInterface interface {
 	ListDirectoryUsersWithResponse(ctx context.Context, tenantId TenantID, params *ListDirectoryUsersParams, reqEditors ...RequestEditorFn) (*ListDirectoryUsersResp, error)
 
 	// ListImagesWithResponse request
-	ListImagesWithResponse(ctx context.Context, tenantId TenantID, reqEditors ...RequestEditorFn) (*ListImagesResp, error)
-
-	// CreateImageWithBodyWithResponse request with any body
-	CreateImageWithBodyWithResponse(ctx context.Context, tenantId TenantID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateImageResp, error)
-
-	CreateImageWithResponse(ctx context.Context, tenantId TenantID, body CreateImageJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateImageResp, error)
+	ListImagesWithResponse(ctx context.Context, tenantId TenantID, params *ListImagesParams, reqEditors ...RequestEditorFn) (*ListImagesResp, error)
 
 	// ListNetworksWithResponse request
 	ListNetworksWithResponse(ctx context.Context, tenantId TenantID, reqEditors ...RequestEditorFn) (*ListNetworksResp, error)
@@ -12869,6 +13177,144 @@ func (r GetHealthResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetHealthResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListCatalogImagesResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *[]AdminImage
+	JSON401      *Unauthorized
+	JSON403      *Forbidden
+	JSON500      *InternalError
+}
+
+// Status returns HTTPResponse.Status
+func (r ListCatalogImagesResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListCatalogImagesResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListCatalogImagesResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateCatalogImageResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON202      *CatalogImage
+	JSON400      *BadRequest
+	JSON401      *Unauthorized
+	JSON403      *Forbidden
+	JSON409      *Conflict
+	JSON500      *InternalError
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateCatalogImageResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateCatalogImageResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateCatalogImageResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteCatalogImageResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON400      *BadRequest
+	JSON401      *Unauthorized
+	JSON403      *Forbidden
+	JSON404      *NotFound
+	JSON500      *InternalError
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteCatalogImageResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteCatalogImageResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteCatalogImageResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateCatalogImageResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *CatalogImage
+	JSON400      *BadRequest
+	JSON401      *Unauthorized
+	JSON403      *Forbidden
+	JSON404      *NotFound
+	JSON409      *Conflict
+	JSON500      *InternalError
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateCatalogImageResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateCatalogImageResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateCatalogImageResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -13451,6 +13897,7 @@ type ListImagesResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *[]Image
+	JSON400      *BadRequest
 	JSON401      *Unauthorized
 	JSON500      *InternalError
 }
@@ -13473,40 +13920,6 @@ func (r ListImagesResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListImagesResp) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type CreateImageResp struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	JSON202      *Image
-	JSON400      *BadRequest
-	JSON401      *Unauthorized
-	JSON409      *Conflict
-	JSON500      *InternalError
-}
-
-// Status returns HTTPResponse.Status
-func (r CreateImageResp) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r CreateImageResp) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r CreateImageResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -13832,6 +14245,7 @@ type CreateBastionResp struct {
 	JSON403      *QuotaExceeded
 	JSON409      *Conflict
 	JSON500      *InternalError
+	JSON503      *ServiceUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -13964,6 +14378,7 @@ type CreateClusterResp struct {
 	JSON403      *QuotaExceeded
 	JSON409      *Conflict
 	JSON500      *InternalError
+	JSON503      *ServiceUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -14132,6 +14547,7 @@ type CreateNodePoolResp struct {
 	JSON404      *NotFound
 	JSON409      *Error
 	JSON500      *InternalError
+	JSON503      *ServiceUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -15959,6 +16375,7 @@ type CreateVirtualMachineResp struct {
 	JSON403      *QuotaExceeded
 	JSON409      *Conflict
 	JSON500      *InternalError
+	JSON503      *ServiceUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -17311,6 +17728,58 @@ func (c *ClientWithResponses) GetHealthWithResponse(ctx context.Context, reqEdit
 	return ParseGetHealthResp(rsp)
 }
 
+// ListCatalogImagesWithResponse request returning *ListCatalogImagesResp
+func (c *ClientWithResponses) ListCatalogImagesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListCatalogImagesResp, error) {
+	rsp, err := c.ListCatalogImages(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListCatalogImagesResp(rsp)
+}
+
+// CreateCatalogImageWithBodyWithResponse request with arbitrary body returning *CreateCatalogImageResp
+func (c *ClientWithResponses) CreateCatalogImageWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateCatalogImageResp, error) {
+	rsp, err := c.CreateCatalogImageWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateCatalogImageResp(rsp)
+}
+
+func (c *ClientWithResponses) CreateCatalogImageWithResponse(ctx context.Context, body CreateCatalogImageJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateCatalogImageResp, error) {
+	rsp, err := c.CreateCatalogImage(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateCatalogImageResp(rsp)
+}
+
+// DeleteCatalogImageWithResponse request returning *DeleteCatalogImageResp
+func (c *ClientWithResponses) DeleteCatalogImageWithResponse(ctx context.Context, image string, reqEditors ...RequestEditorFn) (*DeleteCatalogImageResp, error) {
+	rsp, err := c.DeleteCatalogImage(ctx, image, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteCatalogImageResp(rsp)
+}
+
+// UpdateCatalogImageWithBodyWithResponse request with arbitrary body returning *UpdateCatalogImageResp
+func (c *ClientWithResponses) UpdateCatalogImageWithBodyWithResponse(ctx context.Context, image string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateCatalogImageResp, error) {
+	rsp, err := c.UpdateCatalogImageWithBody(ctx, image, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateCatalogImageResp(rsp)
+}
+
+func (c *ClientWithResponses) UpdateCatalogImageWithResponse(ctx context.Context, image string, body UpdateCatalogImageJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateCatalogImageResp, error) {
+	rsp, err := c.UpdateCatalogImage(ctx, image, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateCatalogImageResp(rsp)
+}
+
 // MintAgentTokenWithResponse request returning *MintAgentTokenResp
 func (c *ClientWithResponses) MintAgentTokenWithResponse(ctx context.Context, region string, zone string, reqEditors ...RequestEditorFn) (*MintAgentTokenResp, error) {
 	rsp, err := c.MintAgentToken(ctx, region, zone, reqEditors...)
@@ -17481,29 +17950,12 @@ func (c *ClientWithResponses) ListDirectoryUsersWithResponse(ctx context.Context
 }
 
 // ListImagesWithResponse request returning *ListImagesResp
-func (c *ClientWithResponses) ListImagesWithResponse(ctx context.Context, tenantId TenantID, reqEditors ...RequestEditorFn) (*ListImagesResp, error) {
-	rsp, err := c.ListImages(ctx, tenantId, reqEditors...)
+func (c *ClientWithResponses) ListImagesWithResponse(ctx context.Context, tenantId TenantID, params *ListImagesParams, reqEditors ...RequestEditorFn) (*ListImagesResp, error) {
+	rsp, err := c.ListImages(ctx, tenantId, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
 	return ParseListImagesResp(rsp)
-}
-
-// CreateImageWithBodyWithResponse request with arbitrary body returning *CreateImageResp
-func (c *ClientWithResponses) CreateImageWithBodyWithResponse(ctx context.Context, tenantId TenantID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateImageResp, error) {
-	rsp, err := c.CreateImageWithBody(ctx, tenantId, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateImageResp(rsp)
-}
-
-func (c *ClientWithResponses) CreateImageWithResponse(ctx context.Context, tenantId TenantID, body CreateImageJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateImageResp, error) {
-	rsp, err := c.CreateImage(ctx, tenantId, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateImageResp(rsp)
 }
 
 // ListNetworksWithResponse request returning *ListNetworksResp
@@ -18803,6 +19255,236 @@ func ParseGetHealthResp(rsp *http.Response) (*GetHealthResp, error) {
 	return response, nil
 }
 
+// ParseListCatalogImagesResp parses an HTTP response from a ListCatalogImagesWithResponse call
+func ParseListCatalogImagesResp(rsp *http.Response) (*ListCatalogImagesResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListCatalogImagesResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []AdminImage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateCatalogImageResp parses an HTTP response from a CreateCatalogImageWithResponse call
+func ParseCreateCatalogImageResp(rsp *http.Response) (*CreateCatalogImageResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateCatalogImageResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest CatalogImage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteCatalogImageResp parses an HTTP response from a DeleteCatalogImageWithResponse call
+func ParseDeleteCatalogImageResp(rsp *http.Response) (*DeleteCatalogImageResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteCatalogImageResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateCatalogImageResp parses an HTTP response from a UpdateCatalogImageWithResponse call
+func ParseUpdateCatalogImageResp(rsp *http.Response) (*UpdateCatalogImageResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateCatalogImageResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CatalogImage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseMintAgentTokenResp parses an HTTP response from a MintAgentTokenWithResponse call
 func ParseMintAgentTokenResp(rsp *http.Response) (*MintAgentTokenResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -19613,46 +20295,6 @@ func ParseListImagesResp(rsp *http.Response) (*ListImagesResp, error) {
 		}
 		response.JSON200 = &dest
 
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
-		var dest Unauthorized
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON401 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
-		var dest InternalError
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON500 = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCreateImageResp parses an HTTP response from a CreateImageWithResponse call
-func ParseCreateImageResp(rsp *http.Response) (*CreateImageResp, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CreateImageResp{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
-		var dest Image
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON202 = &dest
-
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
 		var dest BadRequest
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -19666,13 +20308,6 @@ func ParseCreateImageResp(rsp *http.Response) (*CreateImageResp, error) {
 			return nil, err
 		}
 		response.JSON401 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
-		var dest Conflict
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest InternalError
@@ -20256,6 +20891,13 @@ func ParseCreateBastionResp(rsp *http.Response) (*CreateBastionResp, error) {
 		}
 		response.JSON500 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -20443,6 +21085,13 @@ func ParseCreateClusterResp(rsp *http.Response) (*CreateClusterResp, error) {
 			return nil, err
 		}
 		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -20699,6 +21348,13 @@ func ParseCreateNodePoolResp(rsp *http.Response) (*CreateNodePoolResp, error) {
 			return nil, err
 		}
 		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -23860,6 +24516,13 @@ func ParseCreateVirtualMachineResp(rsp *http.Response) (*CreateVirtualMachineRes
 			return nil, err
 		}
 		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

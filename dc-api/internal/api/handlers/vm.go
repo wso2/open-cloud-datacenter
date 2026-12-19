@@ -390,6 +390,17 @@ func (h *VMHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The image must be a ready image from this zone's catalog. Checked before
+	// the PENDING row so a wrong or unready image is a 4xx, not a FAILED VM.
+	img, status, msg, err := lookupReadyImage(r.Context(), h.repo, compute, req.ImageName)
+	if status != 0 {
+		if err != nil {
+			h.log.Error().Err(err).Str("image", req.ImageName).Msg("look up catalog image")
+		}
+		writeError(w, status, msg)
+		return
+	}
+
 	// ── Step 4c: create PENDING resource in PostgreSQL ────────────────────────
 	// We write the record BEFORE calling Harvester. This means:
 	//   a. The resource is immediately visible to GET requests (status: PENDING).
@@ -432,7 +443,7 @@ func (h *VMHandler) Create(w http.ResponseWriter, r *http.Request) {
 		CPU:              vmSize.CPU,
 		MemoryGB:         vmSize.MemoryGB,
 		DiskGB:           diskGB,
-		ImageName:        req.ImageName,
+		ImageName:        img.ID,
 		NetworkName:      req.NetworkName,
 		VNetBackendUID:   vnetBackendUID,
 		SubnetBackendUID: subnetBackendUID,
@@ -672,55 +683,38 @@ func (h *VMHandler) ListNetworks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, networks)
 }
 
-// ListImages handles GET /v1/images.
+// ListImages handles GET /v1/tenants/{tenant_id}/images: the platform's image
+// catalog, with each image's state in one zone: the one named by the region
+// and zone query parameters (given together, e.g. a VNet's zone), else the
+// local zone. Read-only; platform admins manage the catalog through
+// /v1/admin/images.
 func (h *VMHandler) ListImages(w http.ResponseWriter, r *http.Request) {
-	compute, err := h.catalogCompute()
-	if err != nil {
-		h.log.Error().Err(err).Msg("resolve catalog provider for images")
-		writeError(w, http.StatusInternalServerError, "failed to resolve provider")
+	region, zone := r.URL.Query().Get("region"), r.URL.Query().Get("zone")
+	if (region == "") != (zone == "") {
+		writeError(w, http.StatusBadRequest, "region and zone must be given together")
 		return
 	}
-	images, err := compute.ListImages(r.Context())
+	if region == "" {
+		region, zone = h.defaultRegion, h.defaultZone
+	}
+	catalog, err := h.repo.ListCatalogImages(r.Context())
 	if err != nil {
-		h.log.Error().Err(err).Msg("list images")
+		h.log.Error().Err(err).Msg("list catalog images")
 		writeError(w, http.StatusInternalServerError, "failed to list images")
 		return
 	}
-	writeJSON(w, http.StatusOK, images)
-}
-
-// CreateImage handles POST /v1/images.
-func (h *VMHandler) CreateImage(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		DisplayName string `json:"display_name"`
-		URL         string `json:"url"`
+	// The zone's copies only add state. If the zone can't be read, still list
+	// the catalog, with every state unknown.
+	var zoneImages []*models.Image
+	readable := false
+	if compute, err := h.compute(region, zone); err != nil {
+		h.log.Warn().Err(err).Str("region", region).Str("zone", zone).Msg("resolve compute provider for images")
+	} else if zoneImages, err = compute.ListImages(r.Context()); err != nil {
+		h.log.Warn().Err(err).Str("region", region).Str("zone", zone).Msg("list zone images")
+	} else {
+		readable = true
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
-		return
-	}
-	if req.DisplayName == "" {
-		writeError(w, http.StatusBadRequest, "display_name is required")
-		return
-	}
-	if req.URL == "" {
-		writeError(w, http.StatusBadRequest, "url is required")
-		return
-	}
-
-	compute, err := h.catalogCompute()
-	if err != nil {
-		h.log.Error().Err(err).Msg("resolve catalog provider for image create")
-		writeError(w, http.StatusInternalServerError, "failed to resolve provider")
-		return
-	}
-	image, err := compute.CreateImage(r.Context(), req.DisplayName, req.URL)
-	if err != nil {
-		h.log.Error().Err(err).Str("name", req.DisplayName).Msg("create image")
-		writeError(w, http.StatusInternalServerError, "failed to create image: "+err.Error())
-		return
-	}
-	writeJSON(w, http.StatusAccepted, image)
+	writeJSON(w, http.StatusOK, catalogImagesForZone(catalog, zoneImages, readable))
 }
 
 // JSON-response + error helpers moved to response.go.

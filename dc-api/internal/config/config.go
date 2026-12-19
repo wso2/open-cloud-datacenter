@@ -116,20 +116,30 @@ type Config struct {
 	ClusterVMNamespace string `envconfig:"CLUSTER_VM_NAMESPACE" default:"default"`
 
 	// ── F10 bastion provisioning ─────────────────────────────────────────────
-	// BastionImage is the VM image (`namespace/resource-name`) used for all
-	// bastion hosts. Typically a small Ubuntu cloud image.
-	BastionImage string `envconfig:"BASTION_IMAGE" default:"rancher-infra/ubuntu-22-04"`
+	// BastionImage is the catalog image (`dc-images/<name>`) every bastion
+	// boots from. The default is one of the images dc-api seeds an empty
+	// catalog with (see ImageCatalogSeed).
+	BastionImage string `envconfig:"BASTION_IMAGE" default:"dc-images/ubuntu-22-04"`
 	// BastionMgmtNAD is the Multus NAD reference for the bastion's
 	// operator-reachable NIC. Same VLAN used for cluster nodes; reachable
 	// from workstations via VPN.
 	BastionMgmtNAD string `envconfig:"BASTION_MGMT_NAD" default:"iaas/vm-network-001"`
 
 	// ── Task 1 DBaaS ─────────────────────────────────────────────────────────
-	// DBaaSOSImage is the Harvester VirtualMachineImage (`namespace/resource-name`)
-	// the dbaas controller boots database VMs from. dc-api stamps this into every
-	// DBInstance CR's spec.osImage. Empty leaves the controller's own default,
-	// which may not match a given cluster's image catalog. Set per-environment.
-	DBaaSOSImage string `envconfig:"DBAAS_OS_IMAGE" default:"rancher-infra/ubuntu-22-04"`
+	// DBaaSOSImage is the catalog image (`dc-images/<name>`) the dbaas
+	// controller boots database VMs from. dc-api stamps this into every
+	// DBInstance CR's spec.osImage. The default is one of the images dc-api
+	// seeds an empty catalog with. Empty leaves the controller's own default.
+	DBaaSOSImage string `envconfig:"DBAAS_OS_IMAGE" default:"dc-images/ubuntu-22-04"`
+
+	// ImageCatalogSeed, when true (the default), makes dc-api start a new
+	// deployment's image catalog with a few standard cloud images (Ubuntu
+	// 24.04 and 22.04, Debian 12), so VMs, bastions and databases work
+	// without a platform admin adding images first. It happens once per
+	// database; images an admin deletes later stay deleted. Every zone
+	// downloads them from the public internet, so turn this off where that
+	// isn't reachable and add images with `dcctl admin image create`.
+	ImageCatalogSeed bool `envconfig:"IMAGE_CATALOG_SEED" default:"true"`
 
 	// ── F21 infra-reserved NADs ─────────────────────────────────────────────
 	// Comma-separated list of `namespace/nad-name` references that tenant

@@ -633,52 +633,43 @@ paths:
     get:
       operationId: listImages
       tags: [images]
-      summary: List available VM images
+      summary: List the image catalog
       description: |
-        Returns all VirtualMachineImage CRDs visible to DC-API in Harvester.
-        Use the `id` field (format `namespace/resource-name`) as the value for
-        `image_name` when creating a VM.
+        Returns the platform's VM image catalog, with each image's state in
+        one zone: the one given by `region` and `zone` (for example, the zone
+        of the VNet a VM will join), or else the local zone. Pass an image's
+        `id`, `name` or `display_name` as `image_name` when creating a VM or
+        cluster; only an image `ready` in the resource's zone can be used.
+        Tenants cannot add images: platform admins manage the catalog through
+        `/v1/admin/images`.
+      parameters:
+        - name: region
+          in: query
+          required: false
+          description: Region of the zone to report on. Give it together with `zone`.
+          schema:
+            type: string
+            example: lk
+        - name: zone
+          in: query
+          required: false
+          description: Zone to report on. Give it together with `region`.
+          schema:
+            type: string
+            example: zone-1
       responses:
         "200":
-          description: List of images
+          description: The image catalog
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: "#/components/schemas/Image"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "500":
-          $ref: "#/components/responses/InternalError"
-
-    post:
-      operationId: createImage
-      tags: [images]
-      summary: Register a new VM image by download URL
-      description: |
-        Triggers Harvester to download and register a new VirtualMachineImage
-        CRD from the given URL. Returns `202 Accepted` with the Image object;
-        the image may take several minutes to download.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CreateImageRequest"
-      responses:
-        "202":
-          description: Image registration accepted
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Image"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
-        "409":
-          $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -754,7 +745,7 @@ paths:
                 value:
                   name: web-01
                   size: medium
-                  image_name: default/image-rflb5
+                  image_name: ubuntu-24-04
                   network_name: default/vm-net-100
               vpc-path:
                 summary: M2 VPC path
@@ -762,7 +753,7 @@ paths:
                   name: api-01
                   size: large
                   disk_gb: 100
-                  image_name: default/image-rflb5
+                  image_name: ubuntu-24-04
                   vnet_id: 3a1c2e5d-0000-0000-0000-000000000001
                   subnet_id: 3a1c2e5d-0000-0000-0000-000000000002
       responses:
@@ -790,6 +781,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
     get:
       operationId: listVirtualMachines
@@ -1117,6 +1110,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
     get:
       operationId: listBastions
@@ -1223,7 +1218,7 @@ paths:
                 value:
                   name: prod-k8s-01
                   k8s_version: v1.33.10+rke2r3
-                  image_name: default/image-rflb5
+                  image_name: ubuntu-24-04
                   vnet_id: 3a1c2e5d-1234-5678-abcd-000000000001
                   subnet_id: 3a1c2e5d-1234-5678-abcd-000000000002
                   system_pool:
@@ -1234,7 +1229,7 @@ paths:
                 value:
                   name: dev-k8s-01
                   k8s_version: v1.33.10+rke2r3
-                  image_name: default/image-rflb5
+                  image_name: ubuntu-24-04
                   vnet_id: 3a1c2e5d-1234-5678-abcd-000000000001
                   subnet_id: 3a1c2e5d-1234-5678-abcd-000000000002
                   system_pool:
@@ -1245,7 +1240,7 @@ paths:
                 value:
                   name: legacy-k8s-01
                   k8s_version: v1.33.10+rke2r3
-                  image_name: default/image-rflb5
+                  image_name: ubuntu-24-04
                   network_name: default/vm-net-100
                   system_pool:
                     size: medium
@@ -1275,6 +1270,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
     get:
       operationId: listClusters
@@ -1704,6 +1701,8 @@ paths:
                     error: "a node pool named 'workers-01' already exists in this cluster"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /v1/tenants/{tenant_id}/projects/{project_id}/clusters/{id}/node-pools/{pool_name}:
     parameters:
@@ -2699,6 +2698,133 @@ paths:
           $ref: "#/components/responses/InternalError"
 
   # ── Admin: tenant registry ────────────────────────────────────────────────────
+
+  /v1/admin/images:
+    get:
+      operationId: listCatalogImages
+      tags: [images]
+      summary: List the image catalog with each image's state per zone
+      description: |
+        The platform's VM image catalog: one list for every zone. dc-api
+        downloads each image into every zone's Harvester cluster and removes
+        images that leave the catalog. `zones` shows the state in each zone:
+        `pending` (not downloaded there yet), `importing`, `ready`, `failed`
+        (retried automatically) or `unknown` (the zone could not be reached).
+        Platform-admin only.
+      responses:
+        "200":
+          description: The image catalog
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AdminImage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      operationId: createCatalogImage
+      tags: [images]
+      summary: Add an image to the catalog
+      description: |
+        Adds an image to the catalog. Every zone downloads it from `url` in
+        the background; `GET /v1/admin/images` shows the progress. Re-adding
+        a deleted image's name with a different `url` replaces each zone's
+        old copy once no disk uses it; until then the image is `pending`
+        there. Platform-admin only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCatalogImageRequest"
+      responses:
+        "202":
+          description: Image added; the zones are downloading it
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogImage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/admin/images/{image}:
+    parameters:
+      - name: image
+        in: path
+        required: true
+        description: The image's name
+        schema:
+          type: string
+          pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+          maxLength: 63
+          example: ubuntu-24-04
+    patch:
+      operationId: updateCatalogImage
+      tags: [images]
+      summary: Change an image's display name
+      description: |
+        Changes the display name in the catalog and in every zone. The URL
+        cannot change: a different source is a different image. Platform-admin
+        only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCatalogImageRequest"
+      responses:
+        "200":
+          description: Image updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogImage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    delete:
+      operationId: deleteCatalogImage
+      tags: [images]
+      summary: Remove an image from the catalog
+      description: |
+        Removes the image from the catalog at once, so no new VM or cluster
+        can use it. Each zone deletes its copy once no disk there uses it.
+        Platform-admin only.
+      responses:
+        "202":
+          description: Image removed from the catalog; zones are deleting their copies
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
 
   /v1/admin/tenants:
     post:
@@ -6285,36 +6411,126 @@ components:
 
     Image:
       type: object
-      required: [id, display_name, namespace]
+      description: A catalog image and its state in the local zone.
+      required: [id, name, display_name, namespace, status, progress]
       properties:
         id:
           type: string
           description: |
-            Composite identifier in the format `namespace/resource-name`.
-            Pass this as `image_name` when creating a VM.
-          example: default/image-rflb5
+            `dc-images/<name>`. Pass this, the `name` or the `display_name` as
+            `image_name` when creating a VM or cluster.
+          example: dc-images/ubuntu-24-04
+        name:
+          type: string
+          example: ubuntu-24-04
         display_name:
           type: string
           description: Human-readable name shown in the UI
-          example: Ubuntu 22.04 LTS
+          example: Ubuntu 24.04 LTS
         namespace:
           type: string
-          description: Harvester namespace the image lives in
-          example: default
+          description: Harvester namespace of the image catalog
+          example: dc-images
+        status:
+          $ref: "#/components/schemas/ImageStatus"
+        progress:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Download progress in the zone, in percent
+          example: 100
 
-    CreateImageRequest:
+    ImageStatus:
+      type: string
+      description: |
+        An image's state in a zone: `pending` (not downloaded there yet),
+        `importing`, `ready`, `failed` (retried automatically) or `unknown`
+        (the zone could not be reached). Only `ready` images can be used.
+      enum: [pending, importing, ready, failed, unknown]
+      example: ready
+
+    CatalogImage:
       type: object
-      required: [display_name, url]
+      required: [name, display_name, url, created_at, updated_at]
       properties:
+        name:
+          type: string
+          example: ubuntu-24-04
         display_name:
           type: string
-          description: Human-readable label for the image
-          example: Ubuntu 22.04 LTS
+          example: Ubuntu 24.04 LTS
         url:
           type: string
           format: uri
-          description: HTTP(S) URL from which Harvester downloads the image
-          example: https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img
+          example: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ImageZoneStatus:
+      type: object
+      required: [region, zone, status, progress]
+      properties:
+        region:
+          type: string
+          example: lk
+        zone:
+          type: string
+          example: zone-1
+        status:
+          $ref: "#/components/schemas/ImageStatus"
+        progress:
+          type: integer
+          minimum: 0
+          maximum: 100
+          example: 100
+
+    AdminImage:
+      allOf:
+        - $ref: "#/components/schemas/CatalogImage"
+        - type: object
+          required: [zones]
+          properties:
+            zones:
+              type: array
+              items:
+                $ref: "#/components/schemas/ImageZoneStatus"
+
+    CreateCatalogImageRequest:
+      type: object
+      required: [name, display_name, url]
+      properties:
+        name:
+          type: string
+          description: Lowercase DNS label, unique in the catalog
+          pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+          maxLength: 63
+          example: ubuntu-24-04
+        display_name:
+          type: string
+          description: Human-readable name, unique in the catalog. No `/`.
+          maxLength: 128
+          pattern: '^[^/]+$'
+          example: Ubuntu 24.04 LTS
+        url:
+          type: string
+          format: uri
+          description: HTTP(S) URL every zone downloads the image from
+          example: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+
+    UpdateCatalogImageRequest:
+      type: object
+      required: [display_name]
+      properties:
+        display_name:
+          type: string
+          description: Unique in the catalog. No `/`.
+          maxLength: 128
+          pattern: '^[^/]+$'
+          example: Ubuntu 24.04 LTS
 
     Network:
       type: object
@@ -6363,8 +6579,13 @@ components:
           example: 80
         image_name:
           type: string
-          description: Image ID from `GET /v1/images` (format `namespace/resource-name`)
-          example: default/image-rflb5
+          description: |
+            An image from the image catalog (`GET /v1/tenants/{tenant_id}/images`):
+            its `id`, `name` or `display_name`. It must be `ready` in the VM's
+            zone; otherwise the request fails with 400 (not in the catalog),
+            409 (not ready there yet) or 503 (the zone's agent is not
+            connected).
+          example: ubuntu-24-04
         network_name:
           type: string
           description: |
@@ -6743,11 +6964,10 @@ components:
         image_name:
           type: string
           description: |
-            Optional Harvester VM image for nodes in this pool. Format:
-            `namespace/image-name` (same as `CreateClusterRequest.image_name`).
-            Omit to reuse the image already set in the cluster's system pool
-            (the provider falls back to its configured default).
-          example: "default/ubuntu-22.04-rke2-v1.33"
+            Optional catalog image for nodes in this pool, given as for
+            `CreateClusterRequest.image_name`. Omit to reuse the image already
+            set in the cluster's system pool.
+          example: ubuntu-22-04
         taints:
           type: array
           maxItems: 10
@@ -6841,8 +7061,11 @@ components:
           example: v1.33.10+rke2r3
         image_name:
           type: string
-          description: Image ID from `GET /v1/images`
-          example: default/image-rflb5
+          description: |
+            An image from the image catalog (`GET /v1/tenants/{tenant_id}/images`)
+            for the cluster's nodes: its `id`, `name` or `display_name`. It must
+            be `ready` in the cluster's zone.
+          example: ubuntu-22-04
         system_pool:
           $ref: "#/components/schemas/SystemPoolSpec"
         worker_pools:

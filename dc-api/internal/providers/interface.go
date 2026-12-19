@@ -48,14 +48,29 @@ type ComputeProvider interface {
 	// projectID is the human-readable project slug.
 	ListVMs(ctx context.Context, tenantID, projectID string) ([]*models.Resource, error)
 
-	// ListImages returns all available VM images from the provider.
-	// The Image.ID field is what callers pass to CreateVM as the image reference.
+	// ListImages returns the images in dc-api's image catalog (the
+	// ImageCatalogNamespace), and nothing else on the cluster. The Image.ID
+	// field is what callers pass to CreateVM as the image reference.
 	ListImages(ctx context.Context) ([]*models.Image, error)
 
-	// CreateImage registers a new image by instructing the provider to download
-	// it from the given URL. Returns the image record with its ID populated.
-	// The image may still be downloading; callers should poll ListImages for status.
-	CreateImage(ctx context.Context, displayName, downloadURL string) (*models.Image, error)
+	// GetImage finds a catalog image by ID ("namespace/name"), name or display
+	// name, in that order of preference. A reference outside the catalog, or
+	// to no image, returns a *NotFoundError. It does not check readiness:
+	// callers read Image.Status.
+	GetImage(ctx context.Context, nameOrID string) (*models.Image, error)
+
+	// CreateImage downloads a catalog image into the zone, under its name and
+	// labelled with catalogID (models.ImageCatalogLabel). It refuses an
+	// existing name. The image is returned while it may still be importing;
+	// poll GetImage for its status. Only the catalog sync calls it.
+	CreateImage(ctx context.Context, img models.CatalogImage, catalogID string) (*models.Image, error)
+
+	// UpdateImage changes a catalog image's display name. Platform-admin only.
+	UpdateImage(ctx context.Context, name, displayName string) (*models.Image, error)
+
+	// DeleteImage removes an image from the catalog. The provider refuses while
+	// a volume still uses the image. Platform-admin only.
+	DeleteImage(ctx context.Context, name string) error
 
 	// ListNetworks returns all VM networks available in the provider.
 	// The Network.ID field ("namespace/resource-name") is what callers pass to CreateVM.

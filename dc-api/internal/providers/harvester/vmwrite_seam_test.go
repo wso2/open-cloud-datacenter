@@ -237,13 +237,16 @@ func newFakeDynamicWithImage(imageName, storageClass string) *dynamicfake.FakeDy
 		"kind":       "VirtualMachineImage",
 		"metadata": map[string]interface{}{
 			"name":      "image-abc123",
-			"namespace": "default",
+			"namespace": "dc-images",
 		},
 		"spec": map[string]interface{}{
 			"displayName": imageName,
 		},
 		"status": map[string]interface{}{
 			"storageClassName": storageClass,
+			"conditions": []interface{}{
+				map[string]interface{}{"type": "Imported", "status": "True"},
+			},
 		},
 	}}
 	gvrToListKind := map[schema.GroupVersionResource]string{

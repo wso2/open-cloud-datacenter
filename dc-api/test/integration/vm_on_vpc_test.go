@@ -24,9 +24,10 @@ package integration
 //
 // Additional env vars for the live test:
 //
-//	DCAPI_VM_IMAGE_NAME      — Harvester VirtualMachineImage display name or
-//	                           "namespace/id", e.g. "ubuntu-22.04".
-//	                           Defaults to "ubuntu-22.04".
+//	DCAPI_VM_IMAGE_NAME      — an image in dc-api's image catalog: its
+//	                           ID ("dc-images/ubuntu-22-04"), name or display
+//	                           name. Defaults to "ubuntu-22-04", one of the
+//	                           images dc-api seeds an empty catalog with.
 //	DCAPI_RUN_LIVE_VM_TESTS  — set to "true" to run the live test.
 
 import (
@@ -215,7 +216,7 @@ func TestVM_OnVPC_LivePeeringEnablesCrossVNetRoute(t *testing.T) {
 
 	imageName := os.Getenv("DCAPI_VM_IMAGE_NAME")
 	if imageName == "" {
-		imageName = "ubuntu-22.04"
+		imageName = "ubuntu-22-04"
 	}
 
 	// Each run gets a fresh server with the real harvester provider.

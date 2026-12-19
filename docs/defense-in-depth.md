@@ -173,7 +173,9 @@ dc-api code**. Examples (rules a dc-api bug shouldn't be able to violate):
 - VMI pods may not set `hostNetwork: true`, `hostPID`, `hostIPC`, or
   privileged securityContext.
 - VirtualMachineImages may not source from arbitrary URLs (whitelist
-  Ubuntu cloud-images mirror + internal registry).
+  Ubuntu cloud-images mirror + internal registry). Partly met: tenants
+  cannot create images at all; only platform admins add them to the image
+  catalog (`/v1/admin/images`).
 - Custom: cloud-init userData must not contain regex patterns matching
   known infra secrets (e.g. `lk1@03az`, `${DCAPI_*}`).
 

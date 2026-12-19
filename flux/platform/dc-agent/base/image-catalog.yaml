@@ -1,0 +1,47 @@
+# The zone's half of dc-api's VM image catalog.
+#
+# dc-api keeps one image catalog for the whole platform and downloads each
+# image into this namespace in every zone (dc-api/internal/imagecatalog). It
+# writes the images through dc-agent, whose generated ClusterRole (rbac.yaml)
+# already covers virtualmachineimages; this file adds the namespace and the
+# read access CDI needs.
+#
+# dc-api builds VM disks as DataVolumes, so CDI's ServiceAccount creates the
+# PVC. Since Harvester v1.9.1, Harvester's PVC webhook checks that whoever
+# creates a PVC from an image can `get` that image. CDI has no such access by
+# default, so without this RoleBinding every VM create fails. The grant is
+# limited to this namespace and to `get`.
+#
+# Flux does not prune the namespace: removing this file or the Kustomization
+# must not delete the zone's images, which running VMs' disks were cloned
+# from. Delete images through the catalog (dcctl admin image delete) instead.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dc-images
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: dc-cdi-image-reader
+rules:
+  - apiGroups: ["harvesterhci.io"]
+    resources: ["virtualmachineimages"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dc-cdi-image-reader
+  namespace: dc-images
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: dc-cdi-image-reader
+subjects:
+  - kind: ServiceAccount
+    name: cdi-sa
+    namespace: harvester-system

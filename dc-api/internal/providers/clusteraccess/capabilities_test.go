@@ -150,29 +150,26 @@ func TestRoutableVerbs_ListRoutedForListFamilies(t *testing.T) {
 	}
 }
 
-// TestRoutableVerbs_ImageRoutesGetListCreate pins the image family's routable set
-// to exactly {Get, List, Create}: the read/list path (resolveImage/ListImages)
-// plus CreateImage's create (the image slice). Delete/Apply/Update must NOT be
-// routable — image deletion and generic apply stay local-only.
-func TestRoutableVerbs_ImageRoutesGetListCreate(t *testing.T) {
+// TestRoutableVerbs_ImageCatalog pins the image family's routable set to
+// exactly {Get, List, Create, Apply, Delete}: the catalog reads, the
+// platform-admin create, the display-name apply and delete. Update must NOT
+// be routable — nothing replaces a whole image object.
+func TestRoutableVerbs_ImageCatalog(t *testing.T) {
 	imgGVR := schema.GroupVersionResource{Group: "harvesterhci.io", Version: "v1beta1", Resource: "virtualmachineimages"}
 	imgVerbs, ok := RoutableVerbs(imgGVR)
 	if !ok {
 		t.Fatal("virtualmachineimages must be an onboarded routable family")
 	}
-	for _, want := range []Verb{VerbGet, VerbList, VerbCreate} {
+	for _, want := range []Verb{VerbGet, VerbList, VerbCreate, VerbApply, VerbDelete} {
 		if !imgVerbs[want] {
 			t.Errorf("virtualmachineimages must route %v, got %v", want, imgVerbs)
 		}
 	}
-	// CreateImage routes VerbCreate but NOT the other write verbs.
-	for _, w := range []Verb{VerbApply, VerbUpdate, VerbDelete} {
-		if imgVerbs[w] {
-			t.Errorf("virtualmachineimages must NOT route %v", w)
-		}
+	if imgVerbs[VerbUpdate] {
+		t.Errorf("virtualmachineimages must NOT route %v", VerbUpdate)
 	}
-	if len(imgVerbs) != 3 {
-		t.Errorf("virtualmachineimages routable set = %v, want exactly {Get, List, Create}", imgVerbs)
+	if len(imgVerbs) != 5 {
+		t.Errorf("virtualmachineimages routable set = %v, want exactly {Get, List, Create, Apply, Delete}", imgVerbs)
 	}
 }
 

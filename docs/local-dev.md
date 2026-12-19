@@ -86,6 +86,7 @@ Before starting, make sure you have:
 | Rancher Harvester cloud credential                      | Rancher UI → Cluster Management → Cloud Credentials → Create → Harvester. Paste the Harvester kubeconfig. Copy the resulting `cattle-global-data:cc-xxxxx` name. |
 | Network reachability                                    | Your workstation must be able to reach both the Harvester and Rancher API endpoints. Usually that means a VPN. |
 | KubeOVN on Harvester                                    | Harvester's bundled `kubeovn-operator` add-on, enabled in Harvester. Check with `kubectl get crd subnets.kubeovn.io` against the Harvester kubeconfig. On a Harvester cluster without the add-on, use the standalone install in [`flux/infrastructure/kube-ovn/`](../flux/infrastructure/kube-ovn/) instead. Never run both. |
+| The `dc-images` namespace and CDI's read access to it    | VMs boot from dc-api's image catalog, kept in this namespace in every zone. The dc-agent Flux base creates it; on a Harvester cluster without that base, apply [`flux/platform/dc-agent/base/image-catalog.yaml`](../flux/platform/dc-agent/base/image-catalog.yaml) once. Another dc-api may already sync its own catalog there: each deployment only changes or deletes the images it created, and yours uses the other's images when they come from the same URL. |
 | An external network for VPC SNAT                        | Either an existing ProviderNetwork and Vlan for dc-api to adopt, whoever created them, or a Linux bridge on Harvester hosts connected to the upstream router, which dc-api claims by creating its own `ProviderNetwork`. Avoid the management bridge ([lessons learned](lessons-learned.md)). See §4 for the precondition check. |
 
 ### What you need from an identity provider
@@ -309,6 +310,9 @@ kubectl get nodes -o yaml | grep -A2 'topology.kubernetes.io/zone'   # node list
 # then SSH to a node and run:
 ip -br link | grep mgmt-br
 
+# The image catalog namespace exists (VM creates wait on it otherwise)
+kubectl get namespace dc-images
+
 # Rancher token works
 curl -sk -u "$DCAPI_RANCHER_TOKEN" "$DCAPI_RANCHER_URL/v3/users?me=true" | jq '.data[0].id'
 ```
@@ -401,7 +405,10 @@ dcctl project set dev
 dcctl project current      # → dev
 ```
 
-You are now ready to create resources. Sample first VM:
+You are now ready to create resources. On its first start dc-api adds
+Ubuntu 24.04, Ubuntu 22.04 and Debian 12 to its image catalog and downloads
+them into `dc-images`; a VM can use an image once `dcctl image list` shows it
+`ready`. Sample first VM:
 
 ```bash
 dcctl vnet create app-net --cidr 10.10.0.0/16
@@ -409,7 +416,7 @@ dcctl subnet create app-sub --vnet app-net --cidr 10.10.0.0/24
 
 dcctl vm create \
   --name web-01 --size medium \
-  --image rancher-infra/ubuntu-22-04 \
+  --image ubuntu-24-04 \
   --vnet app-net --subnet app-sub \
   --save-key ~/.ssh/web-01.pem
 
@@ -448,7 +455,7 @@ curl -sH "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{
     "name": "api-vm-01",
     "size": "medium",
-    "image_name": "rancher-infra/ubuntu-22-04",
+    "image_name": "ubuntu-24-04",
     "vnet_id":   "<vnet-uuid>",
     "subnet_id": "<subnet-uuid>"
   }' \

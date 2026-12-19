@@ -30,9 +30,10 @@ const (
 	ActionBastionWrite  = "compute/bastions/write"
 	ActionBastionDelete = "compute/bastions/delete"
 
-	ActionImageRead   = "compute/images/read"
-	ActionImageWrite  = "compute/images/write"
-	ActionImageDelete = "compute/images/delete"
+	// Images are read-only to tenants. Only platform admins add, change or
+	// delete catalog images (the /v1/admin/.../images routes), so there are no
+	// tenant write or delete actions to grant.
+	ActionImageRead = "compute/images/read"
 )
 
 // ── Network provider ─────────────────────────────────────────────────────────
@@ -153,7 +154,7 @@ var allActions = []string{
 	ActionVMRead, ActionVMWrite, ActionVMDelete, ActionVMStart, ActionVMStop, ActionVMRestart,
 	ActionClusterRead, ActionClusterWrite, ActionClusterDelete, ActionClusterKubeconfigRead,
 	ActionBastionRead, ActionBastionWrite, ActionBastionDelete,
-	ActionImageRead, ActionImageWrite, ActionImageDelete,
+	ActionImageRead,
 	// network
 	ActionVNetRead, ActionVNetWrite, ActionVNetDelete,
 	ActionSubnetRead, ActionSubnetWrite, ActionSubnetDelete,

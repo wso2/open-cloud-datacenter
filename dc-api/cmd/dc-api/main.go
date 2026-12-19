@@ -30,6 +30,7 @@ import (
 	"github.com/wso2/dc-api/internal/config"
 	"github.com/wso2/dc-api/internal/db"
 	"github.com/wso2/dc-api/internal/directory"
+	"github.com/wso2/dc-api/internal/imagecatalog"
 	"github.com/wso2/dc-api/internal/providers"
 	"github.com/wso2/dc-api/internal/providers/common"
 	"github.com/wso2/dc-api/internal/providers/dbaas"
@@ -419,6 +420,42 @@ func main() {
 	// case every resource resolves to the same local set (the cache hit).
 	go reconciler.New(repo, provReg, log.Logger).Run(ctx)
 
+	// ── VM image catalog ─────────────────────────────────────────────────────
+	// One catalog for every zone, in the database (image_catalog), managed by
+	// platform admins. A new deployment starts with a few standard images
+	// unless DCAPI_IMAGE_CATALOG_SEED=false; that happens once per database.
+	// The sync then downloads every catalog image into every zone's Harvester
+	// cluster (namespace dc-images) and removes images that leave the catalog.
+	// It runs every few minutes, when a dc-agent connects (a new zone, or one
+	// coming back) and after every admin change.
+	if cfg.ImageCatalogSeed {
+		seedCtx, seedCancel := context.WithTimeout(ctx, 30*time.Second)
+		seeded, err := repo.SeedCatalogImages(seedCtx, imagecatalog.Builtins)
+		seedCancel()
+		switch {
+		case err != nil:
+			log.Error().Err(err).Msg("add built-in images to the image catalog")
+		case seeded:
+			log.Info().Int("images", len(imagecatalog.Builtins)).Msg("added built-in images to the new image catalog")
+		}
+	}
+	// Bastions and database VMs boot from catalog images too. A setting left
+	// in the old "<namespace>/<name>" form from before the catalog points
+	// outside it, and those creates would fail.
+	for _, setting := range []struct{ env, value string }{
+		{"DCAPI_BASTION_IMAGE", cfg.BastionImage},
+		{"DCAPI_DBAAS_OS_IMAGE", cfg.DBaaSOSImage},
+	} {
+		if setting.value != "" && !strings.HasPrefix(setting.value, imagecatalog.Namespace+"/") {
+			log.Warn().Str("setting", setting.env).Str("value", setting.value).
+				Msg("image setting is outside the image catalog; set it to " + imagecatalog.Namespace + "/<name> or unset it to use the default")
+		}
+	}
+	imageSync := imagecatalog.NewSyncer(repo, provReg,
+		imagecatalog.ZonesFrom(cfg.LocalRegion, cfg.LocalZone, imagecatalog.AgentZones(repo)), log.Logger)
+	agentRegistry.OnConnect(func(_, _ string) { imageSync.Kick() })
+	go imageSync.Run(ctx)
+
 	// ── F21: build infra-reserved-NAD set + sanity-check operator config ─────
 	// Build a set from DCAPI_INFRA_RESERVED_NADS, then assert that the
 	// operator hasn't pointed the bastion or cluster mgmt NIC at a NAD they
@@ -541,6 +578,7 @@ func main() {
 		// validation warning (the colombo-vs-zone-1 loud check).
 		LocalRegion:      cfg.LocalRegion,
 		LocalZone:        cfg.LocalZone,
+		ImageCatalogKick: imageSync.Kick,
 		AgentRouteReads:  cfg.AgentRouteReads,
 		AgentRouteWrites: cfg.AgentRouteWrites,
 		Tasks:            tasks,
