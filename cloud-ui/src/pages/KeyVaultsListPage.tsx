@@ -90,7 +90,7 @@ export default function KeyVaultsListPage() {
   const onDelete = async (kv: KeyVault) => {
     const ok = await confirmDialog({
       title: `Delete key vault "${kv.name}"?`,
-      body: `Soft-delete will keep secrets recoverable for ${kv.soft_delete_days} days. Workloads that authenticate against this vault will lose access immediately.`,
+      body: "This permanently deletes the vault and every secret in it. Unlike a deleted secret, a deleted vault cannot be restored. Workloads using this vault's credentials lose access immediately.",
       confirmLabel: 'Delete',
       destructive: true,
       typeToConfirm: kv.name,
