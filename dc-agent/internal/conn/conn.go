@@ -55,6 +55,11 @@ type Config struct {
 	Endpoint string
 	// Token is the agent credential, sent as "Authorization: Bearer <token>".
 	Token string
+	// TokenSource, when set, is called before every dial and its result is
+	// sent in place of Token. It lets a rotated credential (e.g. a mounted
+	// Secret file the kubelet refreshed) take effect on the next reconnect
+	// without restarting the process.
+	TokenSource func() string
 	// Region and Zone identify where this agent runs; sent in the hello frame.
 	Region string
 	Zone   string
@@ -283,8 +288,12 @@ func (r *Runner) dial(ctx context.Context) (*websocket.Conn, error) {
 	dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
 
+	token := r.cfg.Token
+	if r.cfg.TokenSource != nil {
+		token = r.cfg.TokenSource()
+	}
 	header := http.Header{}
-	header.Set("Authorization", "Bearer "+r.cfg.Token)
+	header.Set("Authorization", "Bearer "+token)
 	// A stable, identifiable User-Agent (dc-agent/<version>) so the connect
 	// traffic is recognizable in edge/CDN logs and rules rather than appearing
 	// as a generic Go WebSocket client — mirrors dcctl's User-Agent.
