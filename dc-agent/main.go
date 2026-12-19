@@ -51,9 +51,14 @@ const tokenPrefix = "dcagent_"
 type config struct {
 	endpoint string // DCAGENT_ENDPOINT  e.g. wss://controlplane.example.com/v1/agent/ws
 	token    string // DCAGENT_TOKEN     bearer token, "dcagent_…"
-	region   string // DCAGENT_REGION    region identifier, e.g. "lk"
-	zone     string // DCAGENT_ZONE      zone within the region, e.g. "zone-1"
-	logLevel string // DCAGENT_LOG_LEVEL trace|debug|info|warn|error (default info)
+	// tokenFile (DCAGENT_TOKEN_FILE) is optional: a file holding the token,
+	// typically a mounted Secret. When set it wins over DCAGENT_TOKEN and is
+	// re-read before every dial, so a rotated Secret takes effect on the next
+	// reconnect without a restart.
+	tokenFile string
+	region    string // DCAGENT_REGION    region identifier, e.g. "lk"
+	zone      string // DCAGENT_ZONE      zone within the region, e.g. "zone-1"
+	logLevel  string // DCAGENT_LOG_LEVEL trace|debug|info|warn|error (default info)
 	// kubeconfig (DCAGENT_KUBECONFIG) is optional: empty uses the in-cluster
 	// ServiceAccount (production); a path loads that kubeconfig (local dev, e.g.
 	// the agent on a laptop pointed at Harvester). No cluster access → the agent
@@ -67,6 +72,7 @@ func loadConfig() (config, error) {
 	cfg := config{
 		endpoint:   os.Getenv("DCAGENT_ENDPOINT"),
 		token:      os.Getenv("DCAGENT_TOKEN"),
+		tokenFile:  os.Getenv("DCAGENT_TOKEN_FILE"),
 		region:     os.Getenv("DCAGENT_REGION"),
 		zone:       os.Getenv("DCAGENT_ZONE"),
 		logLevel:   os.Getenv("DCAGENT_LOG_LEVEL"),
@@ -90,11 +96,22 @@ func loadConfig() (config, error) {
 		}
 	}
 
+	tokenVar := "DCAGENT_TOKEN"
+	if cfg.tokenFile != "" {
+		tokenVar = "DCAGENT_TOKEN_FILE"
+		tok, err := readTokenFile(cfg.tokenFile)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("DCAGENT_TOKEN_FILE: %v", err))
+		}
+		cfg.token = tok
+	}
 	switch {
+	case cfg.token == "" && cfg.tokenFile == "":
+		problems = append(problems, "DCAGENT_TOKEN (or DCAGENT_TOKEN_FILE) is required")
 	case cfg.token == "":
-		problems = append(problems, "DCAGENT_TOKEN is required")
+		// The read error above already explains it.
 	case !strings.HasPrefix(cfg.token, tokenPrefix):
-		problems = append(problems, fmt.Sprintf("DCAGENT_TOKEN must start with %q (control-plane-minted agent token)", tokenPrefix))
+		problems = append(problems, fmt.Sprintf("%s must hold a token starting with %q (control-plane-minted agent token)", tokenVar, tokenPrefix))
 	}
 
 	// DCAGENT_REGION / DCAGENT_ZONE are NO LONGER required for identity.
@@ -116,6 +133,53 @@ func loadConfig() (config, error) {
 		return config{}, fmt.Errorf("invalid configuration:\n  - %s", strings.Join(problems, "\n  - "))
 	}
 	return cfg, nil
+}
+
+// readTokenFile returns the token held in path, without surrounding
+// whitespace (a trailing newline is common in hand-made Secrets).
+func readTokenFile(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	tok := strings.TrimSpace(string(b))
+	if tok == "" {
+		return "", fmt.Errorf("%s is empty", path)
+	}
+	return tok, nil
+}
+
+// fileToken re-reads the token file on every call, so a Secret the kubelet
+// refreshed is picked up on the next dial. If a read fails or yields a token
+// without the agent prefix, it logs once per distinct problem and keeps
+// sending the last good token rather than dialling with garbage.
+type fileToken struct {
+	path    string
+	last    string
+	lastErr string
+	log     zerolog.Logger
+}
+
+func (f *fileToken) Token() string {
+	tok, err := readTokenFile(f.path)
+	if err == nil && !strings.HasPrefix(tok, tokenPrefix) {
+		err = fmt.Errorf("token in %s does not start with %q", f.path, tokenPrefix)
+	}
+	if err != nil {
+		if msg := err.Error(); msg != f.lastErr {
+			f.lastErr = msg
+			f.log.Warn().Err(err).Msg("cannot read the agent token file; keeping the last good token")
+		}
+		return f.last
+	}
+	f.lastErr = ""
+	if tok != f.last {
+		if f.last != "" {
+			f.log.Info().Str("path", f.path).Msg("agent token file changed; using the new token")
+		}
+		f.last = tok
+	}
+	return f.last
 }
 
 func main() {
@@ -186,9 +250,15 @@ func main() {
 
 	// ── Connection loop ───────────────────────────────────────────────────────
 	// Runs until the context is cancelled, reconnecting on any failure.
+	var tokenSource func() string
+	if cfg.tokenFile != "" {
+		ft := &fileToken{path: cfg.tokenFile, last: cfg.token, log: logger}
+		tokenSource = ft.Token
+	}
 	runner := conn.NewRunner(conn.Config{
 		Endpoint:         cfg.endpoint,
 		Token:            cfg.token,
+		TokenSource:      tokenSource,
 		Region:           cfg.region,
 		Zone:             cfg.zone,
 		Version:          version,

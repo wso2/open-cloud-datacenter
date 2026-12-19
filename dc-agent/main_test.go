@@ -25,8 +25,8 @@ type recordingExecutor struct {
 	executor.Stub
 
 	applyManifest json.RawMessage
-	applyFM        string
-	applyForce     bool
+	applyFM       string
+	applyForce    bool
 
 	deleteRef    executor.ResourceRef
 	deletePolicy string
@@ -478,6 +478,7 @@ func TestLoadConfig_ZoneRegionFlowThroughWhenSet(t *testing.T) {
 // would Fatal in main). Dropping the zone requirement must not weaken this.
 func TestLoadConfig_TokenStillRequired(t *testing.T) {
 	t.Setenv("DCAGENT_ENDPOINT", "wss://cp.example.com/v1/agent/ws")
+	t.Setenv("DCAGENT_TOKEN_FILE", "")
 	t.Setenv("DCAGENT_REGION", "")
 	t.Setenv("DCAGENT_ZONE", "")
 	t.Setenv("DCAGENT_LOG_LEVEL", "")

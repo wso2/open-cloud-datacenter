@@ -62,7 +62,8 @@ reporting every problem at once.
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `DCAGENT_ENDPOINT` | yes | — | Control-plane agent-channel URL, e.g. `wss://connect.<domain>/v1/agent/ws`. This is the dedicated **connect** host (not the human/API host), which must not sit behind a bot/JS challenge. Scheme must be `wss` (`ws` allowed for local dev). |
-| `DCAGENT_TOKEN` | yes | — | Agent bearer token minted by the control plane — `dcctl admin agent-token create --region <r> --zone <z>` (`POST /v1/admin/regions/{region}/zones/{zone}/agent-token`, platform admins only). Must start with `dcagent_`. |
+| `DCAGENT_TOKEN` | yes, unless `DCAGENT_TOKEN_FILE` is set | — | Agent bearer token minted by the control plane — `dcctl admin agent-token create --region <r> --zone <z>` (`POST /v1/admin/regions/{region}/zones/{zone}/agent-token`, platform admins only). Must start with `dcagent_`. Read once at startup: a new value needs a restart. |
+| `DCAGENT_TOKEN_FILE` | no | — | Path to a file holding the token, usually a mounted Secret. Wins over `DCAGENT_TOKEN` and is re-read before every connection attempt, so a rotated Secret is used on the next reconnect with no restart. If the file later goes missing or holds a bad token, the agent keeps the last good one and logs a warning. The Flux base sets it. |
 | `DCAGENT_REGION` | **deprecated / ignored** | — | The agent's region is derived from its token (the control plane's `agent_tokens` row), not from this env. Still read and sent in the `hello` frame for back-compat, but ignored for identity; a one-time deprecation warning logs if set. Safe to remove. |
 | `DCAGENT_ZONE` | **deprecated / ignored** | — | The agent's zone is derived from its token, not from this env. Still read and sent in `hello` for back-compat, ignored for identity; logs a deprecation warning if set. Safe to remove. |
 | `DCAGENT_LOG_LEVEL` | no | `info` | `trace`, `debug`, `info`, `warn`, or `error`. |

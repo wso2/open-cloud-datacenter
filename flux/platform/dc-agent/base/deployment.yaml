@@ -33,11 +33,23 @@ spec:
             - configMapRef:
                 name: dc-agent-config
           env:
+            # The agent re-reads DCAGENT_TOKEN_FILE before every dial. The
+            # kubelet refreshes a mounted Secret within about a minute, so a
+            # new token is used on the next reconnect with no restart. (An
+            # env var is fixed when the container starts.) DCAGENT_TOKEN stays
+            # for images that predate DCAGENT_TOKEN_FILE.
+            - name: DCAGENT_TOKEN_FILE
+              value: /var/run/secrets/dc-agent/token
             - name: DCAGENT_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: dc-agent-token
                   key: DCAGENT_TOKEN
+          volumeMounts:
+            # No subPath: a subPath mount is never refreshed.
+            - name: token
+              mountPath: /var/run/secrets/dc-agent
+              readOnly: true
           resources:
             requests:
               cpu: 10m
@@ -50,3 +62,10 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+      volumes:
+        - name: token
+          secret:
+            secretName: dc-agent-token
+            items:
+              - key: DCAGENT_TOKEN
+                path: token
