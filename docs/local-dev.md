@@ -408,7 +408,15 @@ dcctl project current      # → dev
 You are now ready to create resources. On its first start dc-api adds
 Ubuntu 24.04, Ubuntu 22.04 and Debian 12 to its image catalog and downloads
 them into `dc-images`; a VM can use an image once `dcctl image list` shows it
-`ready`. Sample first VM:
+`ready`.
+
+An `.env` made before the image catalog sets `DCAPI_BASTION_IMAGE` and
+`DCAPI_DBAAS_OS_IMAGE` to `rancher-infra/ubuntu-22-04`, and bootstrap never
+overwrites it. That image is outside the catalog: dc-api warns at start-up,
+and bastion creates fail. Set both to `dc-images/ubuntu-22-04`, or delete
+the two lines to use that default.
+
+Sample first VM:
 
 ```bash
 dcctl vnet create app-net --cidr 10.10.0.0/16

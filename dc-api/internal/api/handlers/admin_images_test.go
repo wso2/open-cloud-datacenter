@@ -234,6 +234,7 @@ func TestAdminImages_CreateValidation(t *testing.T) {
 		{"name not a DNS label", `{"name":"Ubuntu_24","display_name":"U","url":"https://x/y.img"}`, "DNS label"},
 		{"missing display name", `{"name":"u","display_name":" ","url":"https://x/y.img"}`, "display_name is required"},
 		{"display name too long", `{"name":"u","display_name":"` + strings.Repeat("a", 129) + `","url":"https://x/y.img"}`, "at most 128"},
+		{"display name too long in characters", `{"name":"u","display_name":"` + strings.Repeat("界", 129) + `","url":"https://x/y.img"}`, "at most 128"},
 		{"display name with a slash", `{"name":"u","display_name":"Ubuntu / minimal","url":"https://x/y.img"}`, "must not contain '/'"},
 		{"missing url", `{"name":"u","display_name":"U"}`, "url is required"},
 		{"file url", `{"name":"u","display_name":"U","url":"file:///etc/passwd"}`, "http or https"},
@@ -253,6 +254,17 @@ func TestAdminImages_CreateValidation(t *testing.T) {
 				t.Errorf("invalid request changed the catalog: %v", store.images)
 			}
 		})
+	}
+}
+
+// The limit counts characters, not bytes: 128 three-byte characters fit.
+func TestAdminImages_DisplayNameLimitCountsCharacters(t *testing.T) {
+	kicks := 0
+	h := newTestAdminImages(newFakeCatalogStore(), &kicks)
+	rr := httptest.NewRecorder()
+	h.Create(rr, adminImgRequest(http.MethodPost, "", `{"name":"u","display_name":"`+strings.Repeat("界", 128)+`","url":"https://x/y.img"}`, true))
+	if rr.Code != http.StatusAccepted {
+		t.Errorf("status = %d, want 202; body %s", rr.Code, rr.Body)
 	}
 }
 
@@ -341,6 +353,22 @@ func TestAdminImages_ListShowsZoneStatus(t *testing.T) {
 		if status[k] != v {
 			t.Errorf("%s = %q, want %q (all: %v)", k, status[k], v, status)
 		}
+	}
+}
+
+// Without the zone list, a 200 would silently leave zones out of the view.
+func TestAdminImages_ListFailsWithoutZones(t *testing.T) {
+	resolve := resolverFunc(func(string, string) (*providers.ProviderSet, error) {
+		return &providers.ProviderSet{Compute: &fakeZoneImages{}}, nil
+	})
+	zones := func(context.Context) ([]imagecatalog.Zone, error) {
+		return []imagecatalog.Zone{{Region: "lk", Zone: "zone-1"}}, errors.New("regions table unreadable")
+	}
+	h := NewAdminImageHandler(newFakeCatalogStore(ubuntu), resolve, zones, nil, zerolog.Nop())
+	rr := httptest.NewRecorder()
+	h.List(rr, adminImgRequest(http.MethodGet, "", "", true))
+	if rr.Code != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500; body %s", rr.Code, rr.Body)
 	}
 }
 

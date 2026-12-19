@@ -522,6 +522,9 @@ The zones download from the image URLs directly, so they need to reach
 `cloud-images.ubuntu.com` and `cloud.debian.org`. Where they can't, set
 `DCAPI_IMAGE_CATALOG_SEED=false` before dc-api first starts and add
 images from a mirror the zones can reach with `dcctl admin image create`.
+Bastions and database VMs boot from `ubuntu-22-04` by default
+(`DCAPI_BASTION_IMAGE`, `DCAPI_DBAAS_OS_IMAGE`): add the mirrored copy
+under that name, or point both settings at another catalog image.
 
 ---
 

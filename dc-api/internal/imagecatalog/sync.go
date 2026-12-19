@@ -28,7 +28,6 @@ package imagecatalog
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"time"
 
@@ -212,7 +211,10 @@ func (s *Syncer) syncZone(ctx context.Context, z Zone, desired []models.CatalogI
 		img, ok := have[d.Name]
 		switch {
 		case !ok:
-			if _, err := set.Compute.CreateImage(ctx, d, s.catalogID); err != nil && !k8serrors.IsAlreadyExists(err) {
+			// A new copy gets the full back-off if it fails, even when an
+			// earlier copy's failure was still being timed.
+			delete(s.failedSince, key)
+			if err := set.Compute.CreateImage(ctx, d, s.catalogID); err != nil && !k8serrors.IsAlreadyExists(err) {
 				log.Warn().Err(err).Str("image", d.Name).Msg("download catalog image")
 				continue
 			}
@@ -235,7 +237,7 @@ func (s *Syncer) syncZone(ctx context.Context, z Zone, desired []models.CatalogI
 			delete(s.failedSince, key)
 			s.clear(key)
 			if img.DisplayName != d.DisplayName {
-				if _, err := set.Compute.UpdateImage(ctx, d.Name, d.DisplayName); err != nil {
+				if err := set.Compute.UpdateImage(ctx, d.Name, d.DisplayName); err != nil {
 					log.Warn().Err(err).Str("image", d.Name).Msg("update image display name")
 				}
 			}
@@ -254,9 +256,7 @@ func (s *Syncer) syncZone(ctx context.Context, z Zone, desired []models.CatalogI
 // refuses while a disk still uses the image; that is logged once and the next
 // pass tries again.
 func (s *Syncer) deleteImage(ctx context.Context, log zerolog.Logger, compute providers.ComputeProvider, key, name, why string) {
-	err := compute.DeleteImage(ctx, name)
-	var nf *providers.NotFoundError
-	if err != nil && !errors.As(err, &nf) {
+	if err := compute.DeleteImage(ctx, name); err != nil {
 		s.note(log, key, "delete-refused", why+": the zone refused the delete (usually a disk still uses the image); retrying each pass", name, err)
 		return
 	}

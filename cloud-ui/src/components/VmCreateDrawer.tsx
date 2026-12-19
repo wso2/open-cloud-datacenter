@@ -180,6 +180,12 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
       return (data ?? []) as Image[];
     },
+    // Poll while an image is still on its way, so it becomes selectable
+    // without reopening the drawer.
+    refetchInterval: (query) => {
+      const data = query.state.data as Image[] | undefined;
+      return data?.some((i) => i.status === 'pending' || i.status === 'importing') ? 15000 : false;
+    },
   });
 
   // Same auto-refetch trick: poll while any subnet is PENDING.
@@ -269,7 +275,9 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
   // ── Derived / validation ──────────────────────────────────────────────────
 
   const selectedSize = SIZES.find((s) => s.id === size)!;
-  const selectedImage = imagesQuery.data?.find((i) => i.id === imageId);
+  // A selection counts only while it is ready in the destination zone, whose
+  // image list changes with the VNet.
+  const selectedImage = imagesQuery.data?.find((i) => i.id === imageId && i.status === 'ready');
   const selectedNetwork = networksQuery.data?.find((n) => n.id === networkId);
   const selectedVnet = vnetsQuery.data?.find((v) => v.id === vnetId);
   const selectedSubnet = subnetsQuery.data?.find((s) => s.id === subnetId);
@@ -291,8 +299,11 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
     validationIssues.push({ message: 'VM name is missing or invalid', targetStep: STEP_BASICS });
   if (!size)
     validationIssues.push({ message: 'No size selected', targetStep: STEP_SIZE });
-  if (!imageId)
-    validationIssues.push({ message: 'No image selected', targetStep: STEP_IMAGE_NET });
+  if (!selectedImage)
+    validationIssues.push({
+      message: imageId ? "The selected image isn't ready in this zone" : 'No image selected',
+      targetStep: STEP_IMAGE_NET,
+    });
   if (!networkReady)
     validationIssues.push({
       message:
@@ -456,7 +467,7 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
                     ? 'Select an image'
                     : 'No images ready yet'
               }
-              value={imageId}
+              value={selectedImage ? imageId : ''}
               onChange={setImageId}
               options={(imagesQuery.data ?? [])
                 .filter((i) => i.status === 'ready')

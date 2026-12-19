@@ -61,32 +61,28 @@ func (z *fakeZone) ListImages(context.Context) ([]*models.Image, error) {
 	return out, nil
 }
 
-func (z *fakeZone) CreateImage(_ context.Context, c models.CatalogImage, catalogID string) (*models.Image, error) {
+func (z *fakeZone) CreateImage(_ context.Context, c models.CatalogImage, catalogID string) error {
 	z.creates++
 	if z.createErr != nil {
-		return nil, z.createErr
+		return z.createErr
 	}
 	if _, ok := z.images[c.Name]; ok {
-		return nil, k8serrors.NewAlreadyExists(schema.GroupResource{Group: "harvesterhci.io", Resource: "virtualmachineimages"}, c.Name)
+		return k8serrors.NewAlreadyExists(schema.GroupResource{Group: "harvesterhci.io", Resource: "virtualmachineimages"}, c.Name)
 	}
-	img := &models.Image{Name: c.Name, DisplayName: c.DisplayName, URL: c.URL, Status: models.ImageStatusImporting, CatalogID: catalogID}
-	z.images[c.Name] = img
-	return img, nil
+	z.images[c.Name] = &models.Image{Name: c.Name, DisplayName: c.DisplayName, URL: c.URL, Status: models.ImageStatusImporting, CatalogID: catalogID}
+	return nil
 }
 
-func (z *fakeZone) UpdateImage(_ context.Context, name, displayName string) (*models.Image, error) {
+func (z *fakeZone) UpdateImage(_ context.Context, name, displayName string) error {
 	z.updates++
 	z.images[name].DisplayName = displayName
-	return z.images[name], nil
+	return nil
 }
 
 func (z *fakeZone) DeleteImage(_ context.Context, name string) error {
 	z.deletes++
 	if z.inUse[name] {
 		return k8serrors.NewInvalid(schema.GroupKind{Group: "harvesterhci.io", Kind: "VirtualMachineImage"}, name, nil)
-	}
-	if _, ok := z.images[name]; !ok {
-		return &providers.NotFoundError{Kind: "image", Name: name}
 	}
 	delete(z.images, name)
 	return nil
@@ -237,6 +233,26 @@ func TestSyncer_RetriesFailedDownloadAfterBackoff(t *testing.T) {
 	s.Pass(context.Background()) // downloads it again
 	if img := zone.images["ubuntu-24-04"]; img == nil || img.Status != models.ImageStatusImporting {
 		t.Errorf("failed image not downloaded again: %+v", img)
+	}
+}
+
+// A failed copy that disappears (deleted by hand, or a delete whose reply was
+// lost) is downloaded again, and the new copy gets the full back-off if it
+// fails too: the old copy's timer must not carry over and delete it at once.
+func TestSyncer_NewCopyGetsItsOwnBackoff(t *testing.T) {
+	zone := newFakeZone(ours(ubuntu, models.ImageStatusFailed))
+	s := newTestSyncer(&fakeStore{images: []models.CatalogImage{ubuntu}}, map[string]*fakeZone{"zone-1": zone})
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return now }
+
+	s.Pass(context.Background()) // first seen failed: start the clock
+	delete(zone.images, "ubuntu-24-04")
+	now = now.Add(DefaultFailedRetry)
+	s.Pass(context.Background()) // missing: downloads a new copy
+	zone.images["ubuntu-24-04"].Status = models.ImageStatusFailed
+	s.Pass(context.Background()) // the new copy failed: start a new clock
+	if zone.deletes != 0 || zone.images["ubuntu-24-04"] == nil {
+		t.Fatalf("new copy deleted on its first failure (%d deletes); want the full back-off", zone.deletes)
 	}
 }
 

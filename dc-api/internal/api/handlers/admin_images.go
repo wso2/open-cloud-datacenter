@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/rs/zerolog"
@@ -91,7 +92,10 @@ func (h *AdminImageHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	zones, err := h.zones(r.Context())
 	if err != nil {
-		h.log.Warn().Err(err).Msg("list zones for image status")
+		// Without the zone list the response would silently leave zones out.
+		h.log.Error().Err(err).Msg("list zones for image status")
+		writeError(w, http.StatusInternalServerError, "failed to list zones")
+		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), zoneStatusTimeout)
 	defer cancel()
@@ -228,7 +232,7 @@ func validateImageDisplayName(displayName string) string {
 	if strings.TrimSpace(displayName) == "" {
 		return "display_name is required"
 	}
-	if len(displayName) > maxImageDisplayNameLen {
+	if utf8.RuneCountInString(displayName) > maxImageDisplayNameLen {
 		return "display_name must be at most 128 characters"
 	}
 	// Image references read "<namespace>/<name>" as an ID, so a display name

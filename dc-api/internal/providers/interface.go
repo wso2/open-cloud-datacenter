@@ -61,15 +61,17 @@ type ComputeProvider interface {
 
 	// CreateImage downloads a catalog image into the zone, under its name and
 	// labelled with catalogID (models.ImageCatalogLabel). It refuses an
-	// existing name. The image is returned while it may still be importing;
-	// poll GetImage for its status. Only the catalog sync calls it.
-	CreateImage(ctx context.Context, img models.CatalogImage, catalogID string) (*models.Image, error)
+	// existing name. The download continues after it returns; poll GetImage
+	// for its status. Only the catalog sync calls it.
+	CreateImage(ctx context.Context, img models.CatalogImage, catalogID string) error
 
-	// UpdateImage changes a catalog image's display name. Platform-admin only.
-	UpdateImage(ctx context.Context, name, displayName string) (*models.Image, error)
+	// UpdateImage changes a catalog image's display name. Only the catalog
+	// sync calls it.
+	UpdateImage(ctx context.Context, name, displayName string) error
 
-	// DeleteImage removes an image from the catalog. The provider refuses while
-	// a volume still uses the image. Platform-admin only.
+	// DeleteImage removes a catalog image from the zone. The provider refuses
+	// while a volume still uses the image. Deleting a missing image succeeds.
+	// Only the catalog sync calls it.
 	DeleteImage(ctx context.Context, name string) error
 
 	// ListNetworks returns all VM networks available in the provider.

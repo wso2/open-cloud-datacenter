@@ -237,6 +237,12 @@ export default function ClusterCreateDrawer({
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
       return (data ?? []) as Image[];
     },
+    // Poll while an image is still on its way, so it becomes selectable
+    // without reopening the drawer.
+    refetchInterval: (query) => {
+      const data = query.state.data as Image[] | undefined;
+      return data?.some((i) => i.status === 'pending' || i.status === 'importing') ? 15000 : false;
+    },
   });
 
   const subnetsQuery = useQuery({
@@ -395,7 +401,9 @@ export default function ClusterCreateDrawer({
   // ── Derived / validation ──────────────────────────────────────────────────
 
   const selectedSysSize = SIZES.find((s) => s.id === sysSize)!;
-  const selectedImage = imagesQuery.data?.find((i) => i.id === imageId);
+  // A selection counts only while it is ready in the destination zone, whose
+  // image list changes with the VNet.
+  const selectedImage = imagesQuery.data?.find((i) => i.id === imageId && i.status === 'ready');
   const selectedNetwork = networksQuery.data?.find((n) => n.id === networkId);
   const selectedVnet = vnetsQuery.data?.find((v) => v.id === vnetId);
   const selectedSubnet = subnetsQuery.data?.find((s) => s.id === subnetId);
@@ -419,8 +427,11 @@ export default function ClusterCreateDrawer({
     validationIssues.push({ message: 'Cluster name is missing or invalid', targetStep: STEP_BASICS });
   if (!sysSize || ![1, 3, 5].includes(sysCount))
     validationIssues.push({ message: 'System pool configuration is incomplete', targetStep: STEP_SYSTEM });
-  if (!imageId)
-    validationIssues.push({ message: 'No image selected', targetStep: STEP_IMAGE_NET });
+  if (!selectedImage)
+    validationIssues.push({
+      message: imageId ? "The selected image isn't ready in this zone" : 'No image selected',
+      targetStep: STEP_IMAGE_NET,
+    });
   if (!k8sVersion)
     validationIssues.push({ message: 'No Kubernetes version selected', targetStep: STEP_IMAGE_NET });
   if (!networkReady)
@@ -820,7 +831,7 @@ export default function ClusterCreateDrawer({
                     ? 'Select an image'
                     : 'No images ready yet'
               }
-              value={imageId}
+              value={selectedImage ? imageId : ''}
               onChange={setImageId}
               options={(imagesQuery.data ?? [])
                 .filter((i) => i.status === 'ready')

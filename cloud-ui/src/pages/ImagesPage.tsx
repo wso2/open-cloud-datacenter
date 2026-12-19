@@ -69,6 +69,7 @@ export default function ImagesPage() {
 
   const images = imagesQuery.data ?? [];
   const count = images.length;
+  const ready = images.filter((i) => i.status === 'ready').length;
 
   return (
     <PageContent>
@@ -77,7 +78,7 @@ export default function ImagesPage() {
         <PageTitle.SubHeader>
           {imagesQuery.isLoading
             ? 'Loading…'
-            : `${count} image${count === 1 ? '' : 's'} available for VM and cluster creation`}
+            : `${count} image${count === 1 ? '' : 's'} in the catalog, ${ready} ready for VM and cluster creation`}
         </PageTitle.SubHeader>
         <PageTitle.Actions>
           <Button

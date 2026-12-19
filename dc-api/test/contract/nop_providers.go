@@ -31,12 +31,8 @@ func (nopCompute) ListVMs(context.Context, string, string) ([]*models.Resource, 
 func (nopCompute) ListNetworks(context.Context) ([]*models.Network, error)    { return nil, errNop }
 func (nopCompute) ListImages(context.Context) ([]*models.Image, error)        { return nil, errNop }
 func (nopCompute) GetImage(context.Context, string) (*models.Image, error)      { return nil, errNop }
-func (nopCompute) CreateImage(context.Context, models.CatalogImage, string) (*models.Image, error) {
-	return nil, errNop
-}
-func (nopCompute) UpdateImage(context.Context, string, string) (*models.Image, error) {
-	return nil, errNop
-}
+func (nopCompute) CreateImage(context.Context, models.CatalogImage, string) error { return errNop }
+func (nopCompute) UpdateImage(context.Context, string, string) error              { return errNop }
 func (nopCompute) DeleteImage(context.Context, string) error { return errNop }
 
 // ── Cluster ─────────────────────────────────────────────────────────────────

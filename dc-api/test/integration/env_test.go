@@ -631,11 +631,11 @@ func (n *nopComputeProvider) ListImages(_ context.Context) ([]*models.Image, err
 func (n *nopComputeProvider) GetImage(_ context.Context, _ string) (*models.Image, error) {
 	return nil, fmt.Errorf("nop")
 }
-func (n *nopComputeProvider) CreateImage(_ context.Context, _ models.CatalogImage, _ string) (*models.Image, error) {
-	return nil, fmt.Errorf("nop")
+func (n *nopComputeProvider) CreateImage(_ context.Context, _ models.CatalogImage, _ string) error {
+	return fmt.Errorf("nop")
 }
-func (n *nopComputeProvider) UpdateImage(_ context.Context, _, _ string) (*models.Image, error) {
-	return nil, fmt.Errorf("nop")
+func (n *nopComputeProvider) UpdateImage(_ context.Context, _, _ string) error {
+	return fmt.Errorf("nop")
 }
 func (n *nopComputeProvider) DeleteImage(_ context.Context, _ string) error {
 	return fmt.Errorf("nop")

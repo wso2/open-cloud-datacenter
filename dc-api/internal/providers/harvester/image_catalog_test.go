@@ -126,7 +126,7 @@ func TestCreateImage_CatalogNamespaceWithCallerName(t *testing.T) {
 	// A REMOTE client has no dynamic; every op must go through the accessor.
 	c := NewRemoteClient(rec, "lk", "zone-1")
 
-	img, err := c.CreateImage(context.Background(), models.CatalogImage{Name: "ubuntu-24-04", DisplayName: "Ubuntu 24.04 LTS", URL: "https://example.com/noble.img"}, "catalog-a")
+	err := c.CreateImage(context.Background(), models.CatalogImage{Name: "ubuntu-24-04", DisplayName: "Ubuntu 24.04 LTS", URL: "https://example.com/noble.img"}, "catalog-a")
 	if err != nil {
 		t.Fatalf("CreateImage: %v", err)
 	}
@@ -151,10 +151,6 @@ func TestCreateImage_CatalogNamespaceWithCallerName(t *testing.T) {
 	if dn != "Ubuntu 24.04 LTS" || url != "https://example.com/noble.img" || st != "download" {
 		t.Errorf("spec = {displayName:%q url:%q sourceType:%q}", dn, url, st)
 	}
-	if img.ID != "dc-images/ubuntu-24-04" || img.Name != "ubuntu-24-04" || img.Status != models.ImageStatusImporting ||
-		img.CatalogID != "catalog-a" || img.URL != "https://example.com/noble.img" {
-		t.Errorf("image = %+v, want dc-images/ubuntu-24-04, importing, owned by catalog-a, from noble.img", img)
-	}
 }
 
 // The agent path creates by server-side apply, which would overwrite an image
@@ -163,7 +159,7 @@ func TestCreateImage_RefusesExistingName(t *testing.T) {
 	rec := &recordingImageAccessor{existing: map[string]bool{"ubuntu-24-04": true}}
 	c := NewRemoteClient(rec, "lk", "zone-1")
 
-	_, err := c.CreateImage(context.Background(), models.CatalogImage{Name: "ubuntu-24-04", DisplayName: "Ubuntu", URL: "https://example.com/a"}, "catalog-a")
+	err := c.CreateImage(context.Background(), models.CatalogImage{Name: "ubuntu-24-04", DisplayName: "Ubuntu", URL: "https://example.com/a"}, "catalog-a")
 	if !k8serrors.IsAlreadyExists(err) {
 		t.Fatalf("CreateImage over an existing name: err = %v, want AlreadyExists", err)
 	}
@@ -195,7 +191,7 @@ func TestCreateImage_Routed_TogglesBetweenAgentAndDirect(t *testing.T) {
 			agent := &recordingImageAccessor{}
 			direct := &recordingImageAccessor{}
 			c := &Client{access: newRouted(agent, direct, tc.allow)}
-			if _, err := c.CreateImage(context.Background(), models.CatalogImage{Name: "ubuntu", DisplayName: "Ubuntu", URL: "https://example.com/a"}, "catalog-a"); err != nil {
+			if err := c.CreateImage(context.Background(), models.CatalogImage{Name: "ubuntu", DisplayName: "Ubuntu", URL: "https://example.com/a"}, "catalog-a"); err != nil {
 				t.Fatalf("CreateImage: %v", err)
 			}
 			if agent.createCalls != tc.agent || direct.createCalls != tc.direct {
@@ -209,7 +205,7 @@ func TestCreateImage_Local_UsesDirect(t *testing.T) {
 	dyn := newEmptyFakeDynamic()
 	c := &Client{dynamic: dyn, access: clusteraccess.NewDirect(dyn)}
 
-	if _, err := c.CreateImage(context.Background(), models.CatalogImage{Name: "debian-12", DisplayName: "Debian 12", URL: "https://example.com/d.qcow2"}, "catalog-a"); err != nil {
+	if err := c.CreateImage(context.Background(), models.CatalogImage{Name: "debian-12", DisplayName: "Debian 12", URL: "https://example.com/d.qcow2"}, "catalog-a"); err != nil {
 		t.Fatalf("CreateImage (local): %v", err)
 	}
 	got, err := dyn.Resource(vmImageGVR).Namespace("dc-images").Get(context.Background(), "debian-12", metav1.GetOptions{})
@@ -387,7 +383,7 @@ func TestUpdateImage_AppliesDisplayNameOnly(t *testing.T) {
 	rec := &recordingImageAccessor{existing: map[string]bool{"ubuntu-24-04": true}}
 	c := NewRemoteClient(rec, "lk", "zone-1")
 
-	if _, err := c.UpdateImage(context.Background(), "ubuntu-24-04", "Ubuntu 24.04"); err != nil {
+	if err := c.UpdateImage(context.Background(), "ubuntu-24-04", "Ubuntu 24.04"); err != nil {
 		t.Fatalf("UpdateImage: %v", err)
 	}
 	if rec.applyCalls != 1 || rec.lastApplyNS != "dc-images" {
@@ -405,7 +401,7 @@ func TestUpdateImage_AppliesDisplayNameOnly(t *testing.T) {
 func TestUpdateImage_NotFound(t *testing.T) {
 	rec := &recordingImageAccessor{}
 	c := NewRemoteClient(rec, "lk", "zone-1")
-	_, err := c.UpdateImage(context.Background(), "missing", "x")
+	err := c.UpdateImage(context.Background(), "missing", "x")
 	var nf *common.NotFoundError
 	if !errors.As(err, &nf) {
 		t.Fatalf("UpdateImage of a missing image: err = %v, want *NotFoundError", err)
@@ -426,12 +422,13 @@ func TestDeleteImage(t *testing.T) {
 			t.Errorf("deleted %s/%s, want dc-images/debian-12", rec.lastDelNS, rec.lastDelName)
 		}
 	})
-	t.Run("missing image is NotFoundError", func(t *testing.T) {
+	// The agent path's delete already treats a missing object as deleted;
+	// the Direct path must agree, so callers see one result on both.
+	t.Run("missing image is deleted", func(t *testing.T) {
 		rec := &recordingImageAccessor{deleteResult: k8serrors.NewNotFound(vmImageGVR.GroupResource(), "x")}
 		c := NewRemoteClient(rec, "lk", "zone-1")
-		var nf *common.NotFoundError
-		if err := c.DeleteImage(context.Background(), "x"); !errors.As(err, &nf) {
-			t.Errorf("err = %v, want *NotFoundError", err)
+		if err := c.DeleteImage(context.Background(), "x"); err != nil {
+			t.Errorf("err = %v, want nil", err)
 		}
 	})
 	t.Run("refusal is returned as is", func(t *testing.T) {

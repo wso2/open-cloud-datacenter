@@ -888,7 +888,10 @@ func (c *Client) ListNetworks(ctx context.Context) ([]*models.Network, error) {
 // plain POST on the Direct path, a server-side apply on the agent path. SSA
 // needs a name up front, which the caller supplies. Harvester itself refuses a
 // display name already used in the namespace.
-func (c *Client) CreateImage(ctx context.Context, img models.CatalogImage, catalogID string) (*models.Image, error) {
+//
+// It returns no image: the agent path's write result carries only the
+// object's identity, not its spec or status. Read the image with GetImage.
+func (c *Client) CreateImage(ctx context.Context, img models.CatalogImage, catalogID string) error {
 	name := img.Name
 	// The agent path creates by server-side apply, which would silently
 	// overwrite an existing image of the same name. Refuse instead, on both
@@ -896,9 +899,9 @@ func (c *Client) CreateImage(ctx context.Context, img models.CatalogImage, catal
 	_, err := c.access.Get(ctx, vmImageGVR, common.ImageCatalogNamespace, name, metav1.GetOptions{})
 	switch {
 	case err == nil:
-		return nil, k8serrors.NewAlreadyExists(vmImageGVR.GroupResource(), name)
+		return k8serrors.NewAlreadyExists(vmImageGVR.GroupResource(), name)
 	case !k8serrors.IsNotFound(err):
-		return nil, fmt.Errorf("harvester get image %q: %w", name, err)
+		return fmt.Errorf("harvester get image %q: %w", name, err)
 	}
 
 	obj := &unstructured.Unstructured{
@@ -921,11 +924,10 @@ func (c *Client) CreateImage(ctx context.Context, img models.CatalogImage, catal
 		},
 	}
 
-	created, err := c.access.Create(ctx, vmImageGVR, common.ImageCatalogNamespace, obj, metav1.CreateOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("harvester create image %q: %w", name, err)
+	if _, err := c.access.Create(ctx, vmImageGVR, common.ImageCatalogNamespace, obj, metav1.CreateOptions{}); err != nil {
+		return fmt.Errorf("harvester create image %q: %w", name, err)
 	}
-	return imageFromObject(created), nil
+	return nil
 }
 
 // imageDisplayNameManager is the server-side-apply field manager UpdateImage
@@ -936,12 +938,12 @@ const imageDisplayNameManager = "dc-api-image-display-name"
 // UpdateImage changes a catalog image's display name with a minimal
 // server-side apply under its own field manager (forced, since the create's
 // manager owns the field first).
-func (c *Client) UpdateImage(ctx context.Context, name, displayName string) (*models.Image, error) {
+func (c *Client) UpdateImage(ctx context.Context, name, displayName string) error {
 	if _, err := c.access.Get(ctx, vmImageGVR, common.ImageCatalogNamespace, name, metav1.GetOptions{}); err != nil {
 		if k8serrors.IsNotFound(err) {
-			return nil, &common.NotFoundError{Kind: "image", Name: name}
+			return &common.NotFoundError{Kind: "image", Name: name}
 		}
-		return nil, fmt.Errorf("harvester get image %q: %w", name, err)
+		return fmt.Errorf("harvester get image %q: %w", name, err)
 	}
 	patch := &unstructured.Unstructured{
 		Object: map[string]interface{}{
@@ -956,20 +958,20 @@ func (c *Client) UpdateImage(ctx context.Context, name, displayName string) (*mo
 			},
 		},
 	}
-	updated, err := c.access.Apply(ctx, vmImageGVR, common.ImageCatalogNamespace, patch, imageDisplayNameManager, true)
-	if err != nil {
-		return nil, fmt.Errorf("harvester update image %q: %w", name, err)
+	if _, err := c.access.Apply(ctx, vmImageGVR, common.ImageCatalogNamespace, patch, imageDisplayNameManager, true); err != nil {
+		return fmt.Errorf("harvester update image %q: %w", name, err)
 	}
-	return imageFromObject(updated), nil
+	return nil
 }
 
 // DeleteImage removes a catalog image. Harvester's admission webhook refuses
 // while a volume, VM template or backup still uses the image; that error is
-// returned as is. A missing image is a *NotFoundError.
+// returned as is. Deleting a missing image succeeds, as the agent path's
+// delete does.
 func (c *Client) DeleteImage(ctx context.Context, name string) error {
 	err := c.access.Delete(ctx, vmImageGVR, common.ImageCatalogNamespace, name, metav1.DeleteOptions{})
 	if k8serrors.IsNotFound(err) {
-		return &common.NotFoundError{Kind: "image", Name: name}
+		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("harvester delete image %q: %w", name, err)
