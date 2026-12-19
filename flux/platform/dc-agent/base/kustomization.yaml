@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - namespace.yaml
   - rbac.yaml
+  - image-catalog.yaml
   - configmap.yaml
   - deployment.yaml
   - image-automation.yaml

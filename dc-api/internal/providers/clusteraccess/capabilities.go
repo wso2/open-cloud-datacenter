@@ -117,17 +117,16 @@ var (
 		APIVersion: "harvesterhci.io/v1beta1",
 		Kind:       "VirtualMachineImage",
 		Namespaced: true,
-		// Onboarded for the read/list path AND image create: ListImages routes the
-		// cross-namespace catalog read (VerbList) and resolveImage the create-time
-		// storageClass lookup, VerbGet rounds out the read family, and CreateImage
-		// routes the image import (VerbCreate). No delete — image deletion stays
-		// local-only for now.
-		RouteVerbs: []Verb{VerbGet, VerbList, VerbCreate},
-		// SA grant: get/list to serve the catalog read + resolveImage lookup, plus
-		// create+patch because the AgentBacked create is a server-side apply
-		// (VerbApply→patch). Mirrors vmCapability/nadCapability's write grant. No
-		// watch — there is no routed watch path, so granting it would be unused RBAC.
-		AgentVerbs: []Verb{VerbGet, VerbList, VerbCreate, VerbApply},
+		// The image catalog: ListImages and the catalog lookup behind GetImage
+		// and resolveImage (VerbList), Get for UpdateImage's existence check,
+		// the platform-admin CreateImage (VerbCreate, an SSA on the agent),
+		// UpdateImage's display-name apply (VerbApply) and DeleteImage
+		// (VerbDelete). All of it is confined to the catalog namespace in code.
+		RouteVerbs: []Verb{VerbGet, VerbList, VerbCreate, VerbApply, VerbDelete},
+		// SA grant: get/list for the reads, create+patch because every agent
+		// write is a server-side apply (VerbApply→patch), and delete. No watch:
+		// there is no routed watch path, so granting it would be unused RBAC.
+		AgentVerbs: []Verb{VerbGet, VerbList, VerbCreate, VerbApply, VerbDelete},
 	}
 	// nadCapability onboards the NetworkAttachmentDefinition CRUD that
 	// CreateSubnet/DeleteSubnet route through the kubeovn seam.

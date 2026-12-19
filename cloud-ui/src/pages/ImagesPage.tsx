@@ -14,21 +14,41 @@ import { EmptyState, ErrorState, LoadingState } from '../components/list/PageSta
 import StatusPill from '../components/StatusPill';
 
 /**
- * Images is intentionally a read-only catalog. Operators (cloud admins)
- * curate the image set out of band — via dcctl, Terraform, or direct calls
- * to POST /v1/images. cloud-ui never writes to /v1/images. Users
- * picking an image during VM/cluster creation see only the curated
- * list; the underlying Harvester namespace is hidden.
+ * Images is a read-only view of the platform's image catalog. Platform
+ * admins manage the catalog (`dcctl admin image`, /v1/admin/images); dc-api
+ * downloads every catalog image into every zone. Tenants cannot add images.
+ * Each row shows the image's state in the local zone; the VM and cluster
+ * forms offer only ready images.
  *
  * No upload, no delete, no row actions. If a tenant needs a new
  * image, that's a request to the platform team, not a self-serve
  * operation.
  */
 
+type ImageStatus = 'pending' | 'importing' | 'ready' | 'failed' | 'unknown';
+
 interface Image {
   id: string;
   display_name: string;
   namespace: string;
+  status: ImageStatus;
+  progress: number;
+}
+
+/** Maps an image's zone state onto the shared status pill. */
+function imagePill(img: Image): { status: string; label?: string } {
+  switch (img.status) {
+    case 'ready':
+      return { status: 'AVAILABLE' };
+    case 'importing':
+      return { status: 'PENDING', label: `Downloading ${img.progress}%` };
+    case 'pending':
+      return { status: 'PENDING', label: 'Queued' };
+    case 'failed':
+      return { status: 'FAILED', label: 'Failed, retrying' };
+    default:
+      return { status: 'UNKNOWN', label: 'Unknown' };
+  }
 }
 
 export default function ImagesPage() {
@@ -49,6 +69,7 @@ export default function ImagesPage() {
 
   const images = imagesQuery.data ?? [];
   const count = images.length;
+  const ready = images.filter((i) => i.status === 'ready').length;
 
   return (
     <PageContent>
@@ -57,7 +78,7 @@ export default function ImagesPage() {
         <PageTitle.SubHeader>
           {imagesQuery.isLoading
             ? 'Loading…'
-            : `${count} image${count === 1 ? '' : 's'} available for VM and cluster creation`}
+            : `${count} image${count === 1 ? '' : 's'} in the catalog, ${ready} ready for VM and cluster creation`}
         </PageTitle.SubHeader>
         <PageTitle.Actions>
           <Button
@@ -125,7 +146,7 @@ export default function ImagesPage() {
                       />
                     </ListingTable.Cell>
                     <ListingTable.Cell>
-                      <StatusPill status="AVAILABLE" />
+                      <StatusPill {...imagePill(img)} />
                     </ListingTable.Cell>
                   </ListingTable.Row>
                 ))}

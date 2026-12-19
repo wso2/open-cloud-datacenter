@@ -83,14 +83,14 @@ EXAMPLES
   dcctl cluster create \
     --name prod-k8s-01 \
     --k8s-version v1.33.10+rke2r3 \
-    --image rancher-infra/ubuntu-22-04 \
+    --image ubuntu-22-04 \
     --system-size large --system-count 3 \
     --vnet prod-vnet --subnet app-subnet
 
   # Cluster with system pool + 1 worker pool created at the same time
   dcctl cluster create \
     --name k1 \
-    --image rancher-infra/ubuntu-22-04 \
+    --image ubuntu-22-04 \
     --system-size large --system-count 3 \
     --vnet prod-vnet --subnet app-subnet \
     --worker-pool "name=workers,size=large,count=3"
@@ -98,7 +98,7 @@ EXAMPLES
   # Cluster with multiple worker pools, one with a taint and label
   dcctl cluster create \
     --name k1 \
-    --image rancher-infra/ubuntu-22-04 \
+    --image ubuntu-22-04 \
     --system-size large --system-count 3 \
     --vnet prod-vnet --subnet app-subnet \
     --worker-pool "name=app,size=large,count=3" \
@@ -107,7 +107,7 @@ EXAMPLES
   # Single-node dev cluster on a legacy bridge (no worker pool)
   dcctl cluster create \
     --name dev-k8s \
-    --image default/image-rflb5 \
+    --image ubuntu-22-04 \
     --system-size small --system-count 1 \
     --network default/vm-net-100`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -127,7 +127,7 @@ EXAMPLES
 
 	cmd.Flags().StringVarP(&flags.name, "name", "n", "", "Cluster name (required)")
 	cmd.Flags().StringVar(&flags.k8sVersion, "k8s-version", "v1.33.10+rke2r3", "Kubernetes/RKE2 version")
-	cmd.Flags().StringVarP(&flags.imageName, "image", "i", "", "Node VM image (namespace/name, required)")
+	cmd.Flags().StringVarP(&flags.imageName, "image", "i", "", "Catalog image for nodes, name or display name; see 'dcctl image list' (required)")
 	cmd.Flags().StringVar(&flags.systemSize, "system-size", "", "System pool node size: small|medium|large|xlarge (required)")
 	cmd.Flags().IntVar(&flags.systemCount, "system-count", 1, "System pool node count: 1, 3, or 5 (etcd quorum)")
 	cmd.Flags().IntVar(&flags.systemDisk, "system-disk-gb", 0, "System pool disk override in GiB (0 = use size default)")

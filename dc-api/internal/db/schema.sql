@@ -1135,3 +1135,30 @@ CREATE TRIGGER dns_records_project_active BEFORE INSERT ON dns_records
 DROP TRIGGER IF EXISTS service_accounts_project_active ON service_accounts;
 CREATE TRIGGER service_accounts_project_active BEFORE INSERT ON service_accounts
     FOR EACH ROW EXECUTE FUNCTION assert_project_active();
+
+-- ── VM image catalog ──────────────────────────────────────────────────────────
+-- The platform's VM images: one catalog for every zone, managed only by
+-- platform admins (/v1/admin/images). It is the desired state. dc-api
+-- downloads each image into every zone's Harvester cluster (namespace
+-- dc-images) and deletes images that leave the catalog once no disk uses them.
+-- display_name is unique because Harvester requires it within a namespace.
+-- Operator/platform table, not a tenant resource family: no audit wiring.
+CREATE TABLE IF NOT EXISTS image_catalog (
+    name         TEXT        PRIMARY KEY,
+    display_name TEXT        NOT NULL UNIQUE,
+    url          TEXT        NOT NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- One row for the catalog itself.
+--   catalog_id labels every image this catalog creates in a zone. The sync
+--     changes and deletes only images carrying it, so two dc-api deployments
+--     (two databases) sharing a Harvester cluster leave each other's alone.
+--   seeded_at is set the first time dc-api adds its built-in images, so
+--     they don't come back after an admin deletes them.
+CREATE TABLE IF NOT EXISTS image_catalog_state (
+    id         BOOLEAN     PRIMARY KEY DEFAULT TRUE CHECK (id),
+    catalog_id UUID        NOT NULL DEFAULT gen_random_uuid(),
+    seeded_at  TIMESTAMPTZ
+);

@@ -254,6 +254,17 @@ func (h *BastionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The bastion boots from the platform's bastion image (DCAPI_BASTION_IMAGE),
+	// which must be a ready image in this zone's catalog. If it is not, that is
+	// a platform setup problem, not the caller's: report 503.
+	if _, status, msg, err := lookupReadyImage(r.Context(), h.repo, compute, h.bastionImage); status != 0 {
+		if err != nil {
+			h.log.Error().Err(err).Str("image", h.bastionImage).Msg("look up bastion image")
+		}
+		writeError(w, http.StatusServiceUnavailable, "bastion image unavailable: "+msg)
+		return
+	}
+
 	// SSH key (same flow as VM — private key returned once, never stored).
 	publicKey, privateKeyPEM, err := generateSSHKeyPair()
 	if err != nil {

@@ -1,6 +1,11 @@
 package common
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+
+	"github.com/wso2/dc-api/internal/models"
+)
 
 // NotFoundError is the typed not-found sentinel provider drivers return when
 // the backend object for a resource does not exist (Harvester VM gone,
@@ -45,3 +50,11 @@ func (e *NamespaceOwnerError) Error() string {
 	}
 	return fmt.Sprintf("namespace %s belongs to %s, leaving it", e.Namespace, e.Owner)
 }
+
+// ImageCatalogNamespace is the Harvester namespace holding the platform's VM
+// image catalog. Alias of models.ImageCatalogNamespace, for the drivers.
+const ImageCatalogNamespace = models.ImageCatalogNamespace
+
+// ErrImageNotReady means a catalog image exists but Harvester has not finished
+// importing it (or gave up), so no VM can boot from it yet.
+var ErrImageNotReady = errors.New("image is not ready")

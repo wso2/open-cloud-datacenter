@@ -24,14 +24,19 @@ package integration
 //
 // Additional env vars for the live test:
 //
-//	DCAPI_VM_IMAGE_NAME      — Harvester VirtualMachineImage display name or
-//	                           "namespace/id", e.g. "ubuntu-22.04".
-//	                           Defaults to "ubuntu-22.04".
+//	DCAPI_VM_IMAGE_NAME      — an image that is ready in the cluster's
+//	                           dc-images namespace: its ID
+//	                           ("dc-images/ubuntu-22-04"), name or display
+//	                           name. Defaults to "ubuntu-22-04", one of the
+//	                           built-in catalog images, which any dc-api
+//	                           syncing the cluster has downloaded. The test
+//	                           adds it to its own empty catalog.
 //	DCAPI_RUN_LIVE_VM_TESTS  — set to "true" to run the live test.
 
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -44,6 +49,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/wso2/dc-api/internal/api"
 	"github.com/wso2/dc-api/internal/api/middleware"
+	"github.com/wso2/dc-api/internal/db"
+	"github.com/wso2/dc-api/internal/models"
 	"github.com/wso2/dc-api/internal/providers"
 	"github.com/wso2/dc-api/internal/providers/harvester"
 	"github.com/wso2/dc-api/internal/providers/kubeovn"
@@ -140,7 +147,7 @@ func TestVM_OnVPC_RequestValidation(t *testing.T) {
 // newSubEnvWithHarvester builds a TestEnv wired with the real Harvester
 // ComputeProvider.  All other dependencies (DB, JWT, KubeClient) are shared
 // from the package-level env singleton so state is consistent.
-func newSubEnvWithHarvester(t *testing.T) *TestEnv {
+func newSubEnvWithHarvester(t *testing.T, imageRef string) *TestEnv {
 	t.Helper()
 	kubeconfigRaw, err := loadKubeconfig()
 	if err != nil {
@@ -152,6 +159,7 @@ func newSubEnvWithHarvester(t *testing.T) *TestEnv {
 	if err != nil {
 		t.Fatalf("newSubEnvWithHarvester: create harvester provider: %v", err)
 	}
+	mustCatalogImageFromZone(t, harvesterProvider, imageRef)
 	netProvider, err := kubeovn.New(kubeconfigB64, "kube-ovn")
 	if err != nil {
 		t.Fatalf("newSubEnvWithHarvester: create kubeovn provider: %v", err)
@@ -205,6 +213,27 @@ func newSubEnvWithHarvester(t *testing.T) *TestEnv {
 	}
 }
 
+// mustCatalogImageFromZone adds the cluster's ready dc-images copy of ref to
+// the test database's image catalog, so VM creates accept it. The test
+// database starts with an empty catalog and runs no catalog sync, so the test
+// uses an image the cluster already has rather than downloading one.
+func mustCatalogImageFromZone(t *testing.T, compute providers.ComputeProvider, ref string) {
+	t.Helper()
+	ctx := context.Background()
+	img, err := compute.GetImage(ctx, ref)
+	require.NoError(t, err, "image %q must exist in the cluster's %s namespace", ref, models.ImageCatalogNamespace)
+	require.Equal(t, models.ImageStatusReady, img.Status, "image %q is not ready in the cluster", ref)
+
+	entry, err := env.DB.GetCatalogImage(ctx, img.Name)
+	if errors.Is(err, db.ErrCatalogImageNotFound) {
+		_, err = env.DB.CreateCatalogImage(ctx, models.CatalogImage{Name: img.Name, DisplayName: img.DisplayName, URL: img.URL})
+		require.NoError(t, err, "add image %q to the test catalog", img.Name)
+		return
+	}
+	require.NoError(t, err)
+	require.Equal(t, img.URL, entry.URL, "the test catalog's %q comes from another source than the cluster's copy", img.Name)
+}
+
 // TestVM_OnVPC_LivePeeringEnablesCrossVNetRoute creates real VMs on KubeOVN
 // subnets, verifies the KubeVirt CRD annotations, establishes VNet peering,
 // and asserts that OVN static routes appear on both VPCs.
@@ -215,12 +244,12 @@ func TestVM_OnVPC_LivePeeringEnablesCrossVNetRoute(t *testing.T) {
 
 	imageName := os.Getenv("DCAPI_VM_IMAGE_NAME")
 	if imageName == "" {
-		imageName = "ubuntu-22.04"
+		imageName = "ubuntu-22-04"
 	}
 
 	// Each run gets a fresh server with the real harvester provider.
 	// The existing fast tests keep their nopComputeProvider.
-	subEnv := newSubEnvWithHarvester(t)
+	subEnv := newSubEnvWithHarvester(t, imageName)
 
 	tenantID := "test-tenant-vm-vpc"
 	token, err := env.JWT.MintToken(tenantID, tenantID)

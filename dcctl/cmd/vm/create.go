@@ -69,7 +69,7 @@ Example (legacy bridge network):
   dcctl vm create \
     --name web-01 \
     --size medium \
-    --image default/image-rflb5 \
+    --image ubuntu-24-04 \
     --network default/vm-net-100 \
     --save-key ~/.ssh/web-01.pem
 
@@ -77,7 +77,7 @@ Example (M2 VNet/Subnet placement):
   dcctl vm create \
     --name vm-a \
     --size small \
-    --image default/image-rflb5 \
+    --image ubuntu-24-04 \
     --vnet vnet-a --subnet sub-a \
     --save-key ~/.ssh/vm-a.pem`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -98,7 +98,7 @@ Example (M2 VNet/Subnet placement):
 	cmd.Flags().StringVarP(&flags.name, "name", "n", "", "VM name (required)")
 	cmd.Flags().StringVarP(&flags.size, "size", "s", "", "VM size: small|medium|large|xlarge (required)")
 	cmd.Flags().IntVarP(&flags.diskGB, "disk", "d", 0, "Root disk override in GiB (0 = use size default)")
-	cmd.Flags().StringVarP(&flags.imageName, "image", "i", "", "OS image (namespace/name, required)")
+	cmd.Flags().StringVarP(&flags.imageName, "image", "i", "", "Catalog image name or display name; see 'dcctl image list' (required)")
 	cmd.Flags().StringVar(&flags.networkName, "network", "", "Legacy bridge network (namespace/name). Mutually exclusive with --vnet/--subnet.")
 	cmd.Flags().StringVar(&flags.vnet, "vnet", "", "M2 VNet name or ID for VM placement. Requires --subnet.")
 	cmd.Flags().StringVar(&flags.subnet, "subnet", "", "M2 Subnet name or ID within the VNet. Requires --vnet.")

@@ -4,6 +4,7 @@
 //	dcctl admin tenant create <id> [--name --description --cpu-cores-cap ...]
 //	dcctl admin tenant cap show <id>
 //	dcctl admin tenant cap set   <id> [--cpu-cores --memory-gb --storage-gb]
+//	dcctl admin image list|create|update|delete
 //
 // The hybrid quota model lives here: platform admin sets the tenant ceiling;
 // tenant owners distribute that ceiling across projects via per-project
@@ -19,7 +20,7 @@ import (
 func NewAdminCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "admin",
-		Short: "Platform-admin operations (tenant registration, cap management)",
+		Short: "Platform-admin operations (tenants, caps, agent tokens, image catalog)",
 		Long: `Commands that require platform-admin privileges (DCAPI_PLATFORM_ADMIN_SUBS
 or DCAPI_ADMIN_GROUP membership).
 
@@ -27,6 +28,7 @@ Non-admin callers receive 403 from every endpoint under this group.`,
 	}
 	cmd.AddCommand(newAdminTenantCmd())
 	cmd.AddCommand(newAdminAgentTokenCmd())
+	cmd.AddCommand(newAdminImageCmd())
 	return cmd
 }
 

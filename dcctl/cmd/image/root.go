@@ -3,13 +3,13 @@ package image
 
 import "github.com/spf13/cobra"
 
-// NewImageCmd returns the `dcctl image` parent command.
+// NewImageCmd returns the `dcctl image` parent command. Tenants can only list
+// the image catalog; platform admins manage it with `dcctl admin image`.
 func NewImageCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "image",
-		Short: "Manage VM images",
+		Short: "List the VM image catalog",
 	}
-	cmd.AddCommand(newCreateCmd())
 	cmd.AddCommand(newListCmd())
 	return cmd
 }

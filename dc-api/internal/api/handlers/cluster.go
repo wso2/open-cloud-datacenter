@@ -73,6 +73,37 @@ func (h *ClusterHandler) cluster(region, zone string) (providers.ClusterProvider
 	return set.Cluster, nil
 }
 
+// compute resolves the zone's ComputeProvider, which holds the zone's image
+// catalog. Node VMs boot from catalog images like any other VM.
+func (h *ClusterHandler) compute(region, zone string) (providers.ComputeProvider, error) {
+	set, err := h.resolve.For(region, zone)
+	if err != nil {
+		return nil, err
+	}
+	return set.Compute, nil
+}
+
+// readyNodeImage checks a node image against the zone's catalog and returns
+// its full ID, the form Rancher's Harvester node driver needs. ok=false means
+// the error response has been written.
+func (h *ClusterHandler) readyNodeImage(w http.ResponseWriter, r *http.Request, region, zone, ref string) (string, bool) {
+	compute, err := h.compute(region, zone)
+	if err != nil {
+		h.log.Error().Err(err).Str("region", region).Str("zone", zone).Msg("resolve compute provider for node image")
+		writeError(w, http.StatusServiceUnavailable, "cannot reach the zone to check the node image: "+err.Error())
+		return "", false
+	}
+	img, status, msg, err := lookupReadyImage(r.Context(), h.repo, compute, ref)
+	if status != 0 {
+		if err != nil {
+			h.log.Error().Err(err).Str("image", ref).Msg("look up node image")
+		}
+		writeError(w, status, msg)
+		return "", false
+	}
+	return img.ID, true
+}
+
 // ─────────────────────────── Request / Response DTOs ────────────────────────
 
 // CreateClusterRequest is the JSON body for POST /v1/clusters.
@@ -445,6 +476,10 @@ func (h *ClusterHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "cannot place cluster in the requested zone: "+err.Error())
 		return
 	}
+	nodeImage, ok := h.readyNodeImage(w, r, clusterRegion, clusterZone, req.ImageName)
+	if !ok {
+		return
+	}
 
 	// Create PENDING record
 	projectID, projectUUID, _ := lookupProjectUUID(w, r)
@@ -536,7 +571,7 @@ func (h *ClusterHandler) Create(w http.ResponseWriter, r *http.Request) {
 	spec := models.ClusterSpec{
 		Name:             req.Name,
 		K8sVersion:       req.K8sVersion,
-		ImageName:        req.ImageName,
+		ImageName:        nodeImage,
 		NetworkName:      req.NetworkName,
 		VNetBackendUID:   vnetBackendUID,
 		SubnetBackendUID: subnetBackendUID,
@@ -817,6 +852,15 @@ func (h *ClusterHandler) AddNodePool(w http.ResponseWriter, r *http.Request) {
 		diskGB = nodeSize.DefaultDiskGB
 	}
 
+	// An explicit pool image must be a ready catalog image. Empty reuses the
+	// system pool's image, which was checked when the cluster was created.
+	poolImage := req.ImageName
+	if poolImage != "" {
+		if poolImage, ok = h.readyNodeImage(w, r, resource.Region, resource.Zone, poolImage); !ok {
+			return
+		}
+	}
+
 	// Pre-generate HarvesterConfig name and persist pool row.
 	hcName := common.HarvesterConfigName(clusterName, req.Name)
 	diskGBCopy := diskGB
@@ -857,7 +901,7 @@ func (h *ClusterHandler) AddNodePool(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.tasks.Go(func() {
-		h.asyncAddPool(cluster, clusterID, clusterName, pool, mgmtNAD, tenantSubnetNAD, vmNamespace, req.ImageName)
+		h.asyncAddPool(cluster, clusterID, clusterName, pool, mgmtNAD, tenantSubnetNAD, vmNamespace, poolImage)
 	})
 
 	writeJSON(w, http.StatusAccepted, poolToResponse(pool))

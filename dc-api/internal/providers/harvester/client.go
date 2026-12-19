@@ -26,10 +26,8 @@ package harvester
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -730,29 +728,127 @@ func vmIPByInterfaceName(obj *unstructured.Unstructured) (ovnIP, mgmtIP string) 
 	return ovnIP, mgmtIP
 }
 
-// ListImages returns all VirtualMachineImages available in Harvester across all namespaces.
-// The Image.ID field ("namespace/resource-name") is what callers pass to CreateVM.
+// ListImages returns the images in dc-api's image catalog
+// (common.ImageCatalogNamespace), and nothing else on the cluster: other teams'
+// images and the images Harvester or Rancher keep for themselves are not
+// dc-api's to offer. The Image.ID field ("namespace/resource-name") is what
+// callers pass to CreateVM.
 func (c *Client) ListImages(ctx context.Context) ([]*models.Image, error) {
-	// Routed through the cluster-access seam (c.access): Direct (byte-identical
-	// cross-namespace dynamic List) when the toggle is OFF, Session.List when ON
-	// and an agent serves the zone. Field extraction below is seam-agnostic.
-	list, err := c.access.List(ctx, vmImageGVR, "", metav1.ListOptions{})
+	// Routed through the cluster-access seam (c.access): Direct when the toggle
+	// is OFF, Session.List when ON and an agent serves the zone. Field
+	// extraction below is seam-agnostic.
+	list, err := c.access.List(ctx, vmImageGVR, common.ImageCatalogNamespace, metav1.ListOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("harvester list images: %w", err)
 	}
 	images := make([]*models.Image, 0, len(list.Items))
-	for _, item := range list.Items {
-		displayName, _, _ := unstructured.NestedString(item.Object, "spec", "displayName")
-		if displayName == "" {
-			displayName = item.GetName()
-		}
-		images = append(images, &models.Image{
-			ID:          item.GetNamespace() + "/" + item.GetName(),
-			DisplayName: displayName,
-			Namespace:   item.GetNamespace(),
-		})
+	for i := range list.Items {
+		images = append(images, imageFromObject(&list.Items[i]))
 	}
 	return images, nil
+}
+
+// GetImage finds a catalog image by full ID ("dc-images/ubuntu-24-04"),
+// resource name or display name. Anything outside the catalog namespace is
+// reported as not found, the same as a missing image, so a caller cannot use
+// an image a platform admin did not put in the catalog.
+func (c *Client) GetImage(ctx context.Context, nameOrID string) (*models.Image, error) {
+	obj, err := c.findCatalogImage(ctx, nameOrID)
+	if err != nil {
+		return nil, err
+	}
+	return imageFromObject(obj), nil
+}
+
+// findCatalogImage lists the catalog namespace and returns the image whose ID,
+// name or display name matches nameOrID, preferring them in that order: a
+// display name that happens to equal another image's name never shadows it.
+// A list (rather than a Get by name) is needed because callers may pass a
+// display name; the catalog is small.
+func (c *Client) findCatalogImage(ctx context.Context, nameOrID string) (*unstructured.Unstructured, error) {
+	notFound := &common.NotFoundError{
+		Kind: "image",
+		Name: nameOrID,
+		Msg:  fmt.Sprintf("image %q is not in the image catalog; run `dcctl image list` to see the available images", nameOrID),
+	}
+	// An ID that names another namespace is never a catalog image. Refuse it
+	// before listing so it cannot match by name alone.
+	if ns, _, ok := strings.Cut(nameOrID, "/"); ok && ns != common.ImageCatalogNamespace {
+		return nil, notFound
+	}
+	list, err := c.access.List(ctx, vmImageGVR, common.ImageCatalogNamespace, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list images for lookup: %w", err)
+	}
+	var byName, byDisplayName *unstructured.Unstructured
+	for i := range list.Items {
+		item := &list.Items[i]
+		displayName, _, _ := unstructured.NestedString(item.Object, "spec", "displayName")
+		switch {
+		case item.GetNamespace()+"/"+item.GetName() == nameOrID:
+			return item, nil
+		case item.GetName() == nameOrID && byName == nil:
+			byName = item
+		case displayName == nameOrID && byDisplayName == nil:
+			byDisplayName = item
+		}
+	}
+	if byName != nil {
+		return byName, nil
+	}
+	if byDisplayName != nil {
+		return byDisplayName, nil
+	}
+	return nil, notFound
+}
+
+// imageFromObject maps a VirtualMachineImage to the API model, deriving its
+// status from Harvester's conditions.
+func imageFromObject(obj *unstructured.Unstructured) *models.Image {
+	displayName, _, _ := unstructured.NestedString(obj.Object, "spec", "displayName")
+	if displayName == "" {
+		displayName = obj.GetName()
+	}
+	progress, _, _ := unstructured.NestedInt64(obj.Object, "status", "progress")
+	url, _, _ := unstructured.NestedString(obj.Object, "spec", "url")
+	return &models.Image{
+		ID:          obj.GetNamespace() + "/" + obj.GetName(),
+		Name:        obj.GetName(),
+		DisplayName: displayName,
+		Namespace:   obj.GetNamespace(),
+		Status:      imageStatus(obj),
+		Progress:    int(progress),
+		CatalogID:   obj.GetLabels()[models.ImageCatalogLabel],
+		URL:         url,
+	}
+}
+
+// imageStatus reads Harvester's import state. An image is ready once its
+// Imported condition is True and Harvester has created its StorageClass (VM
+// disks are cloned through that class). RetryLimitExceeded=True means
+// Harvester gave up downloading it. Anything else is still importing.
+func imageStatus(obj *unstructured.Unstructured) string {
+	conds, _, _ := unstructured.NestedSlice(obj.Object, "status", "conditions")
+	condTrue := func(condType string) bool {
+		for _, c := range conds {
+			m, ok := c.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			if m["type"] == condType && m["status"] == "True" {
+				return true
+			}
+		}
+		return false
+	}
+	if condTrue("RetryLimitExceeded") {
+		return models.ImageStatusFailed
+	}
+	sc, _, _ := unstructured.NestedString(obj.Object, "status", "storageClassName")
+	if condTrue("Imported") && sc != "" {
+		return models.ImageStatusReady
+	}
+	return models.ImageStatusImporting
 }
 
 // ListNetworks returns all NetworkAttachmentDefinitions across all namespaces.
@@ -783,33 +879,30 @@ func (c *Client) ListNetworks(ctx context.Context) ([]*models.Network, error) {
 	return networks, nil
 }
 
-// CreateImage creates a VirtualMachineImage CRD in Harvester, which triggers
-// Harvester to download the image from the given URL into Longhorn storage.
-// The image is available for VM creation once its status transitions to "active".
+// CreateImage downloads a catalog image into the zone: a VirtualMachineImage
+// named img.Name in common.ImageCatalogNamespace, labelled with the catalog's
+// ID, which Harvester downloads from img.URL into Longhorn. The image can boot
+// VMs once its status is ready.
 //
-// The object is created through the cluster-access seam (c.access.Create): the
-// Direct path (toggle OFF) is a plain dynamic POST — byte-identical to the
-// pre-seam behaviour except that the name is now client-assigned; the agent path
-// (toggle ON + live agent) is a server-side apply, the agent's only create
-// mechanism. SSA REQUIRES a name (generateName cannot SSA), so we assign a fixed
-// "image-<rand>" name here rather than relying on the apiserver's generateName.
-// A POST accepts the explicit name fine, so both seams agree. A REMOTE client
-// (c.dynamic nil) now serves this through the agent — it no longer returns
-// localOnlyErr.
-func (c *Client) CreateImage(ctx context.Context, displayName, downloadURL string) (*models.Image, error) {
-	// Images are created in the "default" namespace in Harvester.
-	const imageNamespace = "default"
-
-	// Client-assigned name: SSA (the agent create path) has no generateName
-	// equivalent, so we must supply metadata.name. The short crypto-random suffix
-	// mirrors what the apiserver's generateName would have produced ("image-XXXXX")
-	// and keeps names collision-resistant. resolveImage matches by full ID, name,
-	// OR displayName, so a client-assigned name is transparent to VM create.
-	suffix, err := randHexSuffix()
-	if err != nil {
-		return nil, fmt.Errorf("harvester create image %q: generate name suffix: %w", displayName, err)
+// The object is created through the cluster-access seam (c.access.Create): a
+// plain POST on the Direct path, a server-side apply on the agent path. SSA
+// needs a name up front, which the caller supplies. Harvester itself refuses a
+// display name already used in the namespace.
+//
+// It returns no image: the agent path's write result carries only the
+// object's identity, not its spec or status. Read the image with GetImage.
+func (c *Client) CreateImage(ctx context.Context, img models.CatalogImage, catalogID string) error {
+	name := img.Name
+	// The agent path creates by server-side apply, which would silently
+	// overwrite an existing image of the same name. Refuse instead, on both
+	// paths, so a create never changes an image VMs may already use.
+	_, err := c.access.Get(ctx, vmImageGVR, common.ImageCatalogNamespace, name, metav1.GetOptions{})
+	switch {
+	case err == nil:
+		return k8serrors.NewAlreadyExists(vmImageGVR.GroupResource(), name)
+	case !k8serrors.IsNotFound(err):
+		return fmt.Errorf("harvester get image %q: %w", name, err)
 	}
-	name := "image-" + suffix
 
 	obj := &unstructured.Unstructured{
 		Object: map[string]interface{}{
@@ -817,80 +910,96 @@ func (c *Client) CreateImage(ctx context.Context, displayName, downloadURL strin
 			"kind":       "VirtualMachineImage",
 			"metadata": map[string]interface{}{
 				"name":      name,
-				"namespace": imageNamespace,
+				"namespace": common.ImageCatalogNamespace,
 				"labels": map[string]interface{}{
-					"dc-api/managed": "true",
+					"dc-api/managed":         "true",
+					models.ImageCatalogLabel: catalogID,
 				},
 			},
 			"spec": map[string]interface{}{
-				"displayName": displayName,
+				"displayName": img.DisplayName,
 				"sourceType":  "download",
-				"url":         downloadURL,
+				"url":         img.URL,
 			},
 		},
 	}
 
-	created, err := c.access.Create(ctx, vmImageGVR, imageNamespace, obj, metav1.CreateOptions{})
+	if _, err := c.access.Create(ctx, vmImageGVR, common.ImageCatalogNamespace, obj, metav1.CreateOptions{}); err != nil {
+		return fmt.Errorf("harvester create image %q: %w", name, err)
+	}
+	return nil
+}
+
+// imageDisplayNameManager is the server-side-apply field manager UpdateImage
+// uses. It is dedicated to spec.displayName so the apply owns that one field
+// and never prunes the URL or labels the create set.
+const imageDisplayNameManager = "dc-api-image-display-name"
+
+// UpdateImage changes a catalog image's display name with a minimal
+// server-side apply under its own field manager (forced, since the create's
+// manager owns the field first).
+func (c *Client) UpdateImage(ctx context.Context, name, displayName string) error {
+	if _, err := c.access.Get(ctx, vmImageGVR, common.ImageCatalogNamespace, name, metav1.GetOptions{}); err != nil {
+		if k8serrors.IsNotFound(err) {
+			return &common.NotFoundError{Kind: "image", Name: name}
+		}
+		return fmt.Errorf("harvester get image %q: %w", name, err)
+	}
+	patch := &unstructured.Unstructured{
+		Object: map[string]interface{}{
+			"apiVersion": "harvesterhci.io/v1beta1",
+			"kind":       "VirtualMachineImage",
+			"metadata": map[string]interface{}{
+				"name":      name,
+				"namespace": common.ImageCatalogNamespace,
+			},
+			"spec": map[string]interface{}{
+				"displayName": displayName,
+			},
+		},
+	}
+	if _, err := c.access.Apply(ctx, vmImageGVR, common.ImageCatalogNamespace, patch, imageDisplayNameManager, true); err != nil {
+		return fmt.Errorf("harvester update image %q: %w", name, err)
+	}
+	return nil
+}
+
+// DeleteImage removes a catalog image. Harvester's admission webhook refuses
+// while a volume, VM template or backup still uses the image; that error is
+// returned as is. Deleting a missing image succeeds, as the agent path's
+// delete does.
+func (c *Client) DeleteImage(ctx context.Context, name string) error {
+	err := c.access.Delete(ctx, vmImageGVR, common.ImageCatalogNamespace, name, metav1.DeleteOptions{})
+	if k8serrors.IsNotFound(err) {
+		return nil
+	}
 	if err != nil {
-		return nil, fmt.Errorf("harvester create image %q: %w", displayName, err)
+		return fmt.Errorf("harvester delete image %q: %w", name, err)
 	}
-
-	return &models.Image{
-		ID:          imageNamespace + "/" + created.GetName(),
-		DisplayName: displayName,
-		Namespace:   imageNamespace,
-	}, nil
+	return nil
 }
 
-// randHexSuffix returns 8 hex characters (4 crypto-random bytes) for a
-// client-assigned image name. It mirrors the "image-XXXXX" shape the apiserver's
-// generateName produced, but is chosen here because the agent create path is a
-// server-side apply, which requires a name up front.
-func randHexSuffix() (string, error) {
-	b := make([]byte, 4)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b), nil
-}
-
-// resolveImage resolves a user-supplied image string to a "namespace/resource-name" ID
-// and the storage class Harvester created for it.
+// resolveImage resolves a user-supplied image reference to its catalog ID
+// ("dc-images/<name>") and the StorageClass Harvester created for it, which the
+// VM's root-disk DataVolume clones through.
 //
-// The storage class is read from status.storageClassName on the VirtualMachineImage
-// object — Harvester sets this once the image finishes importing. Do NOT derive it
-// from the image name: that is fragile and will produce the wrong class name.
+// The storage class is read from status.storageClassName on the
+// VirtualMachineImage; Harvester sets it once the import finishes. Do NOT
+// derive it from the image name.
 //
-// Accepts either:
-//   - A full ID:      "default/image-abc123"  (looked up by namespace+name)
-//   - A display name: "ubuntu-22.04"          (looked up by spec.displayName)
+// Accepts a full ID ("dc-images/ubuntu-24-04"), a resource name or a display
+// name, within the catalog only (see findCatalogImage).
 func (c *Client) resolveImage(ctx context.Context, nameOrID string) (imageID, storageClass string, err error) {
-	// Routed through the cluster-access seam (c.access): Direct (byte-identical
-	// cross-namespace dynamic List) when the toggle is OFF, Session.List when ON
-	// and an agent serves the zone. This is why a REMOTE client (c.dynamic nil)
-	// can now resolve an image — the lookup no longer touches c.dynamic. Field
-	// extraction (displayName, status.storageClassName) below is seam-agnostic.
-	list, err := c.access.List(ctx, vmImageGVR, "", metav1.ListOptions{})
+	obj, err := c.findCatalogImage(ctx, nameOrID)
 	if err != nil {
-		return "", "", fmt.Errorf("list images for lookup: %w", err)
+		return "", "", err
 	}
-
-	for _, item := range list.Items {
-		fullID := item.GetNamespace() + "/" + item.GetName()
-		displayName, _, _ := unstructured.NestedString(item.Object, "spec", "displayName")
-
-		matched := fullID == nameOrID || item.GetName() == nameOrID || displayName == nameOrID
-		if !matched {
-			continue
-		}
-
-		sc, _, _ := unstructured.NestedString(item.Object, "status", "storageClassName")
-		if sc == "" {
-			return "", "", fmt.Errorf("image %q has no storageClassName yet — is it still importing?", nameOrID)
-		}
-		return fullID, sc, nil
+	img := imageFromObject(obj)
+	if img.Status != models.ImageStatusReady {
+		return "", "", fmt.Errorf("image %q is %s: %w", nameOrID, img.Status, common.ErrImageNotReady)
 	}
-	return "", "", fmt.Errorf("image %q not found — run `dcctl get images` to list available images", nameOrID)
+	sc, _, _ := unstructured.NestedString(obj.Object, "status", "storageClassName")
+	return img.ID, sc, nil
 }
 
 // buildVMIMetadata constructs the metadata block for the VMI pod template.

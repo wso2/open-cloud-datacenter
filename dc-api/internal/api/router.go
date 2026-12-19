@@ -28,6 +28,7 @@ import (
 	"github.com/wso2/dc-api/internal/async"
 	"github.com/wso2/dc-api/internal/db"
 	"github.com/wso2/dc-api/internal/directory"
+	"github.com/wso2/dc-api/internal/imagecatalog"
 	"github.com/wso2/dc-api/internal/models"
 	"github.com/wso2/dc-api/internal/providers"
 	"github.com/wso2/dc-api/internal/providers/endpoints"
@@ -128,6 +129,9 @@ type RouterDeps struct {
 	// zero values disable the warning (router-only callers / tests).
 	LocalRegion      string
 	LocalZone        string
+	// ImageCatalogKick asks the image catalog sync for an immediate pass
+	// after an admin changes the catalog. May be nil.
+	ImageCatalogKick func()
 	AgentRouteReads  bool
 	AgentRouteWrites bool
 	// Tasks tracks the fire-and-forget provisioning goroutines the handlers
@@ -324,6 +328,18 @@ func NewRouter(deps RouterDeps) http.Handler {
 		// Node/capacity figures are Harvester-internal — admin-gated in the handler.
 		inventoryHandler := handlers.NewInventoryHandler(agentRegistry, deps.Log)
 		r.Get("/admin/regions/{region}/zones/{zone}/inventory", inventoryHandler.Get)
+
+		// The platform's VM image catalog: one for every zone, managed only by
+		// platform admins (admin-gated in the handler). Tenants just list it
+		// (GET /v1/tenants/{tenant_id}/images). Changes kick the catalog sync,
+		// which brings every zone's images in line.
+		adminImageHandler := handlers.NewAdminImageHandler(deps.Repo, resolve,
+			imagecatalog.ZonesFrom(deps.LocalRegion, deps.LocalZone, imagecatalog.AgentZones(deps.Repo)),
+			deps.ImageCatalogKick, deps.Log)
+		r.Get("/admin/images", adminImageHandler.List)
+		r.Post("/admin/images", adminImageHandler.Create)
+		r.Patch("/admin/images/{image}", adminImageHandler.Update)
+		r.Delete("/admin/images/{image}", adminImageHandler.Delete)
 
 		// Admin tenant registry — pre-register empty tenants so they're
 		// visible to GET /v1/tenants before any member has logged in.
@@ -644,10 +660,10 @@ func NewRouter(deps RouterDeps) http.Handler {
 			// resources). Reads are membership-gated — any tenant member, including a
 			// project-scoped service account, needs the catalog to provision — so they
 			// sit on the router completeness-test allowlist rather than an action gate.
-			// The privileged image upload IS action-gated.
-			r.Get("/images", vmHandler.ListImages)                                                   // GET  /v1/tenants/{tenant_id}/images
-			r.Method(http.MethodPost, "/images", gate(rbac.ActionImageWrite, vmHandler.CreateImage)) // POST /v1/tenants/{tenant_id}/images
-			r.Get("/networks", vmHandler.ListNetworks)                                               // GET /v1/tenants/{tenant_id}/networks
+			// Tenants cannot add images: platform admins manage the catalog through
+			// /v1/admin/regions/{region}/zones/{zone}/images.
+			r.Get("/images", vmHandler.ListImages)     // GET /v1/tenants/{tenant_id}/images
+			r.Get("/networks", vmHandler.ListNetworks) // GET /v1/tenants/{tenant_id}/networks
 
 			// Capacity cap + current allocation across projects, in one shot.
 			// Used by the RegisterProjectDialog to show "X cpu available" inline
