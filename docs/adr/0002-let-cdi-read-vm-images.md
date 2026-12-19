@@ -40,7 +40,8 @@ the PVCs.
 Grant `cdi-sa` `get` on `virtualmachineimages.harvesterhci.io` in the
 `dc-images` namespace only. That namespace holds dc-api's image catalog in
 every zone ([0003](0003-dc-api-owns-the-vm-image-catalog.md)), and dc-api
-clones VM disks from no other namespace.
+clones new VM disks from no other namespace. 0003 also covers moving an
+existing deployment's images there.
 
 A ClusterRole, `dc-cdi-image-reader`, holds the rule; a RoleBinding in
 `dc-images` binds it to `cdi-sa`. Both ship in the dc-agent Flux base
