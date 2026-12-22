@@ -237,12 +237,9 @@ export default function ClusterCreateDrawer({
       if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
       return (data ?? []) as Image[];
     },
-    // Poll while an image is still on its way, so it becomes selectable
-    // without reopening the drawer.
-    refetchInterval: (query) => {
-      const data = query.state.data as Image[] | undefined;
-      return data?.some((i) => i.status === 'pending' || i.status === 'importing') ? 15000 : false;
-    },
+    // Poll while the drawer is open (the query is off when it's closed), so
+    // images that finish, recover or change source show without reopening it.
+    refetchInterval: 15000,
   });
 
   const subnetsQuery = useQuery({
