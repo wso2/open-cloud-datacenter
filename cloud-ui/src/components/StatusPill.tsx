@@ -4,7 +4,9 @@ import { Box, Stack, Typography } from '@wso2/oxygen-ui';
  * A resource status as a coloured dot and its name, as in Oxygen UI's listing
  * template. Statuses align with dc-api's ResourceStatus enum
  * (PENDING/ACTIVE/FAILED/DELETING) plus a few aliases the UI surfaces
- * for clarity (e.g. "Available" for images that have no PENDING phase).
+ * for clarity (e.g. "Available" for a ready image). `label` overrides the
+ * text, for states the enum has no word for (e.g. an image's download
+ * progress).
  */
 
 export type Status =
@@ -44,13 +46,13 @@ const dotColor = (status: Status): string => {
   }
 };
 
-export default function StatusPill({ status }: { status: Status | string }) {
+export default function StatusPill({ status, label }: { status: Status | string; label?: string }) {
   const upper = status.toUpperCase() as Status;
   return (
     <Stack direction="row" spacing={1} component="span" sx={{ alignItems: 'center', display: 'inline-flex' }}>
       <Box component="span" sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: dotColor(upper), flexShrink: 0 }} />
       <Typography variant="body2" component="span" sx={{ whiteSpace: 'nowrap' }}>
-        {labels[upper] ?? status}
+        {label ?? labels[upper] ?? status}
       </Typography>
     </Stack>
   );

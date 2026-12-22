@@ -52,6 +52,8 @@ interface Image {
   id: string;
   display_name: string;
   namespace: string;
+  /** The image's state in the queried zone; only a ready image can be used. */
+  status: 'pending' | 'importing' | 'ready' | 'failed' | 'unknown';
 }
 
 interface Network {
@@ -65,6 +67,8 @@ interface VNet {
   name: string;
   status: string;
   address_space: string[];
+  region: string;
+  zone: string;
 }
 
 interface Subnet {
@@ -127,18 +131,6 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
 
   // ── Data fetching ─────────────────────────────────────────────────────────
 
-  const imagesQuery = useQuery({
-    queryKey: ['images', tenantId],
-    enabled: open && Boolean(tenantId),
-    queryFn: async () => {
-      const { data, error } = await api.GET('/v1/tenants/{tenant_id}/images', {
-        params: { path: { tenant_id: tenantId! } },
-      });
-      if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
-      return (data ?? []) as Image[];
-    },
-  });
-
   const networksQuery = useQuery({
     queryKey: ['networks', tenantId],
     enabled: open && networkMode === 'legacy' && Boolean(tenantId),
@@ -169,6 +161,28 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
       const data = query.state.data as VNet[] | undefined;
       return data?.some((v) => v.status === 'PENDING') ? 3000 : false;
     },
+  });
+
+  // Image states come from the zone the resource will run in: the selected
+  // VNet's zone, else (legacy networks, or no VNet picked yet) the local one.
+  const imageVnet =
+    networkMode === 'vpc' ? vnetsQuery.data?.find((v) => v.id === vnetId) : undefined;
+  const imagesQuery = useQuery({
+    queryKey: ['images', tenantId, imageVnet?.region, imageVnet?.zone],
+    enabled: open && Boolean(tenantId),
+    queryFn: async () => {
+      const { data, error } = await api.GET('/v1/tenants/{tenant_id}/images', {
+        params: {
+          path: { tenant_id: tenantId! },
+          query: imageVnet ? { region: imageVnet.region, zone: imageVnet.zone } : undefined,
+        },
+      });
+      if (error) throw new Error(typeof error === 'string' ? error : JSON.stringify(error));
+      return (data ?? []) as Image[];
+    },
+    // Poll while the drawer is open (the query is off when it's closed), so
+    // images that finish, recover or change source show without reopening it.
+    refetchInterval: 15000,
   });
 
   // Same auto-refetch trick: poll while any subnet is PENDING.
@@ -258,7 +272,9 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
   // ── Derived / validation ──────────────────────────────────────────────────
 
   const selectedSize = SIZES.find((s) => s.id === size)!;
-  const selectedImage = imagesQuery.data?.find((i) => i.id === imageId);
+  // A selection counts only while it is ready in the destination zone, whose
+  // image list changes with the VNet.
+  const selectedImage = imagesQuery.data?.find((i) => i.id === imageId && i.status === 'ready');
   const selectedNetwork = networksQuery.data?.find((n) => n.id === networkId);
   const selectedVnet = vnetsQuery.data?.find((v) => v.id === vnetId);
   const selectedSubnet = subnetsQuery.data?.find((s) => s.id === subnetId);
@@ -280,8 +296,11 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
     validationIssues.push({ message: 'VM name is missing or invalid', targetStep: STEP_BASICS });
   if (!size)
     validationIssues.push({ message: 'No size selected', targetStep: STEP_SIZE });
-  if (!imageId)
-    validationIssues.push({ message: 'No image selected', targetStep: STEP_IMAGE_NET });
+  if (!selectedImage)
+    validationIssues.push({
+      message: imageId ? "The selected image isn't ready in this zone" : 'No image selected',
+      targetStep: STEP_IMAGE_NET,
+    });
   if (!networkReady)
     validationIssues.push({
       message:
@@ -438,10 +457,18 @@ export default function VmCreateDrawer({ open, onClose, onCreated }: VmCreateDra
               label="Image"
               required
               helperText="Base OS image for the VM."
-              placeholder={imagesQuery.isLoading ? 'Loading images…' : 'Select an image'}
-              value={imageId}
+              placeholder={
+                imagesQuery.isLoading
+                  ? 'Loading images…'
+                  : (imagesQuery.data ?? []).some((i) => i.status === 'ready')
+                    ? 'Select an image'
+                    : 'No images ready yet'
+              }
+              value={selectedImage ? imageId : ''}
               onChange={setImageId}
-              options={(imagesQuery.data ?? []).map((i) => ({ value: i.id, label: i.display_name }))}
+              options={(imagesQuery.data ?? [])
+                .filter((i) => i.status === 'ready')
+                .map((i) => ({ value: i.id, label: i.display_name }))}
             />
             <Box>
               <FormLabel component="div" required id="vm-network-mode">

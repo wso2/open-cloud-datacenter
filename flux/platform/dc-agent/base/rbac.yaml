@@ -34,7 +34,7 @@ rules:
     verbs: ["create", "patch"]
   - apiGroups: ["harvesterhci.io"]
     resources: ["virtualmachineimages"]
-    verbs: ["get", "list", "create", "patch"]
+    verbs: ["get", "list", "create", "patch", "delete"]
   - apiGroups: ["k8s.cni.cncf.io"]
     resources: ["network-attachment-definitions"]
     verbs: ["get", "list", "watch", "create", "patch", "delete"]

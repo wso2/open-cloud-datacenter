@@ -657,6 +657,17 @@ func (s *Session) writeFrame(ctx context.Context, frame any) error {
 type Registry struct {
 	mu       sync.RWMutex
 	sessions map[string]*Session // key: region "/" zone
+	// onConnect hooks run, each in its own goroutine, after an agent session
+	// registers: a new zone has come up or a known one is back.
+	onConnect []func(region, zone string)
+}
+
+// OnConnect registers fn to run after an agent connects for a zone. fn runs in
+// its own goroutine, so it may block. Register hooks before serving.
+func (r *Registry) OnConnect(fn func(region, zone string)) {
+	r.mu.Lock()
+	r.onConnect = append(r.onConnect, fn)
+	r.mu.Unlock()
 }
 
 // NewRegistry constructs an empty Registry.
@@ -674,7 +685,11 @@ func (r *Registry) register(s *Session) {
 	r.mu.Lock()
 	old := r.sessions[key]
 	r.sessions[key] = s
+	hooks := append([]func(string, string){}, r.onConnect...)
 	r.mu.Unlock()
+	for _, fn := range hooks {
+		go fn(s.region, s.zone)
+	}
 	if old != nil && old != s {
 		// A new connection superseded a still-registered session for this zone
 		// (a redeployed agent, or a stale socket the old reader hasn't noticed

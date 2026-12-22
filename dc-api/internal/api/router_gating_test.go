@@ -38,8 +38,8 @@ var allowlistedV1Routes = map[string]bool{
 	"POST /v1/tenants/{tenant_id}/projects/{project_id}/databases/{id}/permissions:check":        true,
 	// Tenant-shared catalog / metadata reads: any tenant member (including a
 	// project-scoped service account) reads these to provision. Membership is
-	// enforced by TenantContext, so there's no per-action gate. The matching
-	// write (POST /images) IS gated.
+	// enforced by TenantContext, so there's no per-action gate. Tenants have
+	// no image writes: the image catalog is platform-admin only (below).
 	"GET /v1/tenants/{tenant_id}/images":    true,
 	"GET /v1/tenants/{tenant_id}/networks":  true,
 	"GET /v1/tenants/{tenant_id}/cap-usage": true,
@@ -56,15 +56,20 @@ var allowlistedV1Routes = map[string]bool{
 	// Multi-region foundation (phase 0): platform-wide, not tenant/project-
 	// scoped, so there's no resource gate to apply.
 	//   - GET /v1/regions — region/zone health; any authenticated caller (read).
-	//   - the agent-token mint and the zone-inventory read both self-enforce
-	//     platform-admin in the handler, exactly like POST /v1/admin/tenants.
+	//   - the agent-token mint, the zone-inventory read and the image
+	//     catalog routes self-enforce platform-admin in the handler, exactly
+	//     like POST /v1/admin/tenants.
 	//   - GET /v1/agent/ws authenticates with a dcagent_ bearer token, not an
 	//     OIDC JWT; it is mounted outside the /v1 OIDC group and validates the
 	//     credential itself before upgrading.
 	"GET /v1/regions": true,
 	"POST /v1/admin/regions/{region}/zones/{zone}/agent-token": true,
 	"GET /v1/admin/regions/{region}/zones/{zone}/inventory":    true,
-	"GET /v1/agent/ws": true,
+	"GET /v1/admin/images":            true,
+	"POST /v1/admin/images":           true,
+	"PATCH /v1/admin/images/{image}":  true,
+	"DELETE /v1/admin/images/{image}": true,
+	"GET /v1/agent/ws":                true,
 }
 
 // TestRouter_EveryV1RouteIsGated is the enforcement framework's safety net. It

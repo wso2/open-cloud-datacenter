@@ -247,7 +247,7 @@ Examples:
 	cmd.Flags().StringVarP(&flags.size, "size", "s", "", "Node size: small|medium|large|xlarge (required)")
 	cmd.Flags().IntVarP(&flags.count, "count", "c", 0, "Number of nodes 1-50 (required)")
 	cmd.Flags().IntVarP(&flags.diskGB, "disk-gb", "d", 0, "Root disk override in GiB (0 = use size default, min 40)")
-	cmd.Flags().StringVarP(&flags.imageName, "image", "i", "", "VM image override (namespace/name; omit to reuse cluster's image)")
+	cmd.Flags().StringVarP(&flags.imageName, "image", "i", "", "Catalog image for this pool (name or display name; omit to reuse the cluster's image)")
 	cmd.Flags().StringArrayVar(&flags.taints, "taint", nil, "Node taint (repeatable): key=value:effect or key:effect")
 	cmd.Flags().StringArrayVar(&flags.labels, "label", nil, "Node label (repeatable): key=value")
 

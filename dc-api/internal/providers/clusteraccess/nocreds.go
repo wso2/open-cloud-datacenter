@@ -7,6 +7,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+
+	"github.com/wso2/dc-api/internal/agentgw"
 )
 
 // NoCreds is the Direct-fallback replacement used for a REMOTE zone, where
@@ -32,10 +34,12 @@ func NewNoCreds(region, zone string) *NoCreds { return &NoCreds{region: region, 
 // Ensure NoCreds satisfies Accessor at compile time.
 var _ Accessor = (*NoCreds)(nil)
 
+// err wraps agentgw.ErrAgentUnavailable, so callers treat the zone like one
+// whose agent dropped: retryable, and 503 at the API.
 func (n *NoCreds) err(verb string) error {
 	return fmt.Errorf(
-		"no agent connected for zone %s/%s: cannot %s — dc-api holds no direct credentials for a remote zone, so the operation cannot fall back to the local cluster; connect a dc-agent for this zone",
-		n.region, n.zone, verb)
+		"no agent connected for zone %s/%s: cannot %s — dc-api holds no direct credentials for a remote zone, so the operation cannot fall back to the local cluster; connect a dc-agent for this zone (%w)",
+		n.region, n.zone, verb, agentgw.ErrAgentUnavailable)
 }
 
 func (n *NoCreds) Get(_ context.Context, _ schema.GroupVersionResource, _, _ string, _ metav1.GetOptions) (*unstructured.Unstructured, error) {

@@ -228,8 +228,79 @@ type ActivityEntry struct {
 // In Harvester these are VirtualMachineImage CRDs.
 type Image struct {
 	ID          string `json:"id"`           // "namespace/resource-name" — pass this to CreateVM
+	Name        string `json:"name"`         // resource name within the catalog namespace
 	DisplayName string `json:"display_name"` // human-readable name shown in the UI
 	Namespace   string `json:"namespace"`
+	// Status is the image's state in the zone: pending, importing, ready,
+	// failed or unknown. Only a ready image can boot a VM.
+	Status string `json:"status"`
+	// Progress is Harvester's import progress, 0-100.
+	Progress int `json:"progress"`
+	// CatalogID is the ID of the image catalog that created the image (label
+	// dc-api/image-catalog), empty for an image made outside dc-api. The
+	// catalog sync only changes or deletes images carrying its own ID. Not
+	// serialised.
+	CatalogID string `json:"-"`
+	// URL is the source the zone downloaded the image from. Not serialised.
+	URL string `json:"-"`
+}
+
+// ImageCatalogLabel labels each image a catalog creates in a zone with the
+// catalog's ID.
+const ImageCatalogLabel = "dc-api/image-catalog"
+
+// IsCopyOf reports whether the zone image is a copy of the catalog image:
+// same name and same source. A copy from another source (the admin replaced
+// the image, or someone else made one of the same name) is not, so nothing
+// boots content the catalog no longer names.
+func (img *Image) IsCopyOf(c CatalogImage) bool {
+	return img != nil && img.Name == c.Name && img.URL == c.URL
+}
+
+// ImageCatalogNamespace is the Harvester namespace that holds the platform's
+// VM images in every zone. The Harvester Flux base
+// (flux/platform/dc-agent/base) creates it and lets CDI read the images in
+// it. dc-api only offers, resolves and manages images there, so tenants can
+// only boot images a platform admin put in the catalog. Fixed, not
+// configurable: every deployment gets the same catalog.
+const ImageCatalogNamespace = "dc-images"
+
+// Image statuses. importing, ready and failed come from the Harvester
+// VirtualMachineImage's conditions; pending means the zone does not have the
+// image yet; unknown means the zone could not be reached.
+const (
+	ImageStatusPending   = "pending"
+	ImageStatusImporting = "importing"
+	ImageStatusReady     = "ready"
+	ImageStatusFailed    = "failed"
+	ImageStatusUnknown   = "unknown"
+)
+
+// CatalogImage is one entry in the platform's VM image catalog, stored in
+// dc-api's database. It is the desired state: dc-api downloads every catalog
+// image into every zone's Harvester cluster and removes images that leave the
+// catalog. Only platform admins change it.
+type CatalogImage struct {
+	Name        string    `json:"name"`
+	DisplayName string    `json:"display_name"`
+	URL         string    `json:"url"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// ImageZoneStatus is a catalog image's state in one zone.
+type ImageZoneStatus struct {
+	Region   string `json:"region"`
+	Zone     string `json:"zone"`
+	Status   string `json:"status"`
+	Progress int    `json:"progress"`
+}
+
+// AdminImage is a catalog image as platform admins see it: the catalog entry
+// plus its state in every zone.
+type AdminImage struct {
+	CatalogImage
+	Zones []ImageZoneStatus `json:"zones"`
 }
 
 // Network represents a VM network available in the compute provider.

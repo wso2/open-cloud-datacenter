@@ -150,7 +150,7 @@ func TestListVMs_DirectAndAgentSeamsAgree(t *testing.T) {
 func TestListImages_RoutesThroughAgent(t *testing.T) {
 	rawImg, _ := json.Marshal(map[string]interface{}{
 		"apiVersion": "harvesterhci.io/v1beta1", "kind": "VirtualMachineImage",
-		"metadata": map[string]interface{}{"name": "image-abc", "namespace": "default"},
+		"metadata": map[string]interface{}{"name": "image-abc", "namespace": "dc-images"},
 		"spec":     map[string]interface{}{"displayName": "ubuntu-22.04"},
 	})
 	sess := &listStubSession{items: []json.RawMessage{rawImg}}
@@ -163,12 +163,12 @@ func TestListImages_RoutesThroughAgent(t *testing.T) {
 	if len(imgs) != 1 {
 		t.Fatalf("images = %d, want 1", len(imgs))
 	}
-	if imgs[0].ID != "default/image-abc" || imgs[0].DisplayName != "ubuntu-22.04" {
-		t.Errorf("image = %+v, want default/image-abc ubuntu-22.04", imgs[0])
+	if imgs[0].ID != "dc-images/image-abc" || imgs[0].DisplayName != "ubuntu-22.04" {
+		t.Errorf("image = %+v, want dc-images/image-abc ubuntu-22.04", imgs[0])
 	}
-	// Cross-namespace list: namespace must be empty (all namespaces).
-	if sess.lastRef.Namespace != "" {
-		t.Errorf("image list namespace = %q, want empty (all namespaces)", sess.lastRef.Namespace)
+	// The list is confined to the image catalog namespace.
+	if sess.lastRef.Namespace != "dc-images" {
+		t.Errorf("image list namespace = %q, want dc-images", sess.lastRef.Namespace)
 	}
 	if sess.lastRef.Kind != "VirtualMachineImage" {
 		t.Errorf("image list kind = %q, want VirtualMachineImage", sess.lastRef.Kind)
