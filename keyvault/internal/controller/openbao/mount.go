@@ -58,20 +58,23 @@ func (c *Client) EnableKVv2Mount(ctx context.Context, path string) error {
 	return nil
 }
 
-// ConfigureKVv2 sets the kv-v2 metadata config for the mount. The most
-// useful option is `delete_version_after` — how long a deleted version
-// stays recoverable before being permanently removed.
+// ConfigureKVv2 writes the kv-v2 config for the mount, turning off
+// `delete_version_after`.
 //
-// goDuration must be a Go duration string ("720h" for 30 days).
+// That setting is not a recovery window: it stamps every new version with
+// a deletion time of write time plus the duration, so secrets disappear
+// on a timer whether or not anyone deleted them. Writing "0s" also clears
+// it on mounts configured that way before; the recovery window for
+// deleted secrets is enforced by the instance reconciler's sweep instead.
 //
 // Retries on the "Upgrading from non-versioned to versioned data" response,
 // which OpenBao returns the first time /<mount>/config is hit on a freshly
 // enabled kv-v2 mount before the backend has lazy-initialized its v2
 // metadata. It's transient (usually <1s) but surfaces as a hard error
 // because the HTTP status is non-2xx.
-func (c *Client) ConfigureKVv2(ctx context.Context, mountPath, deleteVersionAfter string) error {
+func (c *Client) ConfigureKVv2(ctx context.Context, mountPath string) error {
 	body := map[string]any{
-		"delete_version_after": deleteVersionAfter,
+		"delete_version_after": "0s",
 	}
 	const maxAttempts = 6
 	var lastErr error
